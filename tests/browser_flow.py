@@ -45,6 +45,11 @@ def check():
                 page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2400"><rect width="1400" height="2400" fill="#ddd"/></svg>'))
                 page.goto(loom.BASE)
                 page.wait_for_selector("[data-card-id]")
+                assert page.evaluate("getComputedStyle(document.documentElement, '::-webkit-scrollbar').width") == "10px"
+                assert page.evaluate("getComputedStyle(document.querySelector('aside'), '::-webkit-scrollbar-thumb').backgroundColor") == "rgb(170, 153, 133)"
+                assert page.evaluate("getComputedStyle(document.querySelector('.ref-strip'), '::-webkit-scrollbar').height") == "10px"
+                assert page.evaluate("getComputedStyle(document.querySelector('#previewStage'), '::-webkit-scrollbar-thumb').backgroundColor") == "rgb(128, 118, 106)"
+
                 assert page.locator("[data-lora-section]").count() == 2
                 # Desktop: the auxiliary rail aligns to the top of the style gallery.
                 page.set_viewport_size({"width":1920,"height":1080})

@@ -654,3 +654,55 @@ a[data-image-preview] { cursor: zoom-in; }
   #imagePreview { padding: 8px; }
   #previewStage { height: 63dvh; }
 }
+
+/* Paper-and-vermilion scrollbars across pages, dialogs, menus and albums. */
+@media (forced-colors: none) {
+  :root {
+    --scroll-thumb: #aa9985;
+    --scroll-hover: #a76350;
+    --scroll-active: #aa3020;
+    --scroll-track: #e9e1d4;
+    --scroll-size: 10px;
+  }
+  nav, #imagePreview {
+    --scroll-thumb: #80766a;
+    --scroll-hover: #b49b87;
+    --scroll-active: #d09c88;
+    --scroll-track: #2b2925;
+  }
+  /* Keep standard scrolling and pointer dragging; only paint the track and handle. */
+  @supports selector(::-webkit-scrollbar) {
+    *::-webkit-scrollbar {
+      width: var(--scroll-size);
+      height: var(--scroll-size);
+    }
+    *::-webkit-scrollbar-track {
+      background: var(--scroll-track);
+      border: 2px solid transparent;
+      background-clip: padding-box;
+      border-radius: 999px;
+    }
+    *::-webkit-scrollbar-thumb {
+      background: var(--scroll-thumb);
+      background-clip: padding-box;
+      border: 2px solid transparent;
+      border-radius: 999px;
+      min-height: 28px;
+      min-width: 28px;
+    }
+    *::-webkit-scrollbar-thumb:hover {
+      background-color: var(--scroll-hover);
+    }
+    *::-webkit-scrollbar-thumb:active {
+      background-color: var(--scroll-active);
+    }
+    *::-webkit-scrollbar-button { display: none; }
+    *::-webkit-scrollbar-corner { background: transparent; }
+  }
+  @supports not selector(::-webkit-scrollbar) {
+    * {
+      scrollbar-width: thin;
+      scrollbar-color: var(--scroll-thumb) var(--scroll-track);
+    }
+  }
+}
