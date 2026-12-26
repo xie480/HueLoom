@@ -42,7 +42,7 @@ def check():
                 page = browser.new_page(viewport={"width": 1280, "height": 850})
                 page.set_default_timeout(6000)
                 # Keep user reference pixels local and unobserved; verify actual URLs separately.
-                page.route("**/media/**", lambda route: route.abort())
+                page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720"><rect width="960" height="720" fill="#ddd"/></svg>'))
                 page.goto(loom.BASE)
                 page.wait_for_selector("[data-card-id]")
                 assert page.locator("[data-lora-section]").count() == 2
@@ -56,6 +56,20 @@ def check():
                 page.set_viewport_size({"width":1280,"height":850})
 
                 assert page.locator("[data-card-id] .ref-strip").first.locator("a").count() >= 2
+                link = page.locator("[data-card-id] .ref-strip a").first
+                original_url = link.get_attribute("href")
+                link.click()
+                expect(page.locator("#imagePreview")).to_be_visible()
+                expect(page.locator("#previewImage")).to_be_visible()
+                assert page.locator("#previewImage").get_attribute("src").endswith(original_url)
+                page.keyboard.press("ArrowRight")
+                assert not page.locator("#previewImage").get_attribute("src").endswith(original_url)
+                page.click("#previewZoom")
+                assert page.locator("#previewStage").get_attribute("class") == "actual-size"
+                assert len(page.context.pages) == 1
+                page.keyboard.press("Escape")
+                expect(page.locator("#imagePreview")).to_be_hidden()
+
                 page.locator("#preset + .select-trigger").click()
                 page.locator("#preset-menu [role=option]").nth(1).click()
                 assert page.locator("aside .ref-strip a").count() == 4
@@ -65,13 +79,21 @@ def check():
                 page.locator('[data-op="pickCombo"]').click()
                 assert page.locator(".combo-picker article").count() == 9
                 assert page.locator(".combo-picker .ref-strip a").count() > 0
+                page.locator(".combo-picker .ref-strip a").first.click()
+                expect(page.locator("#imagePreview")).to_be_visible()
+                assert page.locator("#modal").get_attribute("open") is not None
+                page.click("#previewClose")
+                expect(page.locator("#imagePreview")).to_be_hidden()
+                expect(page.locator("#modal")).to_be_visible()
+                assert len(page.context.pages) == 1
+
                 page.locator('[data-op="close"]').click()
                 card = page.locator("[data-card-id]").first
                 card_id = card.get_attribute("data-card-id")
                 card.locator('[data-op="renameCard"]').click()
                 page.fill("#cardAlias", "reference-card-test")
                 page.click('[data-op="saveAlias"]')
-                page.wait_for_selector("dialog", state="hidden")
+                page.wait_for_selector("#modal", state="hidden")
                 assert page.locator('[data-card-id="'+card_id+'"] .card-title b').inner_text() == "reference-card-test"
                 page.reload()
                 page.wait_for_selector("[data-card-id]")
@@ -79,14 +101,14 @@ def check():
                 page.locator('[data-op="new"][data-key="full"]').click()
                 page.fill('[data-keyfield="name"]', "本机测试配置")
                 page.click('[data-op="save"]')
-                page.wait_for_selector("dialog", state="hidden")
+                page.wait_for_selector("#modal", state="hidden")
                 page.click('[data-op="pickCombo"]')
                 page.locator(".combo-picker article").filter(has_text="本机测试配置").locator('[data-op="pickApply"]').click()
                 page.wait_for_selector(".loaded-combo")
                 page.locator(".loaded-combo [data-op=edit]").click()
                 page.fill('[data-keyfield="name"]', "renamed-combo-test")
                 page.click('[data-op="save"]')
-                page.wait_for_selector("dialog", state="hidden")
+                page.wait_for_selector("#modal", state="hidden")
                 assert "renamed-combo-test" in page.locator(".loaded-combo").inner_text()
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#workflow + .select-trigger").click()

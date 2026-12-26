@@ -580,3 +580,53 @@ dialog[open] {animation:sheet-in .24s cubic-bezier(.2,0,0,1);}
     max-width: var(--lora-card-width);
   }
 }
+
+/* A local lightbox above the workbench or an already-open combination dialog. */
+a[data-image-preview] { cursor: zoom-in; }
+#imagePreview {
+  width: min(1200px, 96vw);
+  max-height: 94dvh;
+  padding: 12px;
+  border-radius: 12px;
+  color: #f8f3e8;
+  background: #211f1c;
+  box-shadow: 0 20px 70px #0007;
+  overflow: hidden;
+}
+#imagePreview::backdrop { background: #12100dcc; }
+.preview-toolbar, .preview-navigation {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px;
+}
+.preview-toolbar b {
+  flex: 1;
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+#previewCount { color: #d5cdc0; font-size: 12px; white-space: nowrap; }
+#imagePreview button { background: #34302b; border-color: #60574d; color: #fffaf0; }
+#imagePreview button:hover { background: #55463c; border-color: #9f7964; }
+#previewClose { font-size: 20px; line-height: 1; padding: 8px 12px; }
+#previewStage {
+  height: min(73dvh, 830px);
+  display: grid;
+  place-items: center;
+  overflow: auto;
+  background: #12110f;
+  border-radius: 8px;
+  margin: 8px 0;
+}
+#previewImage { display: block; max-width: 100%; max-height: 100%; height: 100%; width: 100%; object-fit: contain; }
+#previewStage.actual-size { display: block; }
+#previewStage.actual-size #previewImage { max-width: none; max-height: none; height: auto; width: auto; }
+#previewStatus { color: #d5cdc0; padding: 12px; text-align: center; }
+.preview-navigation { justify-content: center; }
+@media (max-width: 730px) {
+  #imagePreview { padding: 8px; }
+  #previewStage { height: 69dvh; }
+}

@@ -295,7 +295,7 @@ function references(files, kind, label='参考图') {
   if (!unique.length) return '<small class="empty-ref">暂无参考图</small>'
   return `<div class="ref-gallery"><small>${esc(label)} · ${unique.length} 张</small><div class="ref-strip">${unique.map((file,i) => {
     const url = '/media/' + kind + '/' + encodeURIComponent(file)
-    return `<a href="${url}" target="_blank" rel="noopener" title="查看第 ${i+1} 张原图"><img loading="lazy" decoding="async" alt="${esc(label)} ${i+1}" src="${url}?thumb=true"></a>`
+    return `<a href="${url}" data-image-preview aria-haspopup="dialog" title="查看第 ${i+1} 张原图"><img loading="lazy" decoding="async" alt="${esc(label)} ${i+1}" src="${url}?thumb=true"></a>`
   }).join('')}</div></div>`
 }
 function cardName(c) {
@@ -579,7 +579,7 @@ function gallery() {
     ${
       a.status === '已删除'
         ? '已清理'
-        : `<a href="/media/art/${id}" target="_blank"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
+        : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
     <label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id) ? 'checked' : ''}></label>
     <div class="bar">${btn('保留', '保留', id)}${btn('删除', '删除', id)}${btn('成片', '选为成片', id)}${btn('folder', '目录', id)}
     ${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
@@ -977,7 +977,7 @@ async function action(op, key) {
       '原图对比',
       '<div class="pair">' +
         [...chosen]
-          .map((id) => `<img class="pic" src="/media/art/${id}" alt="候选">`)
+          .map((id) => `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" src="/media/art/${id}" alt="候选"></a>`)
           .join('') +
         '</div>',
     )
@@ -1154,8 +1154,99 @@ async function onClick(event) {
   }
 }
 
+// Keep the original image on the loopback service and the underlying dialog open.
+let previewItems = [], previewIndex = 0, previewOpener = null
+function renderPreview() {
+  const item = previewItems[previewIndex]
+  const image = $('previewImage')
+  $('previewTitle').textContent = item.label || '图片预览'
+  $('previewCount').textContent = (previewIndex + 1) + ' / ' + previewItems.length
+  $('previewNavigation').hidden = previewItems.length < 2
+  $('previewPrevious').disabled = previewIndex === 0
+  $('previewNext').disabled = previewIndex === previewItems.length - 1
+  $('previewStage').classList.remove('actual-size')
+  $('previewStage').scrollTop = 0
+  $('previewStage').scrollLeft = 0
+  $('previewZoom').setAttribute('aria-pressed','false')
+  $('previewZoom').textContent = '原尺寸'
+  image.hidden = true
+  image.alt = item.label || '图片'
+  $('previewStatus').hidden = false
+  $('previewStatus').textContent = '正在读取原图...'
+  image.src = item.url
+}
+function movePreview(delta) {
+  const next = previewIndex + delta
+  if (next < 0 || next >= previewItems.length) return
+  previewIndex = next
+  renderPreview()
+}
+function openPreview(event) {
+  const anchor = event.target.closest('a[data-image-preview]')
+  if (!anchor) return
+  const group = anchor.closest('.ref-strip, .pair, .grid')
+  const anchors = group ? [...group.querySelectorAll('a[data-image-preview]')] : [anchor]
+  const allowed = anchors.filter(a => {
+    const url = new URL(a.href, location.href)
+    const [,root,kind] = url.pathname.split('/')
+    return url.origin === location.origin && root === 'media'
+      && ['art','anima_cards','anima_checkpoint_examples','anima_combo_examples'].includes(kind)
+      && !a.closest('[hidden]')
+  })
+  const index = allowed.indexOf(anchor)
+  if (index < 0) return
+  event.preventDefault()
+  previewOpener = anchor
+  previewItems = allowed.map(a => ({url:a.href, label:a.querySelector('img')?.alt || ''}))
+  previewIndex = index
+  renderPreview()
+  $('imagePreview').showModal()
+  $('previewClose').focus()
+}
+function initPreview() {
+  const dialog = $('imagePreview')
+  const image = $('previewImage')
+  document.addEventListener('click',openPreview)
+  $('previewClose').addEventListener('click',()=>dialog.close())
+  $('previewPrevious').addEventListener('click',()=>movePreview(-1))
+  $('previewNext').addEventListener('click',()=>movePreview(1))
+  $('previewZoom').addEventListener('click',()=>{
+    const actual = $('previewStage').classList.toggle('actual-size')
+    $('previewZoom').setAttribute('aria-pressed',String(actual))
+    $('previewZoom').textContent = actual ? '适应窗口' : '原尺寸'
+  })
+  image.addEventListener('load',()=>{
+    image.hidden = false
+    $('previewStatus').hidden = true
+  })
+  image.addEventListener('error',()=>{
+    image.hidden = true
+    $('previewStatus').hidden = false
+    $('previewStatus').textContent = '无法读取此图，可能已被移动或删除。'
+  })
+  dialog.addEventListener('keydown',event=>{
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+      event.preventDefault()
+      movePreview(event.key === 'ArrowLeft' ? -1 : 1)
+    }
+  })
+  dialog.addEventListener('click',event=>{
+    if (event.target !== dialog) return
+    const bounds = dialog.getBoundingClientRect()
+    if (event.clientX < bounds.left || event.clientX > bounds.right ||
+        event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close()
+  })
+  dialog.addEventListener('close',()=>{
+    image.removeAttribute('src')
+    previewItems = []
+    if (previewOpener?.isConnected) previewOpener.focus()
+    previewOpener = null
+  })
+}
+
 // 首屏按需加载配置，轮询仅在页面可见时执行。
 async function start() {
+  initPreview()
   document.addEventListener('input', onInput)
   document.addEventListener('click', dropdownClick)
   document.addEventListener('click', assetClick)

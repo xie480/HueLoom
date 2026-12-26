@@ -27,6 +27,22 @@
       <button class="close" data-op="close" aria-label="关闭">×</button>
       <div id="sheet"></div>
     </dialog>
+    <dialog id="imagePreview" aria-labelledby="previewTitle">
+      <div class="preview-toolbar">
+        <b id="previewTitle">图片预览</b>
+        <span id="previewCount" aria-live="polite"></span>
+        <button type="button" id="previewZoom" aria-pressed="false">原尺寸</button>
+        <button type="button" id="previewClose" aria-label="关闭图片预览">×</button>
+      </div>
+      <div id="previewStage">
+        <img id="previewImage" alt="">
+        <p id="previewStatus" role="status" hidden></p>
+      </div>
+      <div id="previewNavigation" class="preview-navigation">
+        <button type="button" id="previewPrevious" aria-label="上一张">← 上一张</button>
+        <button type="button" id="previewNext" aria-label="下一张">下一张 →</button>
+      </div>
+    </dialog>
     <output hidden id="toast"></output>
   </body>
 </html>
