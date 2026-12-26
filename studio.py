@@ -1,4 +1,5 @@
 """本机版本库、串行任务与作品归档。"""
+
 import json
 import os
 import re
@@ -86,7 +87,9 @@ def save(c, kind, data, key=None, rev=0):
         if data["state"] == "已发布" and not data.get("link", "").startswith("https://"):
             raise ValueError("必须先核实实际链接")
         for image in data["images"]:
-            if not c.execute("select 1 from art where id=? and status in ('保留','成片')", (image,)).fetchone():
+            if not c.execute(
+                "select 1 from art where id=? and status in ('保留','成片')", (image,)
+            ).fetchone():
                 raise ValueError("只能使用已保留的素材")
     if kind == "full" and not data.get("archived"):
         compile_plan(data["config"], key)
@@ -96,7 +99,12 @@ def save(c, kind, data, key=None, rev=0):
 
 def safe_name(text):
     """限制作品路径为单个合法 Windows 文件名。"""
-    if not text.strip(" .") or re.search(r'[<>:"/\\|?*\x00-\x1f]', text) or text.endswith((" ", ".")) or os.path.isreserved(text):
+    if (
+        not text.strip(" .")
+        or re.search(r'[<>:"/\\|?*\x00-\x1f]', text)
+        or text.endswith((" ", "."))
+        or os.path.isreserved(text)
+    ):
         raise ValueError("题材或标题含无效路径字符")
     return text
 
@@ -115,16 +123,27 @@ def prepare(c, config, title, topic=None, batch=None, character="", origin=None)
         if combo["version"] != config["version"]:
             raise ValueError("题材工作流不匹配")
         plan["binding"] = item["data"]["binding"]
-    plan.update(title=safe_name(title), group=safe_name(group), topic=topic, batch=batch or key,
-                character=character, origin=origin, date=now()[:10])
+    plan.update(
+        title=safe_name(title),
+        group=safe_name(group),
+        topic=topic,
+        batch=batch or key,
+        character=character,
+        origin=origin,
+        date=now()[:10],
+    )
     c.execute("insert into jobs values(?,'待确认',?,null,null,'',?)", (key, encode(plan), now()))
     return key, plan
 
 
 def transition(c, key, action):
     """校验状态转换，重复确认不会再次提交。"""
-    states = {"确认生成": (["待确认"], "排队"), "暂停": (["排队"], "暂停"),
-              "恢复": (["暂停"], "排队"), "取消": (["待确认", "暂停", "排队"], "取消")}
+    states = {
+        "确认生成": (["待确认"], "排队"),
+        "暂停": (["排队"], "暂停"),
+        "恢复": (["暂停"], "排队"),
+        "取消": (["待确认", "暂停", "排队"], "取消"),
+    }
     allowed, dest = states[action]
     row = c.execute("select * from jobs where id=?", (key,)).fetchone()
     if row and row["state"] == "运行" and action == "取消":
@@ -136,8 +155,10 @@ def transition(c, key, action):
         raise ValueError("任务已结束或不在队列中，正在核对历史")
     if not row or row["state"] not in allowed:
         raise ValueError("任务状态已改变")
-    c.execute("update jobs set state=?,confirmed=coalesce(confirmed,?) where id=?",
-              (dest, now() if action == "确认生成" else None, key))
+    c.execute(
+        "update jobs set state=?,confirmed=coalesce(confirmed,?) where id=?",
+        (dest, now() if action == "确认生成" else None, key),
+    )
 
 
 def manifest(c, key):
@@ -173,8 +194,18 @@ def archive(c, key, plan, history, output):
                 src.rename(dest)
             if not dest.is_file() or src.exists():
                 raise ValueError("归档冲突")
-            c.execute("insert or ignore into art values(?,?,?,'待验收',?,?,?,?)",
-                      (ident, key, str(dest), dest.stat().st_size, encode({"source": str(src)}), digest(dest), now()))
+            c.execute(
+                "insert or ignore into art values(?,?,?,'待验收',?,?,?,?)",
+                (
+                    ident,
+                    key,
+                    str(dest),
+                    dest.stat().st_size,
+                    encode({"source": str(src)}),
+                    digest(dest),
+                    now(),
+                ),
+            )
     c.execute("update jobs set state='完成',detail='' where id=?", (key,))
     manifest(c, key)
 
@@ -193,17 +224,28 @@ def decide(c, ident, action, info=None):
     meta.update(info or {})
     released = 0
     if action == "删除":
-        if path.stat().st_nlink > 1 or c.execute("select 1 from jobs where state in ('排队','暂停','运行','提交中') and json_extract(plan,'$.origin')=?", (ident,)).fetchone():
+        if (
+            path.stat().st_nlink > 1
+            or c.execute(
+                "select 1 from jobs where state in ('排队','暂停','运行','提交中') and json_extract(plan,'$.origin')=?",
+                (ident,),
+            ).fetchone()
+        ):
             raise ValueError("仍有共享引用")
-        if c.execute("""select 1 from records r,json_each(r.data,'$.images') i
+        if c.execute(
+            """select 1 from records r,json_each(r.data,'$.images') i
                 where kind='release' and i.value=? and r.rev=(select max(rev) from records where id=r.id)
-                and not coalesce(json_extract(r.data,'$.archived'),0)""", (ident,)).fetchone():
+                and not coalesce(json_extract(r.data,'$.archived'),0)""",
+            (ident,),
+        ).fetchone():
             raise ValueError("作品仍被发布记录引用")
         path.unlink()
         released = row["size"]
         action = "已删除"
-    c.execute("update art set status=?,info=? where id=?",
-              (row["status"] if action == "备注" else action, encode(meta), ident))
+    c.execute(
+        "update art set status=?,info=? where id=?",
+        (row["status"] if action == "备注" else action, encode(meta), ident),
+    )
     manifest(c, row["job"])
     return released
 
@@ -238,7 +280,11 @@ def tick():
     try:
         stats = get("/system_stats")["system"]
         args = stats["argv"]
-        output = Path(args[args.index("--output-directory") + 1]) if "--output-directory" in args else source("Anima").parents[3] / "output"
+        output = (
+            Path(args[args.index("--output-directory") + 1])
+            if "--output-directory" in args
+            else source("Anima").parents[3] / "output"
+        )
         if row["state"] == "运行":
             result = get("/history/" + row["remote"]).get(row["remote"])
             if result is None:
@@ -285,10 +331,15 @@ def tick():
             else:
                 check_assets(plan)
             with db() as c:
-                if not c.execute("update jobs set state='提交中' where id=? and state='排队'", (key,)).rowcount:
+                if not c.execute(
+                    "update jobs set state='提交中' where id=? and state='排队'", (key,)
+                ).rowcount:
                     return True
-            response = requests.post(URL + "/prompt", json=dict(prompt=plan["graph"], client_id=CLIENT,
-                                     extra_data={"hueloom": key}), timeout=60)
+            response = requests.post(
+                URL + "/prompt",
+                json=dict(prompt=plan["graph"], client_id=CLIENT, extra_data={"hueloom": key}),
+                timeout=60,
+            )
             if not response.ok:
                 raise ValueError(response.text[:1600])
             remote = response.json()["prompt_id"]

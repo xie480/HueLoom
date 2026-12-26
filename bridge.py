@@ -1,4 +1,5 @@
 """仅在扫描时使用隔离浏览器，交给已安装的扩展展开子图。"""
+
 import hashlib
 import json
 import os
@@ -41,7 +42,8 @@ def scan():
             path = source(name)
             version = digest(path)
             raw = json.loads(path.read_bytes())
-            result = page.evaluate("""async graph => {
+            result = page.evaluate(
+                """async graph => {
               await app.loadGraphData(graph, true, false, 'HueLoom-inspect.json')
               const {output} = await app.graphToPrompt()
               const graphs = {graph:output}
@@ -59,7 +61,9 @@ def scan():
                 }
               }
               return graphs
-            }""", raw)
+            }""",
+                raw,
+            )
             print(name, len(result["graph"]), flush=True)
             if not result["graph"] or version != digest(path):
                 raise ValueError("工作流为空或扫描期间发生变化")

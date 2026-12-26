@@ -1,4 +1,5 @@
 """在隔离数据库和目录中验证共享服务，绝不提交真实生成。"""
+
 from contextlib import closing
 import json
 import tempfile
@@ -24,7 +25,9 @@ class StudioTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         for module in (studio, delivery):
-            for name, path in dict(DATABASE=self.root / "data.sqlite", WORKS=self.root / "works", HOME=self.root).items():
+            for name, path in dict(
+                DATABASE=self.root / "data.sqlite", WORKS=self.root / "works", HOME=self.root
+            ).items():
                 mock = patch.object(module, name, path)
                 mock.start()
                 self.addCleanup(mock.stop)
@@ -40,7 +43,10 @@ class StudioTests(unittest.TestCase):
         """重复导入不增量，也不会生成默认组合。"""
         studio.init()
         with studio.db() as c:
-            self.assertEqual([tuple(r) for r in c.execute("select kind,count(*) from records group by kind")], [("lora", 9)])
+            self.assertEqual(
+                [tuple(r) for r in c.execute("select kind,count(*) from records group by kind")],
+                [("lora", 9)],
+            )
 
     def test_profiles(self):
         """所有预设写入真实模型、调度和提示路由。"""
@@ -57,10 +63,17 @@ class StudioTests(unittest.TestCase):
         cards = workflow.catalog("Anima")["cards"]
         for i, card in enumerate(cards):
             key = card["id"]
-            self.values[key + "/enabled"] = i in (0, 2, len(cards)-1)
+            self.values[key + "/enabled"] = i in (0, 2, len(cards) - 1)
             self.values[key + "/trigger_words"] = "word" + str(i)
-        self.values.update({"2140/value": True, "2131/use_refine": True, "2151:1/value": True,
-                            "2151:2/value": "tea", "2189/switch": True})
+        self.values.update(
+            {
+                "2140/value": True,
+                "2131/use_refine": True,
+                "2151:1/value": True,
+                "2151:2/value": "tea",
+                "2189/switch": True,
+            }
+        )
         p = workflow.compile_plan(self.config, "test")
         self.assertEqual(p["summary"]["positive"], "word0, word2, tea")
         self.assertEqual(p["summary"]["second"], "word0, word2, word35, tea")
@@ -98,7 +111,7 @@ class StudioTests(unittest.TestCase):
     def test_batch(self):
         """分镜使用不同随机种子，确认后不可重复确认，暂停可恢复。"""
         with studio.db() as c:
-            plans = server.batch(c, dict(title="测试", config=self.config, scenes=["tea","tree"], count=2))
+            plans = server.batch(c, dict(title="测试", config=self.config, scenes=["tea", "tree"], count=2))
             self.assertEqual(len(set(x["summary"]["seeds"][0] for x in plans)), 4)
             key = plans[0]["id"]
             self.assertFalse(c.execute("select confirmed from jobs where id=?", (key,)).fetchone()[0])
@@ -112,7 +125,12 @@ class StudioTests(unittest.TestCase):
     def test_guard(self):
         """未授权跨站请求、过期配置和路径穿越失败。"""
         self.assertEqual(self.client.post("/api/state", json={}).status_code, 403)
-        self.assertEqual(self.client.post("/api/state", json={}, headers={"X-HueLoom":"local","Origin":"https://example.org"}).status_code, 403)
+        self.assertEqual(
+            self.client.post(
+                "/api/state", json={}, headers={"X-HueLoom": "local", "Origin": "https://example.org"}
+            ).status_code,
+            403,
+        )
         with self.assertRaises(ValueError):
             studio.safe_name("../路径")
         self.config["version"] = "invalid"
@@ -126,7 +144,7 @@ class StudioTests(unittest.TestCase):
         folder.mkdir(parents=True)
         Image.new("RGB", (32, 32), "blue").save(folder / "sample.png")
         ref = dict(filename="sample.png", type="output", subfolder="HueLoom/" + key)
-        studio.archive(c, key, plan, {"outputs":{"775":{"images":[ref]}}}, self.root)
+        studio.archive(c, key, plan, {"outputs": {"775": {"images": [ref]}}}, self.root)
         return c.execute("select * from art").fetchone()
 
     def test_files(self):
@@ -149,8 +167,15 @@ class StudioTests(unittest.TestCase):
         """素材交接必须保留，二次交接冲突，禁止清理引用。"""
         with studio.db() as c:
             row = self.fixture(c)
-            data = dict(name="测试", state="草稿", rights=True, declaration="AI", platform="douyin",
-                        account="test", images=[row["id"]])
+            data = dict(
+                name="测试",
+                state="草稿",
+                rights=True,
+                declaration="AI",
+                platform="douyin",
+                account="test",
+                images=[row["id"]],
+            )
             with self.assertRaises(ValueError):
                 studio.save(c, "release", data)
             studio.decide(c, row["id"], "保留")
@@ -171,7 +196,9 @@ class StudioTests(unittest.TestCase):
 
     def test_cloud_idempotency(self):
         """离线文本按来源去重，更改不能冒用原确认编号。"""
-        payload = dict(key="source-01", kind="proposal", data=dict(name="系列", source="https://example.org/test"))
+        payload = dict(
+            key="source-01", kind="proposal", data=dict(name="系列", source="https://example.org/test")
+        )
         with studio.db() as c:
             first = server.sync_cloud(c, payload)
             self.assertEqual(first, server.sync_cloud(c, payload))
@@ -199,7 +226,9 @@ class StudioTests(unittest.TestCase):
     def test_http_plan(self):
         """走 HTTP 冻结原图配置，不进入执行队列。"""
         headers = {"X-HueLoom": "local"}
-        result = self.client.post("/api/plan", json={"config": self.config, "title":"HTTP 测试"}, headers=headers)
+        result = self.client.post(
+            "/api/plan", json={"config": self.config, "title": "HTTP 测试"}, headers=headers
+        )
         self.assertEqual(result.status_code, 200, result.text)
         self.assertEqual(len(result.json()), 1)
         self.assertFalse(studio.tick())

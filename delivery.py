@@ -1,4 +1,5 @@
 """作品衍生版本、发布确认与本机备份。"""
+
 import os
 import re
 from contextlib import closing
@@ -13,9 +14,11 @@ from bridge import HOME, digest
 from studio import DATABASE, WORKS, encode, manifest, now, record, save
 
 SAU = Path(os.getenv("HUE_SAU", r"D:\Codex\HueLoom\social-auto-upload"))
-CREATORS = {"douyin": "https://creator.douyin.com/creator-micro/home",
-            "xiaohongshu": "https://creator.xiaohongshu.com/publish/publish",
-            "bilibili": "https://member.bilibili.com/platform/upload/video/frame"}
+CREATORS = {
+    "douyin": "https://creator.douyin.com/creator-micro/home",
+    "xiaohongshu": "https://creator.xiaohongshu.com/publish/publish",
+    "bilibili": "https://member.bilibili.com/platform/upload/video/frame",
+}
 
 
 def asset(c, ident, retained=False):
@@ -40,9 +43,18 @@ def edited(c, ident, filename, instruction):
     key = uuid.uuid4().hex
     dest = path.with_name(key + src.suffix)
     src.rename(dest)
-    c.execute("insert into art values(?,?,?,'待验收',?,?,?,?)",
-              (key, row["job"], str(dest), dest.stat().st_size,
-               encode(dict(parent=ident, instruction=instruction)), digest(dest), now()))
+    c.execute(
+        "insert into art values(?,?,?,'待验收',?,?,?,?)",
+        (
+            key,
+            row["job"],
+            str(dest),
+            dest.stat().st_size,
+            encode(dict(parent=ident, instruction=instruction)),
+            digest(dest),
+            now(),
+        ),
+    )
     manifest(c, row["job"])
     return key
 

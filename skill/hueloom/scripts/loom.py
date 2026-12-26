@@ -1,4 +1,5 @@
 """绘序命令行入口，只调用本机服务，不建立平行数据源。"""
+
 import argparse
 import json
 import sys
@@ -12,8 +13,11 @@ BASE = "http://127.0.0.1:8177"
 
 def call(op, data):
     """向固定回环地址发送 JSON，保留服务端错误。"""
-    req = urllib.request.Request(BASE + "/api/" + op, json.dumps(data).encode(),
-                                 {"Content-Type": "application/json", "X-HueLoom": "local"})
+    req = urllib.request.Request(
+        BASE + "/api/" + op,
+        json.dumps(data).encode(),
+        {"Content-Type": "application/json", "X-HueLoom": "local"},
+    )
     with urllib.request.urlopen(req, timeout=180) as response:
         return json.load(response)
 
@@ -21,7 +25,10 @@ def call(op, data):
 def main():
     """从文件或命令行取得参数，输出 UTF-8 JSON 或打开工作台。"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices="open sync state progress assets catalog scan record save plan task job upscale decide folder backup edited handoff check".split())
+    parser.add_argument(
+        "op",
+        choices="open sync state progress assets catalog scan record save plan task job upscale decide folder backup edited handoff check".split(),
+    )
     parser.add_argument("data", nargs="?", default="{}")
     parser.add_argument("--file", type=Path)
     args = parser.parse_args()

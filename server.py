@@ -1,4 +1,5 @@
 """绘序回环 API，浏览器与 Skill 共享同一命令入口。"""
+
 import io
 import re
 import json
@@ -35,7 +36,9 @@ async def local(request: Request, call_next):
         return Response(status_code=403)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
-    response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+    response.headers["Content-Security-Policy"] = (
+        "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+    )
     return response
 
 
@@ -46,7 +49,13 @@ def state(c, light=False):
         plan = json.loads(row["plan"])
         step = STEPS.get(row["remote"], {})
         stage = plan["graph"].get(str(step.get("node")), {}).get("class_type", "")
-        jobs.append({**dict(row), "progress": dict(step, stage=stage), "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")}})
+        jobs.append(
+            {
+                **dict(row),
+                "progress": dict(step, stage=stage),
+                "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")},
+            }
+        )
     arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art order by rowid desc")]
     result = dict(jobs=jobs, art=arts)
     if not light:
@@ -78,11 +87,17 @@ def batch(c, data):
                 values["2151:2/value"] = scene
             else:
                 fields = json.loads(values[STUDIO])
-                field = next(f for f in fields if f["enabled"] and f["pane"] == "positive" and f["label"] == "General Tags")
+                field = next(
+                    f
+                    for f in fields
+                    if f["enabled"] and f["pane"] == "positive" and f["label"] == "General Tags"
+                )
                 field["text"] = scene
                 values[STUDIO] = encode(fields)
         for _ in range(count):
-            key, plan = prepare(c, config, data["title"], data.get("topic"), batch_id, data.get("character", ""))
+            key, plan = prepare(
+                c, config, data["title"], data.get("topic"), batch_id, data.get("character", "")
+            )
             result.append(dict(id=key, summary=plan["summary"]))
     return result
 
@@ -99,10 +114,17 @@ def upscale(c, ident):
     plan["upscale"] = True
     plan["summary"] = dict(model=model, source=str(path), operation="独立放大")
     plan["graph"] = {
-        "900101": dict(class_type="LoadImage", inputs=dict(image=f"HueLoom/{key}/input{path.suffix} [output]")),
+        "900101": dict(
+            class_type="LoadImage", inputs=dict(image=f"HueLoom/{key}/input{path.suffix} [output]")
+        ),
         "900102": dict(class_type="UpscaleModelLoader", inputs=dict(model_name=model)),
-        "900103": dict(class_type="ImageUpscaleWithModel", inputs=dict(image=["900101", 0], upscale_model=["900102", 0])),
-        "900104": dict(class_type="SaveImage", inputs=dict(images=["900103", 0], filename_prefix=f"HueLoom/{key}/upscaled")),
+        "900103": dict(
+            class_type="ImageUpscaleWithModel", inputs=dict(image=["900101", 0], upscale_model=["900102", 0])
+        ),
+        "900104": dict(
+            class_type="SaveImage",
+            inputs=dict(images=["900103", 0], filename_prefix=f"HueLoom/{key}/upscaled"),
+        ),
     }
     c.execute("update jobs set plan=? where id=?", (encode(plan), key))
     return [dict(id=key, summary=plan["summary"])]
@@ -211,7 +233,9 @@ def execute(op: str, data: dict):
             init()
             return list(SEEDS)
         if op == "assets":
-            result = {kind: get("/models/" + kind) for kind in ("loras", "diffusion_models", "upscale_models")}
+            result = {
+                kind: get("/models/" + kind) for kind in ("loras", "diffusion_models", "upscale_models")
+            }
             result["images"] = get("/object_info/LoadImage")["LoadImage"]["input"]["required"]["image"][0]
             return result
         if op == "backup":

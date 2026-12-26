@@ -1,86 +1,127 @@
 'use strict'
-const pages = ['生图工作台','题材管理','作品图库','组合管理','探索与任务']
-const names = {lora:'LoRA 子组合',full:'完整组合',topic:'题材',draft:'修订草案',proposal:'探索提案',release:'发布记录',feedback:'复盘'}
+const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务']
+const names = {
+  lora: 'LoRA 子组合',
+  full: '完整组合',
+  topic: '题材',
+  draft: '修订草案',
+  proposal: '探索提案',
+  release: '发布记录',
+  feedback: '复盘',
+}
 const studio = '1945/advanced_fields'
-const seeds = {Anima:['890:1864/seed'],Krea2:['504/seed','19/seed']}
-const $ = id => document.getElementById(id)
-let state, spec, values, assets, topic, fields, selected = 0, timer
-let pending = [], editing = null, filter = '', category = '', chosen = new Set()
-const form = {title:'',count:1,scenes:'',character:''}
+const seeds = { Anima: ['890:1864/seed'], Krea2: ['504/seed', '19/seed'] }
+const $ = (id) => document.getElementById(id)
+let state,
+  spec,
+  values,
+  topic,
+  fields,
+  selected = 0,
+  timer
+let pending = [],
+  editing = null,
+  chosen = new Set()
+const form = { title: '', count: 1, scenes: '', character: '' }
 
 // 对本机元数据和用户输入统一编码，避免作为 HTML 执行。
 function esc(value) {
-  return String(value ?? '').replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+  return String(value ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
 }
 
 // 发送共享命令，失败保留原有输入。
-async function api(op,data={}) {
-  const response = await fetch('/api/'+op,{method:'POST',headers:{'X-HueLoom':'local','Content-Type':'application/json'},body:JSON.stringify(data)})
+async function api(op, data = {}) {
+  const response = await fetch('/api/' + op, {
+    method: 'POST',
+    headers: { 'X-HueLoom': 'local', 'Content-Type': 'application/json' },
+    body: JSON.stringify(data),
+  })
   const result = await response.json()
-  if(!response.ok) throw Error(result.error || JSON.stringify(result))
+  if (!response.ok) throw Error(result.error || JSON.stringify(result))
   return result
 }
 
 // 将错误和结果送到当前可见层。
 function note(message) {
-  if($('modal').open) return alert(message)
+  if ($('modal').open) return alert(message)
   $('toast').textContent = message
   $('toast').hidden = false
   clearTimeout(timer)
-  timer = setTimeout(() => $('toast').hidden=true,5500)
+  timer = setTimeout(() => ($('toast').hidden = true), 5500)
 }
 
 // 生成事件代理按钮。
-function btn(op,label,key='',cls='') {
+function btn(op, label, key = '', cls = '') {
   return `<button class="${cls}" data-op="${op}" data-key="${esc(key)}">${esc(label)}</button>`
 }
 
 // 打开原生对话框并把焦点移入。
-function sheet(title,body) {
-  $('sheet').innerHTML = `<h2>${esc(title)}</h2>`+body
+function sheet(title, body) {
+  $('sheet').innerHTML = `<h2>${esc(title)}</h2>` + body
   $('modal').showModal()
   $('modal').scrollTop = 0
 }
 
 // 构造下拉框，键值保持版本信息。
-function select(id,options,current='') {
-  return `<select id="${id}" aria-label="${id}">${options.map(([k,v])=>`<option value="${esc(k)}" ${String(k)===String(current)?'selected':''}>${esc(v)}</option>`).join('')}</select>`
+function select(id, options, current = '') {
+  return `<select id="${id}" aria-label="${id}">${options.map(([k, v]) => `<option value="${esc(k)}" ${String(k) === String(current) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`
 }
 
 // 按编号与版本定位单一记录。
 function ref(r) {
-  return r.id+'@'+r.rev
+  return r.id + '@' + r.rev
 }
 
 // 列出每项当前有效版本。
 function latest(kind) {
-  return state.records.filter((r,i,a)=>r.kind===kind && a.findIndex(x=>x.id===r.id)===i && !r.data.archived)
+  return state.records.filter(
+    (r, i, a) =>
+      r.kind === kind &&
+      a.findIndex((x) => x.id === r.id) === i &&
+      !r.data.archived,
+  )
 }
 
 // 拉取指定版本的完整元数据。
 async function read(key) {
-  const [id,rev] = key.split('@')
-  return api('record',{id,rev:Number(rev)})
+  const [id, rev] = key.split('@')
+  return api('record', { id, rev: Number(rev) })
 }
 
 // 刷新本机索引，不覆盖编辑中的配置。
-async function sync(light=false) {
-  state = {...state,...await api(light?'progress':'state')}
-  const size = state.art.filter(a=>a.status!=='已删除').reduce((s,a)=>s+a.size,0)
-  $('meter').textContent = `待验收 ${state.art.filter(a=>a.status==='待验收').length} 张　·　${(size/1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter(j=>['运行','排队'].includes(j.state)).length}`
-  if(light && $('jobs')) $('jobs').innerHTML = jobs()
+async function sync(light = false) {
+  state = { ...state, ...(await api(light ? 'progress' : 'state')) }
+  const size = state.art
+    .filter((a) => a.status !== '已删除')
+    .reduce((s, a) => s + a.size, 0)
+  $('meter').textContent =
+    `待验收 ${state.art.filter((a) => a.status === '待验收').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
+  if (light && $('jobs')) $('jobs').innerHTML = jobs()
 }
 
 // 读取原图配置或固定的历史快照。
-async function load(name,config=null,binding=null) {
-  const next = await api('catalog',{name})
-  if(config&&name==='Anima'&&!Object.hasOwn(config.values,'reference/enabled')) {
-    config.values={...next.values,...config.values,'reference/enabled':false}
+async function load(name, config = null, binding = null) {
+  const next = await api('catalog', { name })
+  if (
+    config &&
+    name === 'Anima' &&
+    !Object.hasOwn(config.values, 'reference/enabled')
+  ) {
+    config.values = {
+      ...next.values,
+      ...config.values,
+      'reference/enabled': false,
+    }
   }
-  if(config && config.version!==next.version) throw Error('旧版配置与当前工作流不一致')
+  if (config && config.version !== next.version)
+    throw Error('旧版配置与当前工作流不一致')
   spec = next
   values = structuredClone(config?.values || spec.values)
-  if(!config) for(const key of seeds[name]) values[key]=null
+  if (!config) for (const key of seeds[name]) values[key] = null
   fields = values[studio] ? JSON.parse(values[studio]) : []
   topic = binding
   selected = 0
@@ -89,212 +130,481 @@ async function load(name,config=null,binding=null) {
 
 // 生成可保存的完整配置，保留未显示字段。
 function config() {
-  if(fields.length) values[studio]=JSON.stringify(fields)
-  return {name:spec.name,version:spec.version,values}
+  if (fields.length) values[studio] = JSON.stringify(fields)
+  return { name: spec.name, version: spec.version, values }
 }
 
 // 将原节点值映射为可编辑控件。
-function input(key,label,large=false) {
+function input(key, label, large = false) {
   const v = values[key]
-  const disabled=spec.name==='Anima' && !values['2140/value'] && ['2131/use_refine','2141/value','2142/value','2143/value'].includes(key)
-  const list=key.endsWith('/image')?'sources':key.endsWith('/lora_name')||key.endsWith('/lora')?'loras':''
-  if(key==='1744/image'||key==='2117/image') return '<label>'+esc(label)+'<input list="sources" data-param="'+key+'" value="'+esc(v)+'"><input type="file" data-upload="'+key+'" accept="image/png,image/jpeg,image/webp"></label>'
-  const attr = `data-param="${esc(key)}" ${disabled?'disabled':''} ${list?`list="${list}"`:''}`
-  if(typeof v==='boolean') return `<label class="switch">${esc(label)}<input ${attr} type="checkbox" ${v?'checked':''}></label>`
-  const num = typeof v==='number'||v===null
-  return `<label>${esc(label)}${large?`<textarea class="hero" ${attr}>${esc(v)}</textarea>`:`<input ${attr} type="${num?'number':'text'}" step="any" value="${esc(v)}" placeholder="${num?'随机':''}">`}</label>`
+  const disabled =
+    spec.name === 'Anima' &&
+    !values['2140/value'] &&
+    ['2131/use_refine', '2141/value', '2142/value', '2143/value'].includes(key)
+  const list = key.endsWith('/image')
+    ? 'sources'
+    : key.endsWith('/lora_name') || key.endsWith('/lora')
+      ? 'loras'
+      : ''
+  if (key === '1744/image' || key === '2117/image')
+    return (
+      '<label>' +
+      esc(label) +
+      '<input list="sources" data-param="' +
+      key +
+      '" value="' +
+      esc(v) +
+      '"><input type="file" data-upload="' +
+      key +
+      '" accept="image/png,image/jpeg,image/webp"></label>'
+    )
+  const attr = `data-param="${esc(key)}" ${disabled ? 'disabled' : ''} ${list ? `list="${list}"` : ''}`
+  if (typeof v === 'boolean')
+    return `<label class="switch">${esc(label)}<input ${attr} type="checkbox" ${v ? 'checked' : ''}></label>`
+  const num = typeof v === 'number' || v === null
+  return `<label>${esc(label)}${large ? `<textarea class="hero" ${attr}>${esc(v)}</textarea>` : `<input ${attr} type="${num ? 'number' : 'text'}" step="any" value="${esc(v)}" placeholder="${num ? '随机' : ''}">`}</label>`
 }
 
 // 生成 Studio 原始字段，独立恢复文本和启停状态。
-function field(f,i) {
-  return `<div><label class="switch"><span>${esc(f.label)} · ${f.pane==='negative'?'负向':'正向'} ${i+1}</span><input type="checkbox" data-enable="${i}" ${f.enabled?'checked':''}></label>
-  <textarea class="${f.pane==='positive'?'hero':''}" aria-label="${esc(f.label)}" data-field="${i}">${esc(f.text)}</textarea>${btn('resetField','恢复',i)}</div>`
+function field(f, i) {
+  return `<div><label class="switch"><span>${esc(f.label)} · ${f.pane === 'negative' ? '负向' : '正向'} ${i + 1}</span><input type="checkbox" data-enable="${i}" ${f.enabled ? 'checked' : ''}></label>
+  <textarea class="${f.pane === 'positive' ? 'hero' : ''}" aria-label="${esc(f.label)}" data-field="${i}">${esc(f.text)}</textarea>${btn('resetField', '恢复', i)}</div>`
 }
 
 // 区分两套卡片的数据契约。
 function keys(card) {
-  return (spec.name==='Anima'?['enabled','lora_name','strength','trigger_words']:['on','lora','strength']).map(k=>card.id+'/'+k)
+  return (
+    spec.name === 'Anima'
+      ? ['enabled', 'lora_name', 'strength', 'trigger_words']
+      : ['on', 'lora', 'strength']
+  ).map((k) => card.id + '/' + k)
 }
 
 // 输出当前卡片参考图、模型、强度和触发词。
 function cards() {
-  return spec.cards.map((c,i)=>{
-    const [on,file,w,t]=keys(c)
-    const text = values[file].split('\\').pop().replace('.safetensors','')
-    const pic = c.refs[0] && values[file]===spec.values[file] ? `<img loading="lazy" alt="卡片参考" src="/media/anima_cards/${encodeURIComponent(c.refs[0])}?thumb=true">` : `<span class="blank">${String(i+1).padStart(2,'0')}</span>`
-    return `<div class="card" data-group="${esc(c.group)}" data-text="${esc(text.toLowerCase())}"><div>${pic}</div><div>${input(on,c.group)}<b>${esc(text)}</b>${input(w,'权重')}</div><details><summary>模型与触发词</summary>${input(file,'LoRA 文件') + (t?input(t,'触发词',true):'')}</details></div>`
-  }).join('')
+  return spec.cards
+    .map((c, i) => {
+      const [on, file, w, t] = keys(c)
+      const text = values[file].split('\\').pop().replace('.safetensors', '')
+      const pic =
+        c.refs[0] && values[file] === spec.values[file]
+          ? `<img loading="lazy" alt="卡片参考" src="/media/anima_cards/${encodeURIComponent(c.refs[0])}?thumb=true">`
+          : `<span class="blank">${String(i + 1).padStart(2, '0')}</span>`
+      return `<div class="card" data-group="${esc(c.group)}" data-text="${esc(text.toLowerCase())}"><div>${pic}</div><div>${input(on, c.group)}<b>${esc(text)}</b>${input(w, '权重')}</div><details><summary>模型与触发词</summary>${input(file, 'LoRA 文件') + (t ? input(t, '触发词', true) : '')}</details></div>`
+    })
+    .join('')
 }
 
 // 工作台按提示词、卡片、参数检查器排列，保留子图高级参数。
 function desk() {
-  const anima = spec.name==='Anima'
-  const main = fields.findIndex(f=>f.pane==='positive' && f.label==='General Tags' && f.enabled)
-  const prompts = anima ? `${input('2151:1/value','测试提示词模式')}
-    ${values['2151:1/value']?input('2151:2/value','测试正向',true)+input('2151:3/value','测试负向',true):main>=0?field(fields[main],main):'请选择有效 General Tags'}
-    <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f,i)=>f.pane==='negative'?field(f,i):'').join('')}</details>
-    <details><summary>其余 Studio 字段</summary>${fields.map((f,i)=>f.pane==='positive'&&i!==main?field(f,i):'').join('')}</details>` : input('537/value','正向提示词',true)+input('539/value','负向提示词',true)
-  const switches = anima?{'2140/value':'质量档 · 关闭为快速','2131/use_refine':'精修 LoRA','2141/value':'HighRez','2142/value':'脸部修复','2143/value':'眼部修复','2189/switch':'最终放大','1736:1737/value':'图生图','1744/image':'图生图输入','reference/enabled':'角色参考适配器','2117/image':'角色参考图'}:{}
-  const dims = anima?['1945/resolution_custom_width','1945/resolution_custom_height']:['508/width','508/height']
-  const used = new Set([studio,...Object.keys(switches),...dims,...seeds[spec.name],...spec.cards.flatMap(keys),'537/value','539/value','2151:1/value','2151:2/value','2151:3/value'])
-  const advanced = Object.entries(spec.groups).map(([id,name])=>{
-    const list=Object.keys(values).filter(k=>k.startsWith(id+'/')&&!used.has(k))
-    return list.length?`<details><summary>${esc(name)} · ${id}</summary>${list.map(k=>input(k,k.split('/').pop())).join('')}</details>`:''
-  }).join('')
-  const preset = anima ? select('preset',spec.presets.map(p=>[p.model,p.model]),values[spec.profile.model]) : `<p>${esc(values['497:494/unet_name'])}</p>`
-  const combos = ['full','lora'].flatMap(kind=>latest(kind).map(r=>[ref(r),r.data.name+' · v'+r.rev]))
-  return `<div class="bar"><h1>生图工作台</h1>${btn("params","生成参数 ↓","","jump")}${select('workflow',[['Anima','Anima · V2'],['Krea2','Krea 2 · FP8']],spec.name)}${select('combo',[['','载入组合'],...combos])}${btn('new','保存完整组合','full')}</div>
-  ${topic?`<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach','解除本次关联')}</article>`:''}
-  <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0,10)}</small></div>${prompts}
-  <div class="bar"><h2>LoRA 卡片</h2>${btn('new','保存子组合','lora')}</div>
-  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category',[['','全部分类'],...[...new Set(spec.cards.map(c=>c.group))].map(x=>[x,x])])}${btn('off','全部关闭')}</div>
+  const anima = spec.name === 'Anima'
+  const main = fields.findIndex(
+    (f) => f.pane === 'positive' && f.label === 'General Tags' && f.enabled,
+  )
+  const prompts = anima
+    ? `${input('2151:1/value', '测试提示词模式')}
+    ${values['2151:1/value'] ? input('2151:2/value', '测试正向', true) + input('2151:3/value', '测试负向', true) : main >= 0 ? field(fields[main], main) : '请选择有效 General Tags'}
+    <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f, i) => (f.pane === 'negative' ? field(f, i) : '')).join('')}</details>
+    <details><summary>其余 Studio 字段</summary>${fields.map((f, i) => (f.pane === 'positive' && i !== main ? field(f, i) : '')).join('')}</details>`
+    : input('537/value', '正向提示词', true) +
+      input('539/value', '负向提示词', true)
+  const switches = anima
+    ? {
+        '2140/value': '质量档 · 关闭为快速',
+        '2131/use_refine': '精修 LoRA',
+        '2141/value': 'HighRez',
+        '2142/value': '脸部修复',
+        '2143/value': '眼部修复',
+        '2189/switch': '最终放大',
+        '1736:1737/value': '图生图',
+        '1744/image': '图生图输入',
+        'reference/enabled': '角色参考适配器',
+        '2117/image': '角色参考图',
+      }
+    : {}
+  const dims = anima
+    ? ['1945/resolution_custom_width', '1945/resolution_custom_height']
+    : ['508/width', '508/height']
+  const used = new Set([
+    studio,
+    ...Object.keys(switches),
+    ...dims,
+    ...seeds[spec.name],
+    ...spec.cards.flatMap(keys),
+    '537/value',
+    '539/value',
+    '2151:1/value',
+    '2151:2/value',
+    '2151:3/value',
+  ])
+  const advanced = Object.entries(spec.groups)
+    .map(([id, name]) => {
+      const list = Object.keys(values).filter(
+        (k) => k.startsWith(id + '/') && !used.has(k),
+      )
+      return list.length
+        ? `<details><summary>${esc(name)} · ${id}</summary>${list.map((k) => input(k, k.split('/').pop())).join('')}</details>`
+        : ''
+    })
+    .join('')
+  const preset = anima
+    ? select(
+        'preset',
+        spec.presets.map((p) => [p.model, p.model]),
+        values[spec.profile.model],
+      )
+    : `<p>${esc(values['497:494/unet_name'])}</p>`
+  const combos = ['full', 'lora'].flatMap((kind) =>
+    latest(kind).map((r) => [ref(r), r.data.name + ' · v' + r.rev]),
+  )
+  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数 ↓', '', 'jump')}${select(
+    'workflow',
+    [
+      ['Anima', 'Anima · V2'],
+      ['Krea2', 'Krea 2 · FP8'],
+    ],
+    spec.name,
+  )}${select('combo', [['', '载入组合'], ...combos])}${btn('new', '保存完整组合', 'full')}</div>
+  ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
+  <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
+  <div class="bar"><h2>LoRA 卡片</h2>${btn('new', '保存子组合', 'lora')}</div>
+  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...[...new Set(spec.cards.map((c) => c.group))].map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
   <div class="grid">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>
-  <label>画幅${select('aspect',[['','自定义'],['1','1 : 1'],['1.5','2 : 3'],['0.66666667','3 : 2'],['1.77777778','9 : 16'],['0.5625','16 : 9']])}</label>
-  <div class="pair">${input(dims[0],'宽度')}${input(dims[1],'高度')}</div>
-  ${seeds[spec.name].map((k,i)=>input(k,i?'二采种子':'种子 · 留空随机')).join('')}
-  ${Object.entries(switches).map(([k,v])=>input(k,v)).join('')}
-  ${anima?'<small>快速档跳过二采、HighRez、脸部和眼部修复。</small>':''}
+  <label>画幅${select('aspect', [
+    ['', '自定义'],
+    ['1', '1 : 1'],
+    ['1.5', '2 : 3'],
+    ['0.66666667', '3 : 2'],
+    ['1.77777778', '9 : 16'],
+    ['0.5625', '16 : 9'],
+  ])}</label>
+  <div class="pair">${input(dims[0], '宽度')}${input(dims[1], '高度')}</div>
+  ${seeds[spec.name].map((k, i) => input(k, i ? '二采种子' : '种子 · 留空随机')).join('')}
+  ${Object.entries(switches)
+    .map(([k, v]) => input(k, v))
+    .join('')}
+  ${anima ? '<small>快速档跳过二采、HighRez、脸部和眼部修复。</small>' : ''}
   <details><summary>高级参数 · 原生节点</summary>${advanced}</details>
-  ${Object.entries({title:'作品标题',character:'角色',count:'每个分镜候选数',scenes:'分镜 · 每行覆盖一次正向'}).map(([id,label])=>`<label>${label}${id==='scenes'?`<textarea data-form="scenes">${esc(form.scenes)}</textarea>`:`<input data-form="${id}" value="${esc(form[id])}" type="${id==='count'?'number':'text'}">`}</label>`).join('')}
-  <div class="sticky">${btn('plan','核对生成计划','','primary')}</div></aside></div>`
+  ${Object.entries({
+    title: '作品标题',
+    character: '角色',
+    count: '每个分镜候选数',
+    scenes: '分镜 · 每行覆盖一次正向',
+  })
+    .map(
+      ([id, label]) =>
+        `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}">`}</label>`,
+    )
+    .join('')}
+  <div class="sticky">${btn('plan', '核对生成计划', '', 'primary')}</div></aside></div>`
 }
 
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
-async function apply(key,binding=null) {
-  const r=await read(key)
-  if(r.kind==='full') return load(r.data.config.name,r.data.config,binding)
-  if(r.data.workflow && r.data.workflow!==spec.name || !r.data.workflow && spec.name!=='Anima') throw Error('组合与工作流不一致')
-  const next=structuredClone(values)
-  for(const card of spec.cards) next[keys(card)[0]]=false
-  const assigned=new Set()
-  for(const member of r.data.cards) {
-    const card=spec.cards.find(c=>!assigned.has(c.id)&&(member.id?c.id===member.id:next[keys(c)[1]]===member.file))
-    if(!card) throw Error('未找到兼容卡位 '+member.file)
-    assigned.add(card.id)
-    const [on,file,w,t]=keys(card)
-    next[on]=true
-    next[file]=member.file
-    next[w]=member.strength
-    if(t) next[t]=member.trigger
+async function apply(key, binding = null) {
+  const r = await read(key)
+  if (r.kind === 'full') return load(r.data.config.name, r.data.config, binding)
+  if (
+    (r.data.workflow && r.data.workflow !== spec.name) ||
+    (!r.data.workflow && spec.name !== 'Anima')
+  )
+    throw Error('组合与工作流不一致')
+  const next = structuredClone(values)
+  for (const card of spec.cards) {
+    for (const k of keys(card)) next[k] = spec.values[k]
+    next[keys(card)[0]] = false
   }
-  values=next
-  selected=0
+  const assigned = new Set()
+  for (const member of r.data.cards) {
+    const card = spec.cards.find(
+      (c) =>
+        !assigned.has(c.id) &&
+        (member.id ? c.id === member.id : next[keys(c)[1]] === member.file),
+    )
+    if (!card) {
+      const available = [...document.querySelectorAll('#loras option')].map(option => option.value)
+      const problem = available.length && !available.includes(member.file) ? '本机缺少 LoRA ' : '未找到兼容卡位 '
+      throw Error(problem + member.file + '，当前组合未改变')
+    }
+    assigned.add(card.id)
+    const [on, file, w, t] = keys(card)
+    next[on] = true
+    next[file] = member.file
+    next[w] = member.strength
+    if (t) next[t] = member.trigger
+  }
+  values = next
+  selected = 0
   render()
+  note('已启用 ' + assigned.size + ' 张卡，已清除上一组合')
 }
 
 // 记录当前启用卡片的完整覆盖参数。
 function members() {
-  return spec.cards.filter(c=>values[keys(c)[0]]).map(c=>{
-    const [on,file,w,t]=keys(c)
-    return {id:c.id,file:values[file],strength:values[w],trigger:values[t]||'',enabled:true}
-  })
+  return spec.cards
+    .filter((c) => values[keys(c)[0]])
+    .map((c) => {
+      const [on, file, w, t] = keys(c)
+      return {
+        id: c.id,
+        file: values[file],
+        strength: values[w],
+        trigger: values[t] || '',
+        enabled: true,
+      }
+    })
 }
-
 
 // 版本列表既可回看旧版，也能从旧版恢复到工作台。
 function library(kinds) {
-  const entries=state.records.filter(r=>kinds.includes(r.kind))
-  return entries.map(r=>{
-    const key=ref(r)
-    const current=latest(r.kind).some(x=>ref(x)===key)
-    const group=r.kind==='topic'
-    const combo=['full','lora'].includes(r.kind)
-    return `<article data-text="${esc(JSON.stringify(r.data).toLowerCase())}">
-    <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0,10)} ${current?'当前':r.data.archived?'已归档':'历史'}</small>
-    <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary||r.data.rules||r.data.state||'')}</p>
-    ${r.refs.map(file=>`<a target="_blank" href="/media/anima_combo_examples/${encodeURIComponent(file)}"><img loading="lazy" class="pic" alt="组合参考图" src="/media/anima_combo_examples/${encodeURIComponent(file)}?thumb=true"></a>`).join('')}
-    <div class="bar">${btn('detail','详情',key)}
-    ${combo?btn('apply','应用',key)+btn('copy','复制',key):''}
-    ${group?btn('enter','进入工作台',key)+btn('history','历史作品',key):''}
-    ${current?btn('edit','编辑',key)+btn('archive','归档',key):''}
-    ${current&&r.kind==='full'?btn('default','设为默认',key):''}
-    ${current&&r.kind==='draft'&&r.data.topic?btn('revise','审阅修订',key):''}${current&&r.kind==='proposal'?btn('accept','转为题材',key):''}
-    ${current&&r.kind==='release'&&r.data.state==='草稿'?btn('handoff','核对投稿',key):''}</div></article>`
-  }).join('') || '<p class="sub">暂无记录</p>'
+  const entries = state.records.filter((r) => kinds.includes(r.kind))
+  return (
+    entries
+      .map((r) => {
+        const key = ref(r)
+        const current = latest(r.kind).some((x) => ref(x) === key)
+        const group = r.kind === 'topic'
+        const combo = ['full', 'lora'].includes(r.kind)
+        return `<article data-text="${esc(JSON.stringify(r.data).toLowerCase())}">
+    <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}</small>
+    <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
+    ${r.refs.map((file) => `<a target="_blank" href="/media/anima_combo_examples/${encodeURIComponent(file)}"><img loading="lazy" class="pic" alt="组合参考图" src="/media/anima_combo_examples/${encodeURIComponent(file)}?thumb=true"></a>`).join('')}
+    <div class="bar">${btn('detail', '详情', key)}
+    ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
+    ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
+    ${current ? btn('edit', '编辑', key) + btn('archive', '归档', key) : ''}
+    ${current && r.kind === 'full' ? btn('default', '设为默认', key) : ''}
+    ${current && r.kind === 'draft' && r.data.topic ? btn('revise', '审阅修订', key) : ''}${current && r.kind === 'proposal' ? btn('accept', '转为题材', key) : ''}
+    ${current && r.kind === 'release' && r.data.state === '草稿' ? btn('handoff', '核对投稿', key) : ''}</div></article>`
+      })
+      .join('') || '<p class="sub">暂无记录</p>'
+  )
 }
 
 // 显示筛选后的验收图、成片和历史记录。
 function gallery() {
-  return state.art.map(a=>{
-    const j=state.jobs.find(j=>j.id===a.job)
-    const p=j.plan
-    const id=a.id
-    const text=[p.group,p.title,p.date,p.character,a.status,a.info.rating,a.info.note].join(' ')
-    return `<article data-text="${esc(text.toLowerCase())}" data-status="${a.status}"><small>${esc(p.group)} / ${p.date} · ${a.status}</small>
-    <h3>${esc(a.info.title||p.title)}</h3>
-    ${a.status==='已删除'?'已清理':`<a href="/media/art/${id}" target="_blank"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
-    <label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id)?'checked':''}></label>
-    <div class="bar">${btn('保留','保留',id)}${btn('删除','删除',id)}${btn('成片','选为成片',id)}${btn('folder','目录',id)}
-    ${btn('upscale','独立放大',id)}${btn('feedback','评分与备注',id)}${btn('image2','Image2 编辑',id)}</div>`}
-    <p>${esc(a.info.note)}</p><div class="bar">${btn('trace','参数',j.id)}${btn('reuse','继续创作',j.id)}${btn('retry','固定种子',j.id)}</div></article>`
-  }).join('') || '还没有作品'
+  return (
+    state.art
+      .map((a) => {
+        const j = state.jobs.find((j) => j.id === a.job)
+        const p = j.plan
+        const id = a.id
+        const text = [
+          p.group,
+          p.title,
+          p.date,
+          p.character,
+          a.status,
+          a.info.rating,
+          a.info.note,
+        ].join(' ')
+        return `<article data-text="${esc(text.toLowerCase())}" data-status="${a.status}"><small>${esc(p.group)} / ${p.date} · ${a.status}</small>
+    <h3>${esc(a.info.title || p.title)}</h3>
+    ${
+      a.status === '已删除'
+        ? '已清理'
+        : `<a href="/media/art/${id}" target="_blank"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
+    <label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id) ? 'checked' : ''}></label>
+    <div class="bar">${btn('保留', '保留', id)}${btn('删除', '删除', id)}${btn('成片', '选为成片', id)}${btn('folder', '目录', id)}
+    ${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
+    }
+    <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
+      })
+      .join('') || '还没有作品'
+  )
 }
 
 // 只展示当前状态允许的操作。
 function jobs() {
-  return state.jobs.map(j=>`<article><small>${j.stamp} · ${j.id.slice(0,8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
-    <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max?esc(j.progress.value)+"/"+esc(j.progress.max):""} ${esc(j.detail)}</p><div class="bar">${btn('trace','详情',j.id)}
-    ${j.state==='排队'?btn('暂停','暂停',j.id):''}${j.state==='暂停'?btn('恢复','恢复',j.id):''}
-    ${['暂停','排队','待确认','运行'].includes(j.state)?btn('取消','取消',j.id):''}
-    ${j.state==='待确认'?btn('review','核对',j.id):''}${j.state==='失败'?btn('retry','核对后重试',j.id):''}</div></article>`).join('') || '<p>队列为空</p>'
+  return (
+    state.jobs
+      .map(
+        (
+          j,
+        ) => `<article><small>${j.stamp} · ${j.id.slice(0, 8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
+    <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p><div class="bar">${btn('trace', '详情', j.id)}
+    ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
+    ${['暂停', '排队', '待确认', '运行'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
+    ${j.state === '待确认' ? btn('review', '核对', j.id) : ''}${j.state === '失败' ? btn('retry', '核对后重试', j.id) : ''}</div></article>`,
+      )
+      .join('') || '<p>队列为空</p>'
+  )
 }
 
 // 按页面组织操作，保留工作台内存状态。
 function render() {
-  $('nav').innerHTML=pages.map((p,i)=>`<button data-op="page" data-key="${i}" class="${selected===i?'active':''}"><small>0${i+1}</small>${p}</button>`).join('')
-  const search='<input id="search" placeholder="搜索名称、日期、角色或状态">'
-  const head=`<div class="bar"><h1>${pages[selected]}</h1>${search}`
-  if(selected===0) $('main').innerHTML=desk()
-  if(selected===1) $('main').innerHTML=head+btn('new','新增题材','topic','primary')+'</div><div class="grid">'+library(['topic','draft'])+'</div>'
-  if(selected===2) $('main').innerHTML=head+select('status',['全部','待验收','保留','成片','已删除'].map(s=>[s,s]))+btn('compare','对比')+btn('保留','保留所选')+btn('删除','删除所选')+btn('new','发布草稿','release')+'</div><div class="grid">'+gallery()+'</div><h2>发布与复盘</h2>'+library(['release','feedback'])
-  if(selected===3) $('main').innerHTML=head+btn('new','保存当前完整组合','full')+btn('new','保存当前 LoRA','lora')+'</div><div class="grid">'+library(['full','lora'])+'</div>'
-  if(selected===4) $('main').innerHTML=head+btn('new','新增提案','proposal')+btn('cloud','云端探索')+btn('explore','手动探索指令')+'</div><div class="split"><section><h2>执行队列与历史</h2><div id="jobs">'+jobs()+'</div></section><section><h2>探索提案</h2>'+library(['proposal'])+'</section></div>'
+  $('nav').innerHTML = pages
+    .map(
+      (p, i) =>
+        `<button data-op="page" data-key="${i}" class="${selected === i ? 'active' : ''}"><small>0${i + 1}</small>${p}</button>`,
+    )
+    .join('')
+  const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
+  const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
+  if (selected === 0) $('main').innerHTML = desk()
+  if (selected === 1)
+    $('main').innerHTML =
+      head +
+      btn('new', '新增题材', 'topic', 'primary') +
+      '</div><div class="grid">' +
+      library(['topic', 'draft']) +
+      '</div>'
+  if (selected === 2)
+    $('main').innerHTML =
+      head +
+      select(
+        'status',
+        ['全部', '待验收', '保留', '成片', '已删除'].map((s) => [s, s]),
+      ) +
+      btn('compare', '对比') +
+      btn('保留', '保留所选') +
+      btn('删除', '删除所选') +
+      btn('new', '发布草稿', 'release') +
+      '</div><div class="grid">' +
+      gallery() +
+      '</div><h2>发布与复盘</h2>' +
+      library(['release', 'feedback'])
+  if (selected === 3)
+    $('main').innerHTML =
+      head +
+      btn('new', '保存当前完整组合', 'full') +
+      btn('new', '保存当前 LoRA', 'lora') +
+      '</div><div class="grid">' +
+      library(['full', 'lora']) +
+      '</div>'
+  if (selected === 4)
+    $('main').innerHTML =
+      head +
+      btn('new', '新增提案', 'proposal') +
+      btn('cloud', '云端探索') +
+      btn('explore', '手动探索指令') +
+      '</div><div class="split"><section><h2>执行队列与历史</h2><div id="jobs">' +
+      jobs() +
+      '</div></section><section><h2>探索提案</h2>' +
+      library(['proposal']) +
+      '</section></div>'
 }
 
 // 按类型编辑业务字段，明确显示绑定版本和发布素材顺序。
-function editor(kind,existing=null,copy=false) {
-  const data=structuredClone(existing?.data||{name:''})
-  const labels={name:'名称 / 标题'}
-  if(copy) data.name+=' · 副本'
-  if(kind==='full'&&!existing) data.config=config()
-  if(kind==='lora'&&!existing) {
-    data.cards=members()
-    data.workflow=spec.name
-    if(!data.cards.length) throw Error('请先启用 LoRA')
+function editor(kind, existing = null, copy = false) {
+  const data = structuredClone(existing?.data || { name: '' })
+  const labels = { name: '名称 / 标题' }
+  if (copy) data.name += ' · 副本'
+  if (kind === 'full' && !existing) data.config = config()
+  if (kind === 'lora' && !existing) {
+    data.cards = members()
+    data.workflow = spec.name
+    if (!data.cards.length) throw Error('请先启用 LoRA')
   }
-  if(['topic','draft','proposal'].includes(kind)) Object.assign(labels,{summary:'题材总结',rules:'创作规范',standard:'质量标准',series:'系列设定',history:'历史选题',preference:'平台、账号、合集',source:'来源链接'})
-  if(kind==='release') {
+  if (['topic', 'draft', 'proposal'].includes(kind))
+    Object.assign(labels, {
+      summary: '题材总结',
+      rules: '创作规范',
+      standard: '质量标准',
+      series: '系列设定',
+      history: '历史选题',
+      preference: '平台、账号、合集',
+      source: '来源链接',
+    })
+  if (kind === 'release') {
     data.images ||= [...chosen]
     data.state ||= '草稿'
-    Object.assign(labels,{account:'目标账号别名',video:'抖音 MP4 文件名 · videos 目录',tags:'话题标签',schedule:'定时 · YYYY-MM-DD HH:mm',collection:'已有合集',description:'描述与话题',declaration:'原生 AI 声明',link:'实际作品链接',metrics:'授权获取的互动数据'})
+    Object.assign(labels, {
+      account: '目标账号别名',
+      video: '抖音 MP4 文件名 · videos 目录',
+      tags: '话题标签',
+      schedule: '定时 · YYYY-MM-DD HH:mm',
+      collection: '已有合集',
+      description: '描述与话题',
+      declaration: '原生 AI 声明',
+      link: '实际作品链接',
+      metrics: '授权获取的互动数据',
+    })
   }
-  editing={kind,data,...(existing&&!copy?{key:existing.id,rev:existing.rev}:{})}
-  let extra=''
-  if(kind==='topic') extra='<label>绑定完整组合版本'+select('binding',[['','请选择'],...state.records.filter(x=>x.kind==='full'&&!x.data.archived).map(x=>[ref(x),x.data.name+' v'+x.rev])],data.binding?.join('@'))+'</label>'
-  if(kind==='release') extra=select('platform',[['douyin','抖音'],['xiaohongshu','小红书'],['bilibili','B 站']],data.platform)+select('releaseState',['草稿','待平台确认','审核中','已发布','失败'].map(x=>[x,x]),data.state)+`<label>素材 ID · 依次排列<textarea id="order">${esc(data.images.join('\n'))}</textarea></label><label class="switch">已核对素材权利与授权<input type="checkbox" id="rights"></label>`+btn('check','检查账号登录')
-  if(['lora','full'].includes(kind)) extra=`<details><summary>核对参数与成员</summary><pre>${esc(JSON.stringify(data.cards||data.config,null,2))}</pre></details>`+(existing&&!copy?'<label class="switch">使用工作台当前参数更新<input type="checkbox" id="overwrite"></label>':'')
-  sheet(names[kind],Object.entries(labels).map(([k,label])=>`<label>${label}<textarea data-keyfield="${k}">${esc(data[k])}</textarea></label>`).join('')+extra+btn('save','确认保存版本','','primary'))
+  editing = {
+    kind,
+    data,
+    ...(existing && !copy ? { key: existing.id, rev: existing.rev } : {}),
+  }
+  let extra = ''
+  if (kind === 'topic')
+    extra =
+      '<label>绑定完整组合版本' +
+      select(
+        'binding',
+        [
+          ['', '请选择'],
+          ...state.records
+            .filter((x) => x.kind === 'full' && !x.data.archived)
+            .map((x) => [ref(x), x.data.name + ' v' + x.rev]),
+        ],
+        data.binding?.join('@'),
+      ) +
+      '</label>'
+  if (kind === 'release')
+    extra =
+      select(
+        'platform',
+        [
+          ['douyin', '抖音'],
+          ['xiaohongshu', '小红书'],
+          ['bilibili', 'B 站'],
+        ],
+        data.platform,
+      ) +
+      select(
+        'releaseState',
+        ['草稿', '待平台确认', '审核中', '已发布', '失败'].map((x) => [x, x]),
+        data.state,
+      ) +
+      `<label>素材 ID · 依次排列<textarea id="order">${esc(data.images.join('\n'))}</textarea></label><label class="switch">已核对素材权利与授权<input type="checkbox" id="rights"></label>` +
+      btn('check', '检查账号登录')
+  if (['lora', 'full'].includes(kind))
+    extra =
+      `<details><summary>核对参数与成员</summary><pre>${esc(JSON.stringify(data.cards || data.config, null, 2))}</pre></details>` +
+      (existing && !copy
+        ? '<label class="switch">使用工作台当前参数更新<input type="checkbox" id="overwrite"></label>'
+        : '')
+  sheet(
+    names[kind],
+    Object.entries(labels)
+      .map(
+        ([k, label]) =>
+          `<label>${label}<textarea data-keyfield="${k}">${esc(data[k])}</textarea></label>`,
+      )
+      .join('') +
+      extra +
+      btn('save', '确认保存版本', '', 'primary'),
+  )
 }
 
 // 只提交显式核对的配置和发布字段。
 async function persist() {
-  const {kind,data}=editing
-  document.querySelectorAll('[data-keyfield]').forEach(el=>data[el.dataset.keyfield]=el.value)
-  if(kind==='topic') {
-    if(!$('binding').value) throw Error('请先创建并选择完整组合')
-    const [id,rev]=$('binding').value.split('@')
-    data.binding=[id,Number(rev)]
+  const { kind, data } = editing
+  document
+    .querySelectorAll('[data-keyfield]')
+    .forEach((el) => (data[el.dataset.keyfield] = el.value))
+  if (kind === 'topic') {
+    if (!$('binding').value) throw Error('请先创建并选择完整组合')
+    const [id, rev] = $('binding').value.split('@')
+    data.binding = [id, Number(rev)]
   }
-  if($('overwrite')?.checked) {
-    if(kind==='full') data.config=config()
-    else Object.assign(data,{cards:members(),workflow:spec.name,refs:[]})
+  if ($('overwrite')?.checked) {
+    if (kind === 'full') data.config = config()
+    else
+      Object.assign(data, { cards: members(), workflow: spec.name, refs: [] })
   }
-  if(kind==='release') {
-    Object.assign(data,{platform:$('platform').value,rights:$('rights').checked,state:$('releaseState').value,images:$('order').value.split('\n').filter(Boolean)})
-    if(data.state==='已发布'&&!data.link.startsWith('https://')) throw Error('请先核实真实作品链接')
+  if (kind === 'release') {
+    Object.assign(data, {
+      platform: $('platform').value,
+      rights: $('rights').checked,
+      state: $('releaseState').value,
+      images: $('order').value.split('\n').filter(Boolean),
+    })
+    if (data.state === '已发布' && !data.link.startsWith('https://'))
+      throw Error('请先核实真实作品链接')
   }
-  await api('save',editing)
+  await api('save', editing)
   $('modal').close()
   await sync()
   render()
@@ -302,193 +612,399 @@ async function persist() {
 
 // 显示冻结计划，关闭对话框不会提交。
 function review(plans) {
-  pending=plans.map(p=>p.id)
-  sheet('核对生成计划',plans.map(p=>`<pre>${esc(JSON.stringify(p.summary,null,2))}</pre>`).join('')+btn('confirm','确认生成 '+plans.length+' 项','','primary'))
+  pending = plans.map((p) => p.id)
+  sheet(
+    '核对生成计划',
+    plans
+      .map((p) => `<pre>${esc(JSON.stringify(p.summary, null, 2))}</pre>`)
+      .join('') +
+      btn('confirm', '确认生成 ' + plans.length + ' 项', '', 'primary'),
+  )
 }
 
 // 根据搜索词、卡片分类或图片状态过滤。
 function narrow() {
-  const q=$('search')?.value.toLowerCase()||''
-  document.querySelectorAll('[data-text]').forEach(el=>{
-    el.hidden=!el.dataset.text.includes(q)||!!($('category')?.value&&$('category').value!==el.dataset.group)||!!($('status')&&$('status').value!=='全部'&&el.dataset.status!==$('status').value)
+  const q = $('search')?.value.toLowerCase() || ''
+  document.querySelectorAll('[data-text]').forEach((el) => {
+    el.hidden =
+      !el.dataset.text.includes(q) ||
+      !!($('category')?.value && $('category').value !== el.dataset.group) ||
+      !!(
+        $('status') &&
+        $('status').value !== '全部' &&
+        el.dataset.status !== $('status').value
+      )
   })
 }
 
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
-async function action(op,key) {
-  if(op==='close') return $('modal').close()
-  if(op==='page') {
-    if(selected===0) config()
-    selected=Number(key)
-    window.scrollTo(0,0)
+async function action(op, key) {
+  if (op === 'close') return $('modal').close()
+  if (op === 'page') {
+    if (selected === 0) config()
+    selected = Number(key)
+    window.scrollTo(0, 0)
   }
-  if(op==='scan') {
-    if(!confirm('重扫后将重新读取源文件，未保存的工作台修改会被替换。')) return
+  if (op === 'scan') {
+    if (!confirm('重扫后将重新读取源文件，未保存的工作台修改会被替换。')) return
     note('正在重新展开工作流…')
     await api('scan')
     return load(spec.name)
   }
-  if(op==='backup') return note(await api('backup'))
-  if(op==='resetField') fields[key]=JSON.parse(spec.values[studio])[key]
-  if(op==='off') for(const c of spec.cards) values[keys(c)[0]]=false
-  if(op==='detach') topic=null
-  if(op==='image2') {
-    const a=state.art.find(x=>x.id===key)
-    if(!['保留','成片'].includes(a.status)) throw Error('请先保留该图片')
-    const instruction=prompt('输入编辑要求。复制指令后，在 Codex 中明确授权本次 Image2 编辑。')
-    if(!instruction) return
-    const message='使用 hueloom Skill，仅对已保留作品 '+key+' 进行 Image2 编辑并另存新版本。编辑要求为 '+instruction
+  if (op === 'backup') return note(await api('backup'))
+  if (op === 'resetField') fields[key] = JSON.parse(spec.values[studio])[key]
+  if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
+  if (op === 'detach') topic = null
+  if (op === 'image2') {
+    const a = state.art.find((x) => x.id === key)
+    if (!['保留', '成片'].includes(a.status)) throw Error('请先保留该图片')
+    const instruction = prompt(
+      '输入编辑要求。复制指令后，在 Codex 中明确授权本次 Image2 编辑。',
+    )
+    if (!instruction) return
+    const message =
+      '使用 hueloom Skill，仅对已保留作品 ' +
+      key +
+      ' 进行 Image2 编辑并另存新版本。编辑要求为 ' +
+      instruction
     await navigator.clipboard.writeText(message)
     return note('已复制编辑请求，粘贴到 Codex 后确认')
   }
-  if(op==='params') return document.querySelector('aside').scrollIntoView()
-  if(op==='revise') {
-    const draft=await read(key)
-    const r=await read(draft.data.topic.join('@'))
-    return editor('topic',{...r,data:{...r.data,summary:draft.data.summary}})
+  if (op === 'params') return document.querySelector('aside').scrollIntoView()
+  if (op === 'revise') {
+    const draft = await read(key)
+    const r = await read(draft.data.topic.join('@'))
+    return editor('topic', {
+      ...r,
+      data: { ...r.data, summary: draft.data.summary },
+    })
   }
-  if(op==='new') return editor(key)
-  if(op==='save') return persist()
-  if(op==='apply') return apply(key)
-  if(op==='enter') {
-    const r=await read(key)
-    return apply(r.data.binding.join('@'),r)
+  if (op === 'new') return editor(key)
+  if (op === 'save') return persist()
+  if (op === 'apply') return apply(key)
+  if (op === 'enter') {
+    const r = await read(key)
+    return apply(r.data.binding.join('@'), r)
   }
-  if(op==='history') {
-    selected=2
+  if (op === 'history') {
+    selected = 2
     render()
-    $('search').value=(await read(key)).data.name
+    $('search').value = (await read(key)).data.name
     return narrow()
   }
-  if(['edit','copy','archive','detail','default','accept','handoff'].includes(op)) {
-    const r=await read(key)
-    if(op==='detail') return sheet(r.data.name,`<pre>${esc(JSON.stringify(r.data,null,2))}</pre>`)
-    if(op==='accept') return editor('topic',{data:r.data},true)
-    if(op==='edit'||op==='copy') return editor(r.kind,r,op==='copy')
-    if(op==='archive'&&confirm('归档 '+r.data.name+'？历史版本仍可查询。')) await api('save',{kind:r.kind,key:r.id,rev:r.rev,data:{...r.data,archived:true}})
-    if(op==='default'&&confirm('指定 '+r.data.name+' v'+r.rev+' 为全局默认？')) {
-      const last=latest('setting').find(x=>x.data.name==='默认组合')
-      await api('save',{kind:'setting',key:last?.id,rev:last?.rev||0,data:{name:'默认组合',binding:[r.id,r.rev]}})
+  if (
+    [
+      'edit',
+      'copy',
+      'archive',
+      'detail',
+      'default',
+      'accept',
+      'handoff',
+    ].includes(op)
+  ) {
+    const r = await read(key)
+    if (op === 'detail' && r.kind === 'lora') return showCombo(r)
+    if (op === 'detail')
+      return sheet(
+        r.data.name,
+        `<pre>${esc(JSON.stringify(r.data, null, 2))}</pre>`,
+      )
+    if (op === 'accept') return editor('topic', { data: r.data }, true)
+    if (op === 'edit' || op === 'copy') return editor(r.kind, r, op === 'copy')
+    if (
+      op === 'archive' &&
+      confirm('归档 ' + r.data.name + '？历史版本仍可查询。')
+    )
+      await api('save', {
+        kind: r.kind,
+        key: r.id,
+        rev: r.rev,
+        data: { ...r.data, archived: true },
+      })
+    if (
+      op === 'default' &&
+      confirm('指定 ' + r.data.name + ' v' + r.rev + ' 为全局默认？')
+    ) {
+      const last = latest('setting').find((x) => x.data.name === '默认组合')
+      await api('save', {
+        kind: 'setting',
+        key: last?.id,
+        rev: last?.rev || 0,
+        data: { name: '默认组合', binding: [r.id, r.rev] },
+      })
     }
-    if(op==='handoff'&&r.data.video) return sheet('视频发布确认','<p>请在本机项目终端核对并执行</p><pre>D:\\Codex\\HueLoom\\venv\\Scripts\\python.exe publish.py '+esc(r.id)+' '+r.rev+'</pre>')
-    if(op==='handoff'&&confirm('核对平台和内容后前往创作中心，投稿仍需手动确认。\n'+JSON.stringify(r.data,null,2))) {
-      const pack=await api('handoff',{key:r.id,rev:r.rev})
+    if (op === 'handoff' && r.data.video)
+      return sheet(
+        '视频发布确认',
+        '<p>请在本机项目终端核对并执行</p><pre>D:\\AIStudio\\HueLoom\\runtime\\Scripts\\python.exe publish.py ' +
+          esc(r.id) +
+          ' ' +
+          r.rev +
+          '</pre>',
+      )
+    if (
+      op === 'handoff' &&
+      confirm(
+        '核对平台和内容后前往创作中心，投稿仍需手动确认。\n' +
+          JSON.stringify(r.data, null, 2),
+      )
+    ) {
+      const pack = await api('handoff', { key: r.id, rev: r.rev })
       await sync()
       render()
-      return sheet('待平台确认',`<pre>${esc(pack.files.join('\n'))}</pre><a href="${esc(pack.url)}" target="_blank">打开创作中心，完成原生声明并核对投稿</a>`)
+      return sheet(
+        '待平台确认',
+        `<pre>${esc(pack.files.join('\n'))}</pre><a href="${esc(pack.url)}" target="_blank">打开创作中心，完成原生声明并核对投稿</a>`,
+      )
     }
   }
-  if(op==='check') return note('账号校验退出码 '+(await api('check',{platform:$('platform').value,account:document.querySelector('[data-keyfield="account"]').value})).exit)
-  if(op==='plan') {
-    if(!form.title.trim()) throw Error('请填写作品标题')
-    return review(await api('plan',{...form,config:config(),topic:topic?[topic.id,topic.rev]:null,scenes:form.scenes.split('\n').filter(Boolean)}))
+  if (op === 'check')
+    return note(
+      '账号校验退出码 ' +
+        (
+          await api('check', {
+            platform: $('platform').value,
+            account: document.querySelector('[data-keyfield="account"]').value,
+          })
+        ).exit,
+    )
+  if (op === 'plan') {
+    if (!form.title.trim()) throw Error('请填写作品标题')
+    return review(
+      await api('plan', {
+        ...form,
+        config: config(),
+        topic: topic ? [topic.id, topic.rev] : null,
+        scenes: form.scenes.split('\n').filter(Boolean),
+      }),
+    )
   }
-  if(op==='confirm') {
-    await api('task',{ids:pending,action:'确认生成'})
+  if (op === 'confirm') {
+    await api('task', { ids: pending, action: '确认生成' })
     $('modal').close()
-    selected=4
+    selected = 4
   }
-  if(['暂停','取消','恢复'].includes(op)) await api('task',{ids:[key],action:op})
-  if(op==='upscale') return review(await api('upscale',{id:key}))
-  if(op==='folder') return api('folder',{id:key})
-  if(op==='compare') return sheet('原图对比','<div class="pair">'+[...chosen].map(id=>`<img class="pic" src="/media/art/${id}" alt="候选">`).join('')+'</div>')
-  if(['保留','删除','成片','feedback'].includes(op)) {
-    const ids=key?[key]:[...chosen]
-    if(!ids.length) throw Error('请先选图')
-    if(op==='删除'&&!confirm('永久删除下列受管文件？\n'+ids.map(id=>state.art.find(a=>a.id===id).path).join('\n'))) return
-    let info={}
-    if(op==='feedback') {
-      const initial=state.art.find(a=>a.id===key).info
-      for(const [k,label] of Object.entries({title:'作品标题',rating:'评分',note:'备注',failure:'失败原因'})) {
-        info[k]=prompt(label,initial[k]||'')
-        if(info[k]===null) return
+  if (['暂停', '取消', '恢复'].includes(op))
+    await api('task', { ids: [key], action: op })
+  if (op === 'upscale') return review(await api('upscale', { id: key }))
+  if (op === 'folder') return api('folder', { id: key })
+  if (op === 'compare')
+    return sheet(
+      '原图对比',
+      '<div class="pair">' +
+        [...chosen]
+          .map((id) => `<img class="pic" src="/media/art/${id}" alt="候选">`)
+          .join('') +
+        '</div>',
+    )
+  if (['保留', '删除', '成片', 'feedback'].includes(op)) {
+    const ids = key ? [key] : [...chosen]
+    if (!ids.length) throw Error('请先选图')
+    if (
+      op === '删除' &&
+      !confirm(
+        '永久删除下列受管文件？\n' +
+          ids.map((id) => state.art.find((a) => a.id === id).path).join('\n'),
+      )
+    )
+      return
+    let info = {}
+    if (op === 'feedback') {
+      const initial = state.art.find((a) => a.id === key).info
+      for (const [k, label] of Object.entries({
+        title: '作品标题',
+        rating: '评分',
+        note: '备注',
+        failure: '失败原因',
+      })) {
+        info[k] = prompt(label, initial[k] || '')
+        if (info[k] === null) return
       }
     }
-    const bytes=await api('decide',{ids,action:op==='feedback'?'备注':op,info})
-    if(bytes) note('已删除 '+bytes+' 字节文件')
+    const bytes = await api('decide', {
+      ids,
+      action: op === 'feedback' ? '备注' : op,
+      info,
+    })
+    if (bytes) note('已删除 ' + bytes + ' 字节文件')
     chosen.clear()
   }
-  if(['trace','retry','reuse','review'].includes(op)) {
-    const plan=await api('job',{id:key})
-    if(op==='review') return review([{id:key,summary:plan.summary}])
-    if(op==='trace') return sheet(plan.title,`<pre>${esc(JSON.stringify(plan,null,2))}</pre>`)
-    if(op==='reuse') for(const k of seeds[plan.config.name]) plan.config.values[k]=null
-    Object.assign(form,{title:plan.title,character:plan.character,scenes:'',count:1})
-    return load(plan.config.name,plan.config,plan.topic?await read(plan.topic.join('@')):null)
+  if (['trace', 'retry', 'reuse', 'review'].includes(op)) {
+    const plan = await api('job', { id: key })
+    if (op === 'review') return review([{ id: key, summary: plan.summary }])
+    if (op === 'trace')
+      return sheet(
+        plan.title,
+        `<pre>${esc(JSON.stringify(plan, null, 2))}</pre>`,
+      )
+    if (op === 'reuse')
+      for (const k of seeds[plan.config.name]) plan.config.values[k] = null
+    Object.assign(form, {
+      title: plan.title,
+      character: plan.character,
+      scenes: '',
+      count: 1,
+    })
+    return load(
+      plan.config.name,
+      plan.config,
+      plan.topic ? await read(plan.topic.join('@')) : null,
+    )
   }
-  if(op==='explore') {
-    await navigator.clipboard.writeText('使用 hueloom Skill 立即探索题材，去重后同步有来源的云端线索至本机。不要生成或发布。')
+  if (op === 'explore') {
+    await navigator.clipboard.writeText(
+      '使用 hueloom Skill 立即探索题材，去重后同步有来源的云端线索至本机。不要生成或发布。',
+    )
     return note('已复制探索请求，粘贴到 Codex 执行')
   }
-  if(op==='cloud') return sheet('每日 07:00 · 北京时间','<p>通过 hueloom Skill 同步云端记录，可对话修改时间或立即探索。</p><a target="_blank" href="https://chatgpt.com/space/page_fd18c95ea9b481919a791904a4771189">打开探索与离线任务记录</a>')
+  if (op === 'time') {
+    const time = prompt('输入北京时间 HH:mm')
+    if (!time) return
+    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw Error('请输入有效时间')
+    await navigator.clipboard.writeText(
+      '将绘序云端每日题材探索改为北京时间 ' +
+        time +
+        '，用 automations.update 修改原任务并核验。核验成功后用 hueloom save 保存 setting，名称为探索时间，time 字段为 ' +
+        time,
+    )
+    return note('已复制调整指令，在 Codex 中确认执行')
+  }
+  if (op === 'cloud')
+    return sheet(
+      '每日 ' +
+        (latest('setting').find((x) => x.data.name === '探索时间')?.data.time ||
+          '07:00') +
+        ' · 北京时间',
+      btn('time', '修改探索时间') +
+        '<p>通过 hueloom Skill 同步云端记录，可对话修改时间或立即探索。</p><a target="_blank" href="https://chatgpt.com/space/page_fd18c95ea9b481919a791904a4771189">打开探索与离线任务记录</a>',
+    )
   await sync()
   render()
 }
 
 // 输入时只改内存，避免重新挂载造成焦点跳动。
-function onInput({target:el}) {
-  const d=el.dataset
-  if(d.upload&&el.files[0]) {
-    fetch('/reference',{method:'POST',headers:{'X-HueLoom':'local'},body:el.files[0]}).then(res=>res.json()).then(data=>{
-      if(data.error) throw Error(data.error)
-      values[d.upload]=data.image
-      render()
-    }).catch(e=>note(e.message))
+function onInput({ target: el }) {
+  const d = el.dataset
+  if (d.upload && el.files[0]) {
+    fetch('/reference', {
+      method: 'POST',
+      headers: { 'X-HueLoom': 'local' },
+      body: el.files[0],
+    })
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.error) throw Error(data.error)
+        values[d.upload] = data.image
+        render()
+      })
+      .catch((e) => note(e.message))
   }
-  if(d.param) values[d.param]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?null:Number(el.value)):el.value
-  if(['2151:1/value','2140/value'].includes(d.param)) render()
-  if(el.id==='aspect'&&el.value) {
-    const prefix=spec.name==='Anima'?'1945/resolution_custom_':'508/'
-    const area=values[prefix+'width']*values[prefix+'height']
-    values[prefix+'width']=Math.round(Math.sqrt(area/Number(el.value))/8)*8
-    values[prefix+'height']=Math.round(Math.sqrt(area*Number(el.value))/8)*8
+  if (d.param)
+    values[d.param] =
+      el.type === 'checkbox'
+        ? el.checked
+        : el.type === 'number'
+          ? el.value === ''
+            ? null
+            : Number(el.value)
+          : el.value
+  if (['2151:1/value', '2140/value'].includes(d.param)) render()
+  if (el.id === 'aspect' && el.value) {
+    const prefix = spec.name === 'Anima' ? '1945/resolution_custom_' : '508/'
+    const area = values[prefix + 'width'] * values[prefix + 'height']
+    values[prefix + 'width'] =
+      Math.round(Math.sqrt(area / Number(el.value)) / 8) * 8
+    values[prefix + 'height'] =
+      Math.round(Math.sqrt(area * Number(el.value)) / 8) * 8
     render()
   }
-  if(d.form) form[d.form]=el.value
-  if(d.field!==undefined) fields[d.field].text=el.value
-  if(d.enable!==undefined) fields[d.enable].enabled=el.checked
-  if(d.art) el.checked?chosen.add(d.art):chosen.delete(d.art)
-  if(['search','category','status'].includes(el.id)) narrow()
-  if(el.id==='workflow') load(el.value).catch(e=>note(e.message))
-  if(el.id==='combo'&&el.value) apply(el.value).catch(e=>note(e.message))
-  if(el.id==='preset') {
-    const preset=spec.presets.find(p=>p.model===el.value)
-    for(const [field,k] of Object.entries(spec.profile)) values[k]=preset[field]
-    values['2177:2180/value']=!!preset.positive.trim()
+  if (d.form) form[d.form] = el.value
+  if (d.field !== undefined) fields[d.field].text = el.value
+  if (d.enable !== undefined) fields[d.enable].enabled = el.checked
+  if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
+  if (['search', 'category', 'status'].includes(el.id)) narrow()
+  if (el.id === 'workflow') load(el.value).catch((e) => note(e.message))
+  if (el.id === 'combo' && el.value)
+    apply(el.value).catch((e) => note(e.message))
+  if (el.id === 'preset') {
+    const preset = spec.presets.find((p) => p.model === el.value)
+    for (const [field, k] of Object.entries(spec.profile))
+      values[k] = preset[field]
+    values['2177:2180/value'] = !!preset.positive.trim()
     render()
   }
 }
 
 // 异步处理期间锁定当前按钮，避免双击重复操作。
 async function onClick(event) {
-  const button=event.target.closest('button[data-op]')
-  if(!button) return
-  button.disabled=true
+  const button = event.target.closest('button[data-op]')
+  if (!button) return
+  button.disabled = true
   try {
-    await action(button.dataset.op,button.dataset.key)
-  } catch(error) {
+    await action(button.dataset.op, button.dataset.key)
+  } catch (error) {
     note(error.message)
   } finally {
-    button.disabled=false
+    button.disabled = false
   }
 }
 
 // 首屏按需加载配置，轮询仅在页面可见时执行。
 async function start() {
-  document.addEventListener('input',onInput)
-  document.addEventListener('click',onClick)
+  document.addEventListener('input', onInput)
+  document.addEventListener('click', onClick)
   await sync()
-  api('assets').then(lists=>{
-    for(const [id,key] of [['sources','images'],['loras','loras']]) {
-      const list=document.createElement('datalist')
-      list.id=id
-      for(const value of lists[key]) list.append(new Option(value,value))
-      document.body.append(list)
-    }
-  }).catch(e=>note(e.message))
-  const preset=latest('setting').find(x=>x.data.name==='默认组合')
-  if(preset) await apply(preset.data.binding.join('@'))
+  api('assets')
+    .then((lists) => {
+      for (const [id, key] of [
+        ['sources', 'images'],
+        ['loras', 'loras'],
+      ]) {
+        const list = document.createElement('datalist')
+        list.id = id
+        for (const value of lists[key]) list.append(new Option(value, value))
+        document.body.append(list)
+      }
+    })
+    .catch((e) => note(e.message))
+  const preset = latest('setting').find((x) => x.data.name === '默认组合')
+  if (preset) await apply(preset.data.binding.join('@'))
   else await load('Anima')
-  setInterval(()=>{if(!document.hidden) sync(true).catch(e=>note(e.message))},4000)
+  setInterval(() => {
+    if (!document.hidden) sync(true).catch((e) => note(e.message))
+  }, 4000)
 }
-start().catch(e=>$('main').textContent=e.message)
+start().catch((e) => ($('main').textContent = e.message))
+
+// 将卡片快照与参考图实际参数分开，避免把参考词误当作当前配置。
+function showCombo(r) {
+  const sources = (r.data.refs || []).map((item) => {
+    const nodes = Object.values(item.evidence)
+    const studioNode = nodes.find((n) => n.advanced_fields)
+    const used = nodes.filter((n) => n.lora_name && n.enabled)
+    const mismatch =
+      used.length !== r.data.cards.filter((m) => m.enabled).length ||
+      used.some(
+        (n) =>
+          !r.data.cards.some(
+            (m) =>
+              m.enabled &&
+              m.file === n.lora_name &&
+              m.strength === n.strength &&
+              m.trigger === n.trigger_words,
+          ),
+      )
+    const text = studioNode
+      ? JSON.parse(studioNode.advanced_fields)
+          .filter((f) => f.enabled)
+          .map((f) => f.pane + ' · ' + f.label + '\n' + f.text)
+          .join('\n')
+      : '未找到可核实的 Studio 字段'
+    return `<details><summary>${esc(item.file)} · ${mismatch ? '参考卡片与锁定配置不同' : '核对参考图字段'}</summary><pre>${esc(text)}</pre><pre>${esc(JSON.stringify(used, null, 2))}</pre></details>`
+  })
+  sheet(
+    r.data.name,
+    `<p>应用时启用全部成员。下方保留导入时的独立开关。</p><pre>${esc(JSON.stringify(r.data.cards, null, 2))}</pre>${sources.join('')}`,
+  )
+}

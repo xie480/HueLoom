@@ -1,4 +1,5 @@
 """抖音视频只通过现有 sau CLI 发布，图集缺少原生声明时交给创作中心。"""
+
 import argparse
 import json
 import re
@@ -21,8 +22,22 @@ def video_args(data):
     if digest(path) != data["videoHash"]:
         raise ValueError("视频已变更，需重新确认")
     args = account_args(data["platform"], data["account"])
-    args.extend(["upload-video", "--account", data["account"], "--file", str(path), "--title", data["name"],
-                 "--desc", data["description"], "--declaration", data["declaration"], "--headed"])
+    args.extend(
+        [
+            "upload-video",
+            "--account",
+            data["account"],
+            "--file",
+            str(path),
+            "--title",
+            data["name"],
+            "--desc",
+            data["description"],
+            "--declaration",
+            data["declaration"],
+            "--headed",
+        ]
+    )
     for key in ("tags", "collection", "schedule"):
         if data.get(key):
             args.extend(["--" + key, data[key]])

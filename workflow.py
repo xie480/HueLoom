@@ -1,4 +1,5 @@
 """从原生 API 图派生可编辑参数，提交前按卡链重新构造执行摘要。"""
+
 import json
 import re
 import sys
@@ -16,20 +17,34 @@ from easyuse_anima.prompt.advanced import _build_advanced_prompts
 
 # 键来自 checkpoint_cards.js，值是展开子图后的实际 API 输入。
 PROFILE = {
-    "model": "890:1365/unet_name", "steps": "890:905/steps_total",
-    "cfg": "890:905/cfg", "sampler": "890:905/sampler_name",
-    "scheduler": "890:905/scheduler", "refine_steps": "890:905/refiner_step",
-    "refine_cfg": "1633:1612/cfg", "refine_sampler": "1633:1612/sampler_name",
-    "refine_scheduler": "1633:1612/scheduler", "denoise": "1633:1612/denoise",
-    "scale": "1633:1811/scale_by", "upscale": "2124/model_name",
-    "positive": "2177:2178/value", "negative": "2177:2179/value",
+    "model": "890:1365/unet_name",
+    "steps": "890:905/steps_total",
+    "cfg": "890:905/cfg",
+    "sampler": "890:905/sampler_name",
+    "scheduler": "890:905/scheduler",
+    "refine_steps": "890:905/refiner_step",
+    "refine_cfg": "1633:1612/cfg",
+    "refine_sampler": "1633:1612/sampler_name",
+    "refine_scheduler": "1633:1612/scheduler",
+    "denoise": "1633:1612/denoise",
+    "scale": "1633:1811/scale_by",
+    "upscale": "2124/model_name",
+    "positive": "2177:2178/value",
+    "negative": "2177:2179/value",
     "override_negative": "2177:2181/value",
 }
 STUDIO = "1945/advanced_fields"
 SEEDS = {"Anima": ["890:1864/seed"], "Krea2": ["504/seed", "19/seed"]}
 SAVERS = {"Anima": ["775"], "Krea2": ["512", "515"]}
-LOCKED = {"Image Saver", "SaveImage", "PreviewBridge", "Civitai Hash Fetcher (Image Saver)",
-          "ShowText|pysssss", "PromptExpand", "TorchCompileModelAdvanced"}
+LOCKED = {
+    "Image Saver",
+    "SaveImage",
+    "PreviewBridge",
+    "Civitai Hash Fetcher (Image Saver)",
+    "ShowText|pysssss",
+    "PromptExpand",
+    "TorchCompileModelAdvanced",
+}
 
 
 def mapping(name):
@@ -83,8 +98,14 @@ def catalog(name):
             for key in chain(graph, graph["2131"]["inputs"][port][0]):
                 props = nodes[key]["properties"]["animaProfiles"]
                 file = values[key + "/lora_name"]
-                cards.append(dict(id=key, group=groups[key].split(" ·")[0],
-                                  refs=images(props.get(file, {})), refine=port == "refine"))
+                cards.append(
+                    dict(
+                        id=key,
+                        group=groups[key].split(" ·")[0],
+                        refs=images(props.get(file, {})),
+                        refine=port == "refine",
+                    )
+                )
         if len(cards) != sum(n["type"] == "AnimaLoRACard" for n in nodes.values()):
             raise ValueError("卡片数量与串联映射不一致")
         for key in [*PROFILE.values(), STUDIO, "2189/switch", "2151:1/value"]:
@@ -97,10 +118,18 @@ def catalog(name):
                     ident = key + "/" + port
                     for field in ("on", "lora", "strength"):
                         values[ident + "/" + field] = item[field]
-                    cards.append(dict(id=ident, group="首采" if key == "535" else "二采",
-                                      refs=[], refine=key == "536"))
-    return dict(name=name, version=entry["version"], values=values, groups=groups,
-                cards=cards, presets=presets, profile=PROFILE if presets else {})
+                    cards.append(
+                        dict(id=ident, group="首采" if key == "535" else "二采", refs=[], refine=key == "536")
+                    )
+    return dict(
+        name=name,
+        version=entry["version"],
+        values=values,
+        groups=groups,
+        cards=cards,
+        presets=presets,
+        profile=PROFILE if presets else {},
+    )
 
 
 def imports():
@@ -119,12 +148,16 @@ def imports():
                     raw = im.getexif().get(272, "")
                 if isinstance(raw, str) and raw.startswith("prompt:"):
                     api = json.loads(raw[7:])
-                    evidence = {i: n["inputs"] for i, n in api.items()
-                                if n["class_type"] in ("EasyUseAnimaPromptStudioAdvanced",
-                                "AnimaLoRACard", "PrimitiveStringMultiline")}
+                    evidence = {
+                        i: n["inputs"]
+                        for i, n in api.items()
+                        if n["class_type"]
+                        in ("EasyUseAnimaPromptStudioAdvanced", "AnimaLoRACard", "PrimitiveStringMultiline")
+                    }
             refs.append(dict(file=filename, evidence=evidence))
-        yield dict(name=node.get("title", "锁定组合") + " #" + str(node["id"]),
-                   cards=combo["cards"], refs=refs)
+        yield dict(
+            name=node.get("title", "锁定组合") + " #" + str(node["id"]), cards=combo["cards"], refs=refs
+        )
 
 
 def apply_profile(values, preset):
@@ -158,8 +191,11 @@ def compile_plan(config, job):
         quality = values["2140/value"]
         fields = json.loads(values[STUDIO])
         positive, negative, quality_pos, quality_neg, *_ = _build_advanced_prompts(
-            fields, values["1945/use_anima_mod_guidance"], values["1945/use_negative_anima_mod_guidance"],
-            values["1945/pin_trigger_tags_to_front"])
+            fields,
+            values["1945/use_anima_mod_guidance"],
+            values["1945/use_negative_anima_mod_guidance"],
+            values["1945/pin_trigger_tags_to_front"],
+        )
         test = values["2151:1/value"]
         pos = values["2151:2/value"] if test else positive
         neg = values["2151:3/value"] if test else negative
@@ -174,8 +210,14 @@ def compile_plan(config, job):
                 values[key + "enabled"] = False
             if values[key + "enabled"] and (not card["refine"] or quality and values["2131/use_refine"]):
                 words = values[key + "trigger_words"].replace("\n", ",").split(",")
-                active.append(dict(file=file, strength=values[key + "strength"], refine=card["refine"],
-                                   trigger=", ".join(w.strip() for w in words if w.strip())))
+                active.append(
+                    dict(
+                        file=file,
+                        strength=values[key + "strength"],
+                        refine=card["refine"],
+                        trigger=", ".join(w.strip() for w in words if w.strip()),
+                    )
+                )
         graph["775"]["inputs"].update(path="HueLoom/" + job, filename="original", show_preview=True)
         model = preset["model"]
     else:
@@ -184,8 +226,14 @@ def compile_plan(config, job):
         for card in spec["cards"]:
             key = card["id"] + "/"
             if values[key + "on"]:
-                active.append(dict(file=values[key + "lora"], strength=values[key + "strength"],
-                                   refine=card["refine"], trigger=""))
+                active.append(
+                    dict(
+                        file=values[key + "lora"],
+                        strength=values[key + "strength"],
+                        refine=card["refine"],
+                        trigger="",
+                    )
+                )
         for saver in SAVERS[name]:
             graph[saver]["inputs"]["filename_prefix"] = f"HueLoom/{job}/{saver}"
     for key, value in values.items():
@@ -205,20 +253,41 @@ def compile_plan(config, job):
         target[path[-1]] = value
     words = [c["trigger"] for c in active if c["trigger"] and not c["refine"]]
     all_words = [c["trigger"] for c in active if c["trigger"]]
-    summary = dict(model=model, positive=", ".join(words + [pos]), negative=neg,
-                   second=", ".join(all_words + [pos]) if name == "Anima" and quality else "",
-                   loras=active, seeds=[values[k] for k in SEEDS[name]])
+    summary = dict(
+        model=model,
+        positive=", ".join(words + [pos]),
+        negative=neg,
+        second=", ".join(all_words + [pos]) if name == "Anima" and quality else "",
+        loras=active,
+        seeds=[values[k] for k in SEEDS[name]],
+    )
     if name == "Anima":
-        summary["guidance"] = {"positive": "" if test else quality_pos,
-                               "negative": "" if test or values[PROFILE["override_negative"]] else quality_neg}
-        summary["switches"] = {k: values[k] for k in ("2140/value", "2131/use_refine", "2141/value",
-            "2142/value", "2143/value", "2189/switch", "2151:1/value", "1736:1737/value", "reference/enabled")}
+        summary["guidance"] = {
+            "positive": "" if test else quality_pos,
+            "negative": "" if test or values[PROFILE["override_negative"]] else quality_neg,
+        }
+        summary["switches"] = {
+            k: values[k]
+            for k in (
+                "2140/value",
+                "2131/use_refine",
+                "2141/value",
+                "2142/value",
+                "2143/value",
+                "2189/switch",
+                "2151:1/value",
+                "1736:1737/value",
+                "reference/enabled",
+            )
+        }
         summary["sampling"] = {k: values[v] for k, v in PROFILE.items() if k not in ("positive", "negative")}
         summary["size"] = [values["1945/resolution_custom_" + axis] for axis in ("width", "height")]
     else:
         summary["sampling"] = {k: v for k, v in values.items() if k.startswith(("504/", "19/"))}
         summary["size"] = [values["508/width"], values["508/height"]]
-    if any(v <= 0 for v in summary["size"]) or any(type(v) != int or not 0 <= v < 2**53 for v in summary["seeds"]):
+    if any(v <= 0 for v in summary["size"]) or any(
+        type(v) != int or not 0 <= v < 2**53 for v in summary["seeds"]
+    ):
         raise ValueError("尺寸或种子无效")
     return dict(graph=graph, summary=summary, config=dict(config, values=values))
 
@@ -226,8 +295,10 @@ def compile_plan(config, job):
 def check_assets(plan):
     """执行前核对模型和 LoRA，禁止缺失时隐式替换。"""
     summary = plan["summary"]
-    for folder, names in (("diffusion_models", [summary["model"]]),
-                          ("loras", [c["file"] for c in summary["loras"]])):
+    for folder, names in (
+        ("diffusion_models", [summary["model"]]),
+        ("loras", [c["file"] for c in summary["loras"]]),
+    ):
         files = requests.get(URL + "/models/" + folder, timeout=10).json()
         for name in names:
             if name not in files and [Path(f).name for f in files].count(name) != 1:
