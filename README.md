@@ -1,93 +1,263 @@
-# HueLoom · 绘序
+<div align="center">
 
-在 Windows 上用同一个工作台管理生图组合、题材、任务、作品和发布记录。[产品需求](docs/PRD.md) 保留需求评审时的范围，本文说明本机已经接通的路径和验收限制。
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/hueloom-logo-dark.svg">
+  <img src="docs/assets/hueloom-logo.svg" width="400" alt="HueLoom · 绘序">
+</picture>
 
-## 从哪里开始
+### 从灵感到作品，把 AI 创作串成一条完整工作流
 
-在项目目录运行 `pwsh -File .\启动绘序.ps1`，或访问 [本机工作台](http://127.0.0.1:8177/)。服务只监听本机。关闭页面不取消任务。重新打开页面时，以数据库中的执行状态为准。
+**云端发现题材 · 本机生图 · 组合管理 · 作品验收 · 跨平台发布**
 
-1. 在工作台选择 Anima 或 Krea 2。Anima 模型预设来自原文件，模型切换会更新采样参数和追加词。快速档跳过质量阶段。独立放大在图库针对一张 Anima 结果执行。
-2. 选择已有 LoRA 子组合，核对所有成员和权重。应用时启用全部成员，替换旧卡片状态。组合详情把参考图 EXIF 和锁定参数分开显示。缺卡或模型不可用时不要自行替换。
-3. 确认模型、提示词、开关后保存完整组合。全局默认只在组合管理显式指定。创建正式题材须绑定具体版本。从题材进入工作台会载入该版本；本次修改保存在任务快照，不改原组合。
-4. 写入标题，种子留空为随机。填写多行分镜时，每行分别覆盖主正向。先核对最终计划，再确认生成。关闭确认窗只保留待确认记录。队列可暂停、恢复或取消，已运行任务支持按 ComfyUI ID 取消。已运行的采样不能在任意步冻结并续算。
-5. 在作品图库选择保留、成片或删除。未处理结果一直保留。删除仅面向勾选的受管文件，文件身份变化、硬链接或有效发布引用会阻止删除。界面同时报告文件长度和卷可用空间变化，后者可能受其他磁盘写入影响。
-6. 固定种子重试会载入已有参数，继续创作则清空种子。两种操作都要重新核对。图库筛选支持输入题材、角色、标题和日期，选择多张后可对比。AI 复盘使用评分、备注、失败原因及用户授权的互动数据。
+[产品需求](docs/PRD.md) · [安装与启动](#安装与启动) · [Skill 操作指南](skill/hueloom/references/operations.md) · [命令参考](skill/hueloom/references/commands.md)
 
-## 2026-12-26 工作台交互升级
+</div>
 
-- 统一自定义选择菜单和文件搜索框，支持键盘导航。模型预设、LoRA 和组合的真实参考图以横向图片带呈现，点击在页内弹窗查看原图，默认完整适应窗口，支持左右切换、滚轮缩放、原尺寸及放大后拖动。无参考图的预设显式提示，不编造。
-- Anima 只展示画风和画风辅助 LoRA 两栏，精修 LoRA 仍保留原工作流参数，Krea 2 按首采、二采分区。显示分组不修改卡链或权重。
-- “选择载入组合”打开可搜索的组合浏览弹窗；从已启用卡保存命名子组合，已载入组合可重命名，新版本不自动更换题材或默认组合绑定。
-- LoRA 卡上的“命名”仅保存画序显示别名，使用工作流名和节点 ID 定位，不改动 ComfyUI 文件。更换模型文件时只显示对应的参考图，不串图。自建组合没有真实合成预览时，区分成员参考与组合出图。
+---
 
-## 部署与升级
+## 关于绘序
 
-本机要求 Windows、Python 3.13、uv、Chrome 及运行在 127.0.0.1:8188 的原 ComfyUI。安装环境与 ComfyUI Python 分离。默认读取 E:\AI\ComfyUI_windows_portable\ComfyUI，可用 COMFY_ROOT 指定根目录。保留 AnimaLoRACards、EasyUseAnima、rgthree 等原插件及两套工作流。重扫时 Chrome 在后台原生展开子图，通常使用已缓存的 JSON，不常驻第二个画布。
+HueLoom 是一套面向 AI 插画、同人小剧场和系列内容创作的 **本地优先创作管理系统**。
+
+它在现有 ComfyUI 工作流之上提供统一工作台，同时借助 Codex Skill 与云端定时任务，管理选题、创作配置、分镜计划、作品筛选、后期编辑和发布记录。无需为了管理 LoRA、提示词或任务来回移动 ComfyUI 画布。
+
+- **质量优先**：复用现有 Anima、Krea 2 工作流，不替换用户自己的模型或降低生成配置。
+- **云端策划、本机执行**：电脑关机时仍可以探索题材并保留文本计划，恢复连接后再执行。
+- **用户掌控**：模型组合、正式题材、生成计划、图片去留及作品发布均由用户确认。
+
+## 创作全流程
+
+```mermaid
+flowchart LR
+    A["每日题材探索"] --> B["题材 / 系列设定"]
+    B --> C["选择组合 · 提示词 · 分镜"]
+    C --> D{"核对生成计划"}
+    D --> E["ComfyUI 本机生图"]
+    E --> F["候选图验收"]
+    F --> G["最终素材 · Image2 后期"]
+    G --> H["平台发布交接"]
+    H --> I["评分 · 作品复盘"]
+    I --> B
+```
+
+## 核心功能
+
+### 01 · 每日题材探索
+
+让创作不只是临时想到什么就画什么，而是持续发现值得做成系列的选题。
+
+- 默认每天北京时间 **07:00** 由云端定时探索，不要求 Windows 全天开机。
+- 优先关注抖音、小红书、B 站的可核实公开内容，红果、番茄小说作为补充。
+- 对题材主题、受众、剧情机制和历史线索去重；发现值得尝试的题材才提醒。
+- 支持手动探索、调整探索时间、保存灵感提案。用户确认后，提案才转为正式题材。
+
+### 02 · ComfyUI 生图工作台
+
+首版直接适配 **Anima** 与 **Krea 2**，基于现有工作流控制参数，而不是重新实现生图流程。
+
+| 能力 | 说明 |
+| :--- | :--- |
+| 提示词 | 编辑正负向提示词、Prompt Studio 原始字段，支持独立测试提示词 |
+| 模型预设 | 浏览原始模型预设及多张参考图，一键载入匹配参数 |
+| LoRA 卡片 | 画风、画风辅助分类展示，独立启停、调整权重、查看触发词、保存显示别名 |
+| 可视化组合 | 浏览组合参考图、命名与保存组合、按版本载入，保留既有连接顺序 |
+| 生成控制 | 快速/质量模式、HighRez、脸部/眼部修复、最终放大等原工作流开关 |
+| 候选与分镜 | 多张候选、多个分镜、随机种子或固定种子复试，串行生成 |
+
+所有参数沿用实际工作流默认值。统一自定义菜单、滚动条与双栏 LoRA 布局；图片在当前界面弹窗预览，默认完整适应窗口，支持滚轮缩放及原尺寸查看。
+
+### 03 · 题材与组合管理
+
+让系列创作具备一致的风格和设定，而不是每次重新配置。
+
+- 为每个题材保存作品方向、角色设定、创作规范、质量目标、发布平台偏好。
+- 区分 **LoRA 子组合** 和 **完整生图组合**，完整组合包含模型、LoRA 及生成配置。
+- 题材绑定明确的组合版本；AI 可提出题材设定的修订建议，经用户确认后生效。
+- 支持查看历史作品、复用历史参数和组合同版本对照。默认组合由用户明确指定，不自动设定。
+
+### 04 · 作品图库与后期编辑
+
+- 按题材、日期、标题和角色管理作品；每期分别记录候选素材和最终选定素材。
+- 每张候选图都需要用户作出保留或删除的决定，未验收结果不会被自动清理。
+- 支持原图对比、独立放大、查看生成参数、固定种子复试及评分备注。
+- 通过 Skill 对明确选定的保留作品发起 Image2 编辑，例如添加气泡、台词或调整画面，编辑结果作为新版本登记，不覆盖原图。
+- 作品默认保存在 `D:\AIStudio\Works\题材\YYYY-MM-DD-标题\`，本机图片不自动上传到聊天。
+
+### 05 · 一键发起跨平台发布
+
+从已经选定的最终素材生成发布草稿，集中准备标题、描述、标签、素材顺序、目标账号、合集与发布时间，再进入对应平台的投稿流程。
+
+| 平台 | 发布方式 |
+| :--- | :--- |
+| 抖音 | 对接 [social-auto-upload 的 douyin-upload Skill](https://github.com/dreammis/social-auto-upload/tree/main/skills/douyin-upload) 与 sau CLI。支持已确认的 MP4 视频提交；图集走原生创作中心以核对 AI 声明 |
+| 小红书 | 整理图文素材及文案，一键交接至已授权的创作中心 |
+| B 站 | 整理投稿内容与素材，交接至已授权的创作中心 |
+
+> 发布是用户逐次确认的操作，而不是无人值守自动发帖。账号登录、平台原生 AI 声明、素材权利及最终投稿均须核对；只有核实真实发布链接或状态后，才登记发布结果。
+
+### 06 · 任务队列与 AI 复盘
+
+- 生成前冻结完整提示词、模型、LoRA、权重、尺寸、种子及分镜，逐次确认后执行。
+- 队列支持暂停、恢复、取消和核对后重试；失败先解释原因，不自动替换模型或盲目重试。
+- 云端离线计划通过唯一编号恢复，避免同一个计划重复提交。
+- 结合用户评分、失败原因、历史作品及授权取得的实际互动数据提出改进建议，不自动修改已生效的系列设定。
+
+---
+
+## 安装与启动
+
+### 环境要求
+
+- Windows、Python 3.13、uv、Chrome、Codex
+- 本机已配置的 ComfyUI，默认服务地址 `http://127.0.0.1:8188`
+- 原 Anima 与 Krea 2 工作流及其所需模型、自定义节点（AnimaLoRACards、EasyUseAnima、rgthree 等）
+
+项目复用已有生图资产，不会自动下载模型或替换工作流。HueLoom 的 Python 运行环境独立于 ComfyUI。
+
+### 1. 安装本机工作台
+
+在项目根目录打开 PowerShell：
 
 ```powershell
 pwsh -File .\install.ps1
-pwsh -File .\install-skills.ps1
 pwsh -File .\启动绘序.ps1
 ```
 
-正式运行环境在 D:\AIStudio\HueLoom\runtime。中间文件、测试目录和浏览器依赖放在 D:\Codex\HueLoom。工作流文件名在 bridge.py 中。更换工作流后用右上角重新扫描，旧快照依然可追溯，版本变化后需手动核对映射。不要手工修改运行库。
+打开 **[本机工作台 · 127.0.0.1:8177](http://127.0.0.1:8177/)**。
 
-首次安装 Skill 需先准备下述 social-auto-upload 目录。安装脚本拒绝覆盖同名 hueloom。安装后在新会话使用 `$hueloom`，或直接调用 [命令脚本](skill/hueloom/scripts/loom.py)。[命令契约](skill/hueloom/references/commands.md) 包含各命令输入及键名。
+默认读取 `E:\AI\ComfyUI_windows_portable\ComfyUI`。为其他安装位置配置 `COMFY_ROOT`，并在 [bridge.py](bridge.py) 核对工作流文件名。首次扫描或更新工作流时会使用 Chrome 在后台展开原生子图，不改动原流程。
+
+### 2. 安装 Codex Skill
+
+```powershell
+pwsh -File .\install-skills.ps1
+```
+
+首次安装 Skill 前需准备发布插件依赖，详见下方「平台依赖」。脚本不会覆盖同名的已有 Skill。
+
+安装后在新会话中使用 `$hueloom`，即可通过自然语言管理绘序。例如：
+
+> 使用 hueloom，帮我探索值得做成系列插画的题材。先给我选题和分镜，不要直接生图。
+
+> 使用我指定的生图组合，准备 3 张候选图。先让我核对最终提示词和参数。
+
+GUI 与 Skill 使用同一套本机业务接口和数据库。用户可以在聊天中规划，也可以在工作台继续验收。
+
+### 3. 接入每日定时探索（推荐）
+
+建议在 **Dots 云端** 运行题材探索定时任务，Windows 仅负责生图、归档与发布。
+
+- 首次配置个人探索记录及定时任务后，按每日固定时段运行（默认 07:00 北京时间）。
+- 有真实来源、有新意且具备持续创作潜力的题材才写入记录并提醒。
+- 用户确认的离线文本计划可以在下次连通本机时按需同步；定时任务不会自动生图或发布。
+- 工作台内的手动探索、修改时间和 Image2 编辑入口会生成相应的 Codex 指令，交由 Skill 执行，不接管账户登录。
+
+详细配置及权限边界见 [云端与发布操作指南](skill/hueloom/references/operations.md)。
+
+<details>
+<summary><strong>平台发布依赖（social-auto-upload）</strong></summary>
+
+本机发布工具位于 `D:\Codex\HueLoom\social-auto-upload`，采用独立 Python 3.12 环境，原项目锁定版本为 [ea113097](https://github.com/dreammis/social-auto-upload/tree/ea113097bd14956975129f0008ecccd221d02218)。
+
+在该目录安装依赖：
+
+```powershell
+uv sync --frozen --python 3.12
+```
+
+按项目操作说明补装 `tinycss2`、`beautifulsoup4`、`markdown`，从 `conf.example.py` 新建 `conf.py`。设置 `PLAYWRIGHT_BROWSERS_PATH` 为 `D:\Codex\HueLoom\browsers`，然后运行：
+
+```powershell
+.\.venv\Scripts\patchright.exe install chromium
+```
+
+抖音视频由 [publish.py](publish.py) 读取指定版本的发布草稿和视频；逐项确认后提交。账号登录、原生声明和素材权利由用户核对，登录凭据不放入项目或作品目录。
+
+</details>
+
+---
+
+## 系统架构
+
+```mermaid
+flowchart TB
+    subgraph Cloud["云端：策划与探索"]
+        Explore["每日题材探索 + 文本计划"]
+    end
+    subgraph Local["Windows：创作与执行"]
+        Skill["Codex / hueloom Skill"]
+        GUI["HueLoom GUI · :8177"]
+        API["FastAPI 本机接口"]
+        DB[("SQLite · 版本 / 任务 / 作品")]
+        Worker["串行执行器"]
+        Comfy["ComfyUI · :8188"]
+        Works["作品归档与验收"]
+        Publish["投稿交接 / sau CLI"]
+    end
+    Explore <-->|"经授权的文本交接"| Skill
+    Skill <--> API
+    GUI <--> API
+    API <--> DB
+    API --> Worker --> Comfy --> Works
+    Works --> API
+    API --> Publish
+```
+
+<details>
+<summary><strong>数据目录、执行机制与备份</strong></summary>
+
+| 路径 | 用途 |
+| :--- | :--- |
+| `D:\AIStudio\HueLoom` | 本机数据库、编辑/视频收件箱及备份 |
+| `D:\AIStudio\HueLoom\runtime` | 独立 Python 运行环境 |
+| `D:\AIStudio\Works` | 按题材及期数归档的作品 |
+| `D:\Codex\HueLoom` | 中间文件、测试、浏览器及发布依赖 |
+
+支持通过 `HUE_HOME`、`HUE_WORKS`、`COMFY_ROOT` 配置相应目录。
+
+- [bridge.py](bridge.py) 调用原生 `graphToPrompt`，扫描实际工作流及映射。
+- [workflow.py](workflow.py) 冻结生成计划与卡链参数，保持原工作流不变。Anima 参考适配器启用和旁路使用对应的展开图；Krea 2 负向提示词只在原图连接的阶段生效。
+- [studio.py](studio.py) 管理不可变版本、确认状态及作品文件摘要。运行中的任务支持按 ComfyUI ID 取消，但不能保证从任意采样步暂停续算。
+- 本机输出目录从 ComfyUI 运行设置获取，同卷归档至作品库。独立放大复用原图，不重新执行首采。跨卷迁移前需重新规划目录。
+
+点击工作台「备份」可保存 SQLite 一致快照。数据库、作品文件、原工作流、模型与参考图应分别保护；备份不包含图片文件和登录凭据。
+
+恢复使用 `python restore.py 备份绝对路径 全新目录`，不覆盖原数据目录。详见 [restore.py](restore.py) 与 [操作指南](skill/hueloom/references/operations.md)。
+
+</details>
+
+## 验证与开发
 
 ```powershell
 $py = 'D:\AIStudio\HueLoom\runtime\Scripts\python.exe'
+
 & $py -B .\skill\hueloom\scripts\loom.py progress
 & $py -B .\skill\hueloom\scripts\loom.py assets
 & $py -B -m unittest discover -s tests
 & $py -B tests/browser_flow.py
 ```
 
-## 数据与执行
+**已验证：** 16 项后端测试、桌面与窄窗口浏览器回归；Anima/Krea 2 实际生成、独立放大、双候选确认边界、组合版本绑定、参考图及备份恢复。测试通过独立数据库和端口运行，不自动提交真实生成任务。
 
-```mermaid
-flowchart LR
-  Cloud[每日探索和个人页面] -->|按需同步文字计划| Skill[hueloom]
-  Skill --> API[FastAPI 8177]
-  Browser[工作台] --> API
-  API --> DB[(SQLite)]
-  DB --> Queue[串行执行器]
-  Queue -->|确认过的 API 图| Comfy[ComfyUI 8188]
-  Comfy --> Archive[作品与元数据]
-  Archive --> Browser
-```
+**尚待验证：** 首次云端定时执行、实际平台投稿及账号互动数据、用户指定作品的 Image2 编辑。跨平台无人值守回查和云端与本机自动双向同步不作为当前已验证能力。
 
-- bridge.py 调用已安装前端扩展的 graphToPrompt。workflow.py 使用原图版本、卡链和 Prompt Studio 函数生成计划，按映射写入运行副本。Anima 参考适配器的旁路与启用各用一份展开图。Krea 的负向只在原图连接的阶段生效。
-- studio.py 用 records 保存不可变版本，jobs 保存确认时间、远端编号与完整计划，art 保存作品状态及文件摘要。等待中的任务持久保留，失败会暂停后续队列。回执不明确时按本机任务号查队列和历史，不直接重发。
-- 原始输出目录来自 ComfyUI 运行参数，本机为 D:\Codex\ComicStudio\output。按任务分目录并同卷移动至 D:\AIStudio\Works\题材\YYYY-MM-DD-标题。图库缩略图按需在内存生成。ComfyUI 自身的临时预览缓存由原程序管理，绘序不扫描删除历史缓存。
-- 默认数据目录为 D:\AIStudio\HueLoom，可用 HUE_HOME 和 HUE_WORKS 指定数据及作品目录。独立放大使用同卷硬链接，不重新执行首采。跨卷迁移需重新规划目录。
+<details>
+<summary><strong>常见问题</strong></summary>
 
-## 云端、后处理与发布
+- 无法打开工作台：检查 8177 端口及 `D:\Codex\HueLoom\temp\service.err`。
+- 工作流扫描失败：确认 8188、Chrome、原工作流版本及插件；点击重新扫描后核对映射。
+- 模型或卡片缺失：补齐原模型并重扫，不自动下载或替换。旧快照仍可追溯。
+- 脸眼修复的 Masks Combine Batch 报空蒙版：保持失败配置，由用户决定是否调整修复开关。
+- 投稿超时：先核实平台作品列表及审核记录，禁止盲目重发。
 
-[个人页面](https://chatgpt.com/space/page_fd18c95ea9b481919a791904a4771189) 仅保存文字。云端每天北京时间 07:00 搜索公开线索，无有价值发现时保持安静。正式题材及默认组合不自动创建。GUI 中手动探索、修改时间和 Image2 编辑会复制指令，在 Codex 中交由 Skill 执行。页面不会自行获得你的 ChatGPT 登录权限。离线计划按需通过 sync 导入，本机重新核对后确认，重复编号不会再次创建任务。详见 [操作说明](skill/hueloom/references/operations.md)。
+</details>
 
-Image2 编辑仅对明确选定的保留图执行，结果从 edits 收件箱登记为新版本。平台交接前在图库依次选择素材并保存发布草稿，核对账号、顺序、合集、原生 AI 声明和授权。交接只打开创作中心并列出本地路径。发布状态及授权数据须根据真实平台记录填写。
+---
 
-本机 [social-auto-upload](https://github.com/dreammis/social-auto-upload/tree/ea113097bd14956975129f0008ecccd221d02218) 位于 D:\Codex\HueLoom\social-auto-upload，使用独立 Python 3.12 环境。复建时在该目录运行 uv sync --frozen --python 3.12，补装 tinycss2、beautifulsoup4、markdown，从 conf.example.py 新建 conf.py。设置 PLAYWRIGHT_BROWSERS_PATH 为 D:\Codex\HueLoom\browsers，再运行 .venv\Scripts\patchright.exe install chromium。账号登录由用户亲自操作，凭据不放进项目或作品目录。
+<div align="center">
 
-抖音视频通过 publish.py 交给 sau，读取 videos 目录下的 MP4，执行前在终端逐项核对版本。抖音图集命令没有原生声明选项；小红书图文和 B 站原生投稿走创作中心。不可用的声明、未登录或身份验证均须停止。真实发布链接、审核状态、收益资格和互动数据不能从上传退出码推断。
+**HueLoom · 绘序**
 
-## 备份、恢复与排障
+让每一次创作，都能积累为下一次创作的资产。
 
-点击备份生成 SQLite 一致快照，位置在数据目录的 backup。另行保护作品、原工作流、模型和参考图。快照不含图片文件和 sau 登录目录。手动输入的内容会按原文存储，勿将凭据粘贴进备注或提示词。
-
-恢复使用 `python restore.py 备份绝对路径 全新目录`，只接受本机 backup 下的可信文件。保留原库。恢复后的排队任务改为暂停，运行中任务标记待核对。停止当前服务后才可将 HUE_HOME 指向恢复目录。核对作品路径和 ComfyUI 历史后再继续。
-
-- 打不开服务时检查 D:\Codex\HueLoom\temp\service.err 及 8177 端口。扫描失败检查 8188、Chrome、插件加载和源文件版本。
-- #2166 缺少 rucarachiv4-6.safetensors。补齐原模型并恢复对应卡位后再重扫。不会自动下载、替换或指定为默认。
-- Masks Combine Batch 报 non-empty TensorList 表示收到空蒙版。保留原失败配置，是否换画面或调整修复开关由用户决定。
-- 登录过期时，在对应平台亲自登录。投稿超时先核对平台历史，避免重复发送。
-
-## 2026-12-26 本机验收
-
-15 项自动化测试通过。额外的浏览器用例在独立目录和端口创建完整组合、绑定题材并核对两个不同种子的候选，Skill 读取到两个待确认任务，未启动生成。真实备份已恢复到独立目录，完整性检查为 ok，包含 7 条作品记录。
-
-四个模型的蓝釉茶壶任务均完成，Krea 2 保存首采与二采两个输出。独立放大、#2191 双卡自动放大完成。#2154 双卡质量档在 1530:1823 收到空蒙版而失败，按用户要求暂不处理脸眼修复。七次后端图均与冻结提交快照一致。没有自动查看、验收或删除上述图片。
-
-Chrome 在 1440×900、390×844 两种视口检查五页、组合和 Krea 切换。一次回归的启动到首张卡就绪耗时 236 ms，页面切换 39–207 ms，包含 Playwright 调用开销。该轮 JS 堆约 4 MB，屏蔽作品图片请求并启用减少动画。不是完整浏览器内存或真机性能基准。
-
-未实测平台投稿、登录状态、收益和实际互动数据，未执行用户作品 Image2 编辑，未观察到首次云端定时运行。跨平台自动回查、云端与 GUI 无人值守双向同步不在当前已验证能力内。
+</div>
