@@ -1311,7 +1311,7 @@ async function action(op, key) {
   }
   if (op === 'explore') {
     await navigator.clipboard.writeText(
-      '使用 hueloom Skill 立即探索题材，去重后同步有来源的云端线索至本机。不要生成或发布。',
+      '使用 hueloom Skill 立即按 references/discovery-task.md 完整执行题材探索：实际检索、评估 3–5 个候选（证据不足按实际数量），在 Page 追加并核验运行报告（即使 0 候选或阻塞），去重后仅同步有来源的候选提案至本机。不得生成或发布。',
     )
     return note('已复制探索请求，粘贴到 Codex 执行')
   }

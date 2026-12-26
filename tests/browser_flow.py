@@ -42,6 +42,9 @@ def check():
                     viewport={"width":1280,"height":850}
                 )
                 page = browser.pages[0]
+                page.add_init_script("""Object.defineProperty(navigator, 'clipboard', {value: {
+                    writeText: async text => { window.__hueloomClipboard = text; }
+                }});""")
                 page.set_default_timeout(6000)
                 # Keep user reference pixels local and unobserved; verify actual URLs separately.
                 page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2400"><rect width="1400" height="2400" fill="#ddd"/></svg>'))
@@ -67,6 +70,16 @@ def check():
                 connection.update(state="connected",version="0.test",can_restart=False)
                 page.click('[data-op="checkComfy"]')
                 expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","connected")
+                page.wait_for_selector("[data-card-id]")
+                # Manual discovery must ask for the canonical auditable run, not a silent search.
+                page.click('[data-op="page"][data-key="4"]')
+                page.click('[data-op="explore"]')
+                page.wait_for_function("Boolean(window.__hueloomClipboard)")
+                exploration = page.evaluate("window.__hueloomClipboard")
+                assert "references/discovery-task.md" in exploration
+                assert "3–5" in exploration and "0 候选" in exploration
+                assert "不得生成或发布" in exploration and "追加并核验运行报告" in exploration
+                page.click('[data-op="page"][data-key="0"]')
                 page.wait_for_selector("[data-card-id]")
                 card = page.locator("[data-card-id]").first
                 card.locator("summary").click()

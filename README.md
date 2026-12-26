@@ -159,11 +159,11 @@ GUI 与 Skill 使用同一套本机业务接口和数据库。用户可以在聊
 建议在 **Dots 云端** 运行题材探索定时任务，Windows 仅负责生图、归档与发布。
 
 - 首次配置个人探索记录及定时任务后，按每日固定时段运行（默认 07:00 北京时间）。
-- 有真实来源、有新意且具备持续创作潜力的题材才写入记录并提醒。
+- 每次按[题材探索任务提示词](skill/hueloom/references/discovery-task.md)实际检索并评估 3–5 个候选，证据不足时按实际数量记录。无论是否有推荐，都追加可核验的运行报告（来源、查询、筛选理由、阻塞）；只有优质发现或需处理的阻塞才另行提醒。
 - 用户确认的离线文本计划可以在下次连通本机时按需同步；定时任务不会自动生图或发布。
 - 工作台内的手动探索、修改时间和 Image2 编辑入口会生成相应的 Codex 指令，交由 Skill 执行，不接管账户登录。
 
-详细配置及权限边界见 [云端与发布操作指南](skill/hueloom/references/operations.md)。
+详细配置及权限边界见 [云端与发布操作指南](skill/hueloom/references/operations.md)。定时任务与手动探索共用[完整执行协议](skill/hueloom/references/discovery-task.md)；更新时覆盖原任务提示词，不改变排程，不创建重复任务。
 
 <details>
 <summary><strong>平台发布依赖（social-auto-upload）</strong></summary>
