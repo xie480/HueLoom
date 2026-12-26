@@ -1,4 +1,4 @@
-﻿param([switch]$NoBrowser)
+﻿param([switch]$NoBrowser, [switch]$NoComfy)
 $ErrorActionPreference = 'Stop'
 $runtime = 'D:\AIStudio\HueLoom\runtime\Scripts\python.exe'
 $env:PYTHONUTF8 = '1'
@@ -16,5 +16,17 @@ if (!(Get-NetTCPConnection -State Listen -LocalPort 8177 -ErrorAction SilentlyCo
 }
 $response = Invoke-WebRequest -UseBasicParsing $address
 if ($response.Content -notmatch 'HueLoom') { throw '8177 端口已被其他程序占用' }
+# Only start a stopped ComfyUI. The backend adds --disable-auto-launch and never
+# terminates an existing process in this automatic startup path.
+if (!$NoComfy) {
+    try {
+        $headers = @{ 'X-HueLoom' = 'local' }
+        $status = Invoke-RestMethod -Method Post -Uri "${address}api/comfy-start" -Headers $headers -ContentType 'application/json' -Body '{"confirmed":true}' -TimeoutSec 30
+        Write-Output ("ComfyUI: " + $status.state)
+        if ($status.detail) { Write-Output $status.detail }
+    } catch {
+        Write-Warning ("ComfyUI 暂未启动；绘序仍可使用，请在顶部连接状态处核对。 " + $_.Exception.Message)
+    }
+}
 if (!$NoBrowser) { Start-Process $address }
 Write-Output $address

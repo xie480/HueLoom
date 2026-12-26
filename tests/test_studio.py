@@ -57,7 +57,7 @@ class StudioTests(unittest.TestCase):
             patch.object(comfy_connection, "LAUNCHED_AT", 0),
             patch.object(comfy_connection, "output_directory", return_value=output),
             patch.object(comfy_connection, "health", return_value={"state":"offline"}) as health,
-            patch.object(comfy_connection, "processes", return_value=[]),
+            patch.object(comfy_connection, "processes", return_value=[]) as processes,
             patch.object(comfy_connection, "port_owners", return_value=set()),
             patch.object(comfy_connection, "port_open", return_value=False),
             patch.object(comfy_connection.subprocess, "Popen") as launch,
@@ -69,10 +69,15 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(comfy_connection.recover(True)["state"],"connected")
             launch.assert_not_called()
             health.return_value={"state":"offline"}
-            result=comfy_connection.recover(True)
+            processes.return_value=[(12345,"existing-process")]
+            self.assertEqual(comfy_connection.recover(True,start_only=True)["state"],"offline")
+            launch.assert_not_called()
+            kill.assert_not_called()
+            processes.return_value=[]
+            result=comfy_connection.recover(True,start_only=True)
             self.assertEqual(result["state"],"starting")
             command=launch.call_args.args[0]
-            self.assertEqual(command,[str(exe),"-s",str(root/"main.py"),"--windows-standalone-build","--output-directory",str(output)])
+            self.assertEqual(command,[str(exe),"-s",str(root/"main.py"),"--windows-standalone-build","--disable-auto-launch","--output-directory",str(output)])
             kill.assert_not_called()
 
     def test_comfy_recovery_blocks_active_job(self):

@@ -96,8 +96,8 @@ def output_directory():
     return path
 
 
-def recover(confirmed):
-    """Recover the disconnected local service only after explicit user confirmation."""
+def recover(confirmed, start_only=False):
+    """Start on request; only an explicit recovery action may terminate an existing process."""
     global LAUNCH, LAUNCHED_AT
     if confirmed is not True:
         raise ValueError("\u8bf7\u5148\u786e\u8ba4\u6062\u590d ComfyUI")
@@ -114,6 +114,9 @@ def recover(confirmed):
             raise ValueError("8188 \u7aef\u53e3\u88ab\u5176\u4ed6\u8fdb\u7a0b\u6216\u591a\u4e2a ComfyUI \u5360\u7528\uff0c\u8bf7\u624b\u52a8\u6838\u5bf9")
         if port_open() and not owners:
             raise ValueError("\u7aef\u53e3\u5df2\u6253\u5f00\u4f46\u6700\u7ec8\u6240\u6709\u8005\u4e0d\u660e\uff0c\u4e0d\u6267\u884c\u91cd\u542f")
+        if matches and start_only:
+            # Launcher auto-start never terminates another process, even if it is not ready.
+            return dict(status, detail="Existing ComfyUI process left running")
         if matches:
             # A late successful response always wins over a restart request.
             if health()["state"] == "connected":
@@ -135,7 +138,7 @@ def recover(confirmed):
         with (logs / "comfyui-recovery.log").open("ab") as log:
             LAUNCH = subprocess.Popen(
                 [str(EXE), "-s", str(ROOT / "main.py"), "--windows-standalone-build",
-                 "--output-directory", str(output)],
+                 "--disable-auto-launch", "--output-directory", str(output)],
                 cwd=str(ROOT.parent), stdout=log, stderr=subprocess.STDOUT,
                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
             )

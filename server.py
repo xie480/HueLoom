@@ -258,6 +258,8 @@ def execute(op: str, data: dict):
             )
         if op == "comfy-status":
             return comfy_health()
+        if op == "comfy-start":
+            return comfy_recover(data.get("confirmed"), start_only=True)
         if op == "comfy-recover":
             with db() as c:
                 busy = c.execute("select count(*) from jobs where state in (?,?)", ("\u8fd0\u884c", "\u6392\u961f")).fetchone()[0]

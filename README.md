@@ -128,6 +128,8 @@ pwsh -File .\启动绘序.ps1
 
 打开 **[本机工作台 · 127.0.0.1:8177](http://127.0.0.1:8177/)**。
 
+启动绘序默认自动启动未运行的 ComfyUI（添加 `--disable-auto-launch`），只打开绘序页面，不弹出 ComfyUI 网页。已运行的进程直接复用；若只想启动绘序，使用 `-NoComfy`。
+
 顶部 ComfyUI 状态每 4 秒检查一次。断开时可手动重新检测或确认启动/重启便携版 ComfyUI；不自动重启，有运行或排队任务时拒绝重启。恢复时保留已核对的输出目录，也可设置 HUE_COMFY_OUTPUT_DIR。
 
 默认读取 `E:\AI\ComfyUI_windows_portable\ComfyUI`。为其他安装位置配置 `COMFY_ROOT`，并在 [bridge.py](bridge.py) 核对工作流文件名。首次扫描或更新工作流时会使用 Chrome 在后台展开原生子图，不改动原流程。
