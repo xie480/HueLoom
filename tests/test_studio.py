@@ -1,0 +1,170 @@
+"""在隔离数据库和目录中验证共享服务，绝不提交真实生成。"""
+from contextlib import closing
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+import delivery
+import server
+import studio
+import workflow
+
+
+class StudioTests(unittest.TestCase):
+    """使用已扫描的本机工作流和独立测试库验证执行边界。"""
+
+    def setUp(self):
+        """隔离作品和数据库，保留真实工作流映射。"""
+        temp = tempfile.TemporaryDirectory(dir=r"D:\Codex\HueLoom\temp")
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for module in (studio, delivery):
+            for name, path in dict(DATABASE=self.root / "data.sqlite", WORKS=self.root / "works", HOME=self.root).items():
+                mock = patch.object(module, name, path)
+                mock.start()
+                self.addCleanup(mock.stop)
+        studio.init()
+        self.client = TestClient(server.app, base_url="http://" + server.HOST)
+        self.config = workflow.catalog("Anima")
+        for name in ("groups", "cards", "presets", "profile"):
+            del self.config[name]
+        self.values = self.config["values"]
+        self.values["890:1864/seed"] = None
+
+    def test_scan(self):
+        """重复导入不增量，也不会生成默认组合。"""
+        studio.init()
+        with studio.db() as c:
+            self.assertEqual([tuple(r) for r in c.execute("select kind,count(*) from records group by kind")], [("lora", 9)])
+
+    def test_profiles(self):
+        """所有预设写入真实模型、调度和提示路由。"""
+        for p in workflow.catalog("Anima")["presets"]:
+            workflow.apply_profile(self.values, p)
+            plan = workflow.compile_plan(self.config, "test")
+            self.assertEqual(plan["graph"]["890:1365"]["inputs"]["unet_name"], p["model"])
+            self.assertEqual(plan["graph"]["890:905"]["inputs"]["scheduler"], p["scheduler"])
+            if p["override_negative"]:
+                self.assertEqual(plan["summary"]["negative"], p["negative"])
+
+    def test_chain(self):
+        """中间禁用卡片不丢弃下游，精修仅二采生效。"""
+        cards = workflow.catalog("Anima")["cards"]
+        for i, card in enumerate(cards):
+            key = card["id"]
+            self.values[key + "/enabled"] = i in (0, 2, len(cards)-1)
+            self.values[key + "/trigger_words"] = "word" + str(i)
+        self.values.update({"2140/value": True, "2131/use_refine": True, "2151:1/value": True,
+                            "2151:2/value": "tea", "2189/switch": True})
+        p = workflow.compile_plan(self.config, "test")
+        self.assertEqual(p["summary"]["positive"], "word0, word2, tea")
+        self.assertEqual(p["summary"]["second"], "word0, word2, word35, tea")
+        self.assertTrue(p["graph"]["2189"]["inputs"]["switch"])
+        self.assertEqual(p["graph"][cards[2]["id"]]["inputs"]["previous"][0], cards[1]["id"])
+
+    def test_reference(self):
+        """旁路与启用适配器分别使用原生展开图。"""
+        for enabled in (True, False):
+            self.values["reference/enabled"] = enabled
+            self.assertEqual("2116" in workflow.compile_plan(self.config, "test")["graph"], enabled)
+
+    def test_krea(self):
+        """验证真实 Krea 双加载器的独立开关。"""
+        spec = workflow.catalog("Krea2")
+        spec["values"]["535/lora_1/on"] = False
+        spec["values"]["536/lora_1/on"] = True
+        p = workflow.compile_plan(spec, "test")
+        self.assertFalse(p["graph"]["535"]["inputs"]["lora_1"]["on"])
+        self.assertTrue(p["graph"]["536"]["inputs"]["lora_1"]["on"])
+
+    def test_version(self):
+        """旧题材引用保持原版本，过期编辑冲突被拒绝。"""
+        with studio.db() as c:
+            combo = dict(name="测试", config=self.config)
+            binding = studio.save(c, "full", combo)
+            topic = studio.save(c, "topic", dict(name="茶", binding=binding))
+            self.values["2140/value"] = True
+            studio.save(c, "full", combo, *binding)
+            self.assertEqual(studio.record(c, *topic)["data"]["binding"], binding)
+            self.assertFalse(studio.record(c, *binding)["data"]["config"]["values"]["2140/value"])
+            with self.assertRaises(ValueError):
+                studio.save(c, "full", combo, *binding)
+
+    def test_batch(self):
+        """分镜使用不同随机种子，确认后不可重复确认，暂停可恢复。"""
+        with studio.db() as c:
+            plans = server.batch(c, dict(title="测试", config=self.config, scenes=["tea","tree"], count=2))
+            self.assertEqual(len(set(x["summary"]["seeds"][0] for x in plans)), 4)
+            key = plans[0]["id"]
+            self.assertFalse(c.execute("select confirmed from jobs where id=?", (key,)).fetchone()[0])
+            studio.transition(c, key, "确认生成")
+            with self.assertRaises(ValueError):
+                studio.transition(c, key, "确认生成")
+            for op in ("暂停", "恢复", "取消"):
+                studio.transition(c, key, op)
+        self.assertFalse(studio.tick())
+
+    def test_guard(self):
+        """未授权跨站请求、过期配置和路径穿越失败。"""
+        self.assertEqual(self.client.post("/api/state", json={}).status_code, 403)
+        self.assertEqual(self.client.post("/api/state", json={}, headers={"X-HueLoom":"local","Origin":"https://example.org"}).status_code, 403)
+        with self.assertRaises(ValueError):
+            studio.safe_name("../路径")
+        self.config["version"] = "invalid"
+        with self.assertRaises(ValueError):
+            workflow.compile_plan(self.config, "test")
+
+    def fixture(self, c):
+        """在临时目录构造测试输出，走真实归档函数并返回记录。"""
+        key, plan = studio.prepare(c, self.config, "作品")
+        folder = self.root / "HueLoom" / key
+        folder.mkdir(parents=True)
+        Image.new("RGB", (32, 32), "blue").save(folder / "sample.png")
+        ref = dict(filename="sample.png", type="output", subfolder="HueLoom/" + key)
+        studio.archive(c, key, plan, {"outputs":{"775":{"images":[ref]}}}, self.root)
+        return c.execute("select * from art").fetchone()
+
+    def test_files(self):
+        """截图副本只留一份，硬链接存在时拒绝删除，验收后清理。"""
+        with studio.db() as c:
+            row = self.fixture(c)
+            self.assertFalse(Path(json.loads(row["info"])["source"]).exists())
+            path = Path(row["path"])
+            link = self.root / "shared.png"
+            link.hardlink_to(path)
+            with self.assertRaises(ValueError):
+                studio.decide(c, row["id"], "删除")
+            link.unlink()
+            studio.decide(c, row["id"], "保留")
+            self.assertEqual(studio.decide(c, row["id"], "删除"), row["size"])
+            self.assertFalse(path.exists())
+        self.assertEqual(self.client.get("/media/art/" + row["id"]).status_code, 404)
+
+    def test_release(self):
+        """素材交接必须保留，二次交接冲突，禁止清理引用。"""
+        with studio.db() as c:
+            row = self.fixture(c)
+            data = dict(name="测试", state="草稿", rights=True, declaration="AI", platform="douyin",
+                        account="test", images=[row["id"]])
+            with self.assertRaises(ValueError):
+                studio.save(c, "release", data)
+            studio.decide(c, row["id"], "保留")
+            version = studio.save(c, "release", data)
+            self.assertEqual(delivery.handoff(c, *version)["files"], [row["path"]])
+            with self.assertRaises(ValueError):
+                delivery.handoff(c, *version)
+            with self.assertRaises(ValueError):
+                studio.decide(c, row["id"], "删除")
+
+    def test_export(self):
+        """拒绝明文凭据，备份可打开。"""
+        with studio.db() as c:
+            with self.assertRaises(ValueError):
+                studio.save(c, "setting", dict(name="测试", token="invalid"))
+        with closing(studio.sqlite3.connect(delivery.backup())) as c:
+            self.assertEqual(c.execute("pragma integrity_check").fetchone()[0], "ok")

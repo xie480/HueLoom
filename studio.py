@@ -96,7 +96,7 @@ def save(c, kind, data, key=None, rev=0):
 
 def safe_name(text):
     """限制作品路径为单个合法 Windows 文件名。"""
-    if not text.strip(" .") or re.search(r'[<>:"/\\|?*\x00-\x1f]', text) or text.endswith((" ", ".")) or Path(text).is_reserved():
+    if not text.strip(" .") or re.search(r'[<>:"/\\|?*\x00-\x1f]', text) or text.endswith((" ", ".")) or os.path.isreserved(text):
         raise ValueError("题材或标题含无效路径字符")
     return text
 

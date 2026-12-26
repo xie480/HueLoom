@@ -1,6 +1,7 @@
 """作品衍生版本、发布确认与本机备份。"""
 import os
 import re
+from contextlib import closing
 import sqlite3
 import subprocess
 import uuid
@@ -79,7 +80,7 @@ def backup():
     """创建仅含本机业务库的 SQLite 一致快照，独立于登录目录和像素文件。"""
     dest = HOME / "backup" / (uuid.uuid4().hex + ".sqlite")
     dest.parent.mkdir(exist_ok=True)
-    with sqlite3.connect(DATABASE) as src, sqlite3.connect(dest) as target:
+    with closing(sqlite3.connect(DATABASE)) as src, closing(sqlite3.connect(dest)) as target:
         src.backup(target)
         if target.execute("pragma integrity_check").fetchone()[0] != "ok":
             raise ValueError("备份完整性检查失败")
