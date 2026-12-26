@@ -168,3 +168,51 @@ class StudioTests(unittest.TestCase):
                 studio.save(c, "setting", dict(name="测试", token="invalid"))
         with closing(studio.sqlite3.connect(delivery.backup())) as c:
             self.assertEqual(c.execute("pragma integrity_check").fetchone()[0], "ok")
+
+    def test_cloud_idempotency(self):
+        """离线文本按来源去重，更改不能冒用原确认编号。"""
+        payload = dict(key="source-01", kind="proposal", data=dict(name="系列", source="https://example.org/test"))
+        with studio.db() as c:
+            first = server.sync_cloud(c, payload)
+            self.assertEqual(first, server.sync_cloud(c, payload))
+            payload["data"]["name"] = "变更"
+            with self.assertRaises(ValueError):
+                server.sync_cloud(c, payload)
+
+    def test_edited_version(self):
+        """测试图只在保留后允许另存，原图不被替换。"""
+        with studio.db() as c:
+            row = self.fixture(c)
+            folder = self.root / "edits"
+            folder.mkdir()
+            edited = folder / "edited.png"
+            Image.new("RGB", (16, 16), "red").save(edited)
+            with self.assertRaises(ValueError):
+                delivery.edited(c, row["id"], edited, "编辑")
+            studio.decide(c, row["id"], "保留")
+            child = delivery.edited(c, row["id"], edited, "编辑")
+            saved, dest = delivery.asset(c, child)
+            self.assertTrue(dest.exists())
+            self.assertTrue(Path(row["path"]).exists())
+            self.assertEqual(saved["status"], "待验收")
+
+    def test_http_plan(self):
+        """走 HTTP 冻结原图配置，不进入执行队列。"""
+        headers = {"X-HueLoom": "local"}
+        result = self.client.post("/api/plan", json={"config": self.config, "title":"HTTP 测试"}, headers=headers)
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(len(result.json()), 1)
+        self.assertFalse(studio.tick())
+        jobs = self.client.post("/api/state", json={}, headers=headers).json()["jobs"]
+        self.assertEqual(jobs[0]["state"], "待确认")
+        self.assertIsNone(jobs[0]["confirmed"])
+
+    def test_file_change(self):
+        """已有文件被用户替换后，禁止按数据库旧记录删除。"""
+        with studio.db() as c:
+            row = self.fixture(c)
+            path = Path(row["path"])
+            path.write_bytes(b"changed")
+            with self.assertRaises(ValueError):
+                studio.decide(c, row["id"], "删除")
+            self.assertTrue(path.exists())

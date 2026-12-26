@@ -98,6 +98,7 @@ function input(key,label,large=false) {
   const v = values[key]
   const disabled=spec.name==='Anima' && !values['2140/value'] && ['2131/use_refine','2141/value','2142/value','2143/value'].includes(key)
   const list=key.endsWith('/image')?'sources':key.endsWith('/lora_name')||key.endsWith('/lora')?'loras':''
+  if(key==='1744/image'||key==='2117/image') return '<label>'+esc(label)+'<input list="sources" data-param="'+key+'" value="'+esc(v)+'"><input type="file" data-upload="'+key+'" accept="image/png,image/jpeg,image/webp"></label>'
   const attr = `data-param="${esc(key)}" ${disabled?'disabled':''} ${list?`list="${list}"`:''}`
   if(typeof v==='boolean') return `<label class="switch">${esc(label)}<input ${attr} type="checkbox" ${v?'checked':''}></label>`
   const num = typeof v==='number'||v===null
@@ -208,7 +209,7 @@ function library(kinds) {
     ${group?btn('enter','进入工作台',key)+btn('history','历史作品',key):''}
     ${current?btn('edit','编辑',key)+btn('archive','归档',key):''}
     ${current&&r.kind==='full'?btn('default','设为默认',key):''}
-    ${current&&r.kind==='proposal'?btn('accept','转为题材',key):''}
+    ${current&&r.kind==='draft'&&r.data.topic?btn('revise','审阅修订',key):''}${current&&r.kind==='proposal'?btn('accept','转为题材',key):''}
     ${current&&r.kind==='release'&&r.data.state==='草稿'?btn('handoff','核对投稿',key):''}</div></article>`
   }).join('') || '<p class="sub">暂无记录</p>'
 }
@@ -225,7 +226,7 @@ function gallery() {
     ${a.status==='已删除'?'已清理':`<a href="/media/art/${id}" target="_blank"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
     <label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id)?'checked':''}></label>
     <div class="bar">${btn('保留','保留',id)}${btn('删除','删除',id)}${btn('成片','选为成片',id)}${btn('folder','目录',id)}
-    ${btn('upscale','独立放大',id)}${btn('feedback','评分与备注',id)}</div>`}
+    ${btn('upscale','独立放大',id)}${btn('feedback','评分与备注',id)}${btn('image2','Image2 编辑',id)}</div>`}
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace','参数',j.id)}${btn('reuse','继续创作',j.id)}${btn('retry','固定种子',j.id)}</div></article>`
   }).join('') || '还没有作品'
 }
@@ -248,7 +249,7 @@ function render() {
   if(selected===1) $('main').innerHTML=head+btn('new','新增题材','topic','primary')+'</div><div class="grid">'+library(['topic','draft'])+'</div>'
   if(selected===2) $('main').innerHTML=head+select('status',['全部','待验收','保留','成片','已删除'].map(s=>[s,s]))+btn('compare','对比')+btn('保留','保留所选')+btn('删除','删除所选')+btn('new','发布草稿','release')+'</div><div class="grid">'+gallery()+'</div><h2>发布与复盘</h2>'+library(['release','feedback'])
   if(selected===3) $('main').innerHTML=head+btn('new','保存当前完整组合','full')+btn('new','保存当前 LoRA','lora')+'</div><div class="grid">'+library(['full','lora'])+'</div>'
-  if(selected===4) $('main').innerHTML=head+btn('new','新增提案','proposal')+btn('cloud','云端探索')+'</div><div class="split"><section><h2>执行队列与历史</h2><div id="jobs">'+jobs()+'</div></section><section><h2>探索提案</h2>'+library(['proposal'])+'</section></div>'
+  if(selected===4) $('main').innerHTML=head+btn('new','新增提案','proposal')+btn('cloud','云端探索')+btn('explore','手动探索指令')+'</div><div class="split"><section><h2>执行队列与历史</h2><div id="jobs">'+jobs()+'</div></section><section><h2>探索提案</h2>'+library(['proposal'])+'</section></div>'
 }
 
 // 按类型编辑业务字段，明确显示绑定版本和发布素材顺序。
@@ -266,7 +267,7 @@ function editor(kind,existing=null,copy=false) {
   if(kind==='release') {
     data.images ||= [...chosen]
     data.state ||= '草稿'
-    Object.assign(labels,{account:'目标账号别名',collection:'已有合集',description:'描述与话题',declaration:'原生 AI 声明',link:'实际作品链接',metrics:'授权获取的互动数据'})
+    Object.assign(labels,{account:'目标账号别名',video:'抖音 MP4 文件名 · videos 目录',tags:'话题标签',schedule:'定时 · YYYY-MM-DD HH:mm',collection:'已有合集',description:'描述与话题',declaration:'原生 AI 声明',link:'实际作品链接',metrics:'授权获取的互动数据'})
   }
   editing={kind,data,...(existing&&!copy?{key:existing.id,rev:existing.rev}:{})}
   let extra=''
@@ -331,7 +332,21 @@ async function action(op,key) {
   if(op==='resetField') fields[key]=JSON.parse(spec.values[studio])[key]
   if(op==='off') for(const c of spec.cards) values[keys(c)[0]]=false
   if(op==='detach') topic=null
+  if(op==='image2') {
+    const a=state.art.find(x=>x.id===key)
+    if(!['保留','成片'].includes(a.status)) throw Error('请先保留该图片')
+    const instruction=prompt('输入编辑要求。复制指令后，在 Codex 中明确授权本次 Image2 编辑。')
+    if(!instruction) return
+    const message='使用 hueloom Skill，仅对已保留作品 '+key+' 进行 Image2 编辑并另存新版本。编辑要求为 '+instruction
+    await navigator.clipboard.writeText(message)
+    return note('已复制编辑请求，粘贴到 Codex 后确认')
+  }
   if(op==='params') return document.querySelector('aside').scrollIntoView()
+  if(op==='revise') {
+    const draft=await read(key)
+    const r=await read(draft.data.topic.join('@'))
+    return editor('topic',{...r,data:{...r.data,summary:draft.data.summary}})
+  }
   if(op==='new') return editor(key)
   if(op==='save') return persist()
   if(op==='apply') return apply(key)
@@ -355,6 +370,7 @@ async function action(op,key) {
       const last=latest('setting').find(x=>x.data.name==='默认组合')
       await api('save',{kind:'setting',key:last?.id,rev:last?.rev||0,data:{name:'默认组合',binding:[r.id,r.rev]}})
     }
+    if(op==='handoff'&&r.data.video) return sheet('视频发布确认','<p>请在本机项目终端核对并执行</p><pre>D:\\Codex\\HueLoom\\venv\\Scripts\\python.exe publish.py '+esc(r.id)+' '+r.rev+'</pre>')
     if(op==='handoff'&&confirm('核对平台和内容后前往创作中心，投稿仍需手动确认。\n'+JSON.stringify(r.data,null,2))) {
       const pack=await api('handoff',{key:r.id,rev:r.rev})
       await sync()
@@ -400,6 +416,10 @@ async function action(op,key) {
     Object.assign(form,{title:plan.title,character:plan.character,scenes:'',count:1})
     return load(plan.config.name,plan.config,plan.topic?await read(plan.topic.join('@')):null)
   }
+  if(op==='explore') {
+    await navigator.clipboard.writeText('使用 hueloom Skill 立即探索题材，去重后同步有来源的云端线索至本机。不要生成或发布。')
+    return note('已复制探索请求，粘贴到 Codex 执行')
+  }
   if(op==='cloud') return sheet('每日 07:00 · 北京时间','<p>通过 hueloom Skill 同步云端记录，可对话修改时间或立即探索。</p><a target="_blank" href="https://chatgpt.com/space/page_fd18c95ea9b481919a791904a4771189">打开探索与离线任务记录</a>')
   await sync()
   render()
@@ -408,6 +428,13 @@ async function action(op,key) {
 // 输入时只改内存，避免重新挂载造成焦点跳动。
 function onInput({target:el}) {
   const d=el.dataset
+  if(d.upload&&el.files[0]) {
+    fetch('/reference',{method:'POST',headers:{'X-HueLoom':'local'},body:el.files[0]}).then(res=>res.json()).then(data=>{
+      if(data.error) throw Error(data.error)
+      values[d.upload]=data.image
+      render()
+    }).catch(e=>note(e.message))
+  }
   if(d.param) values[d.param]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?null:Number(el.value)):el.value
   if(['2151:1/value','2140/value'].includes(d.param)) render()
   if(el.id==='aspect'&&el.value) {

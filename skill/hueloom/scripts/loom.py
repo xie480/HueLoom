@@ -21,7 +21,7 @@ def call(op, data):
 def main():
     """从文件或命令行取得参数，输出 UTF-8 JSON 或打开工作台。"""
     parser = argparse.ArgumentParser()
-    parser.add_argument("op", choices="open state progress assets catalog scan record save plan task job upscale decide folder backup edited handoff check".split())
+    parser.add_argument("op", choices="open sync state progress assets catalog scan record save plan task job upscale decide folder backup edited handoff check".split())
     parser.add_argument("data", nargs="?", default="{}")
     parser.add_argument("--file", type=Path)
     args = parser.parse_args()

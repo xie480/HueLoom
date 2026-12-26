@@ -1,5 +1,6 @@
 """绘序回环 API，浏览器与 Skill 共享同一命令入口。"""
 import io
+import re
 import json
 import os
 import threading
@@ -13,7 +14,7 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from bridge import ROOT, scan
+from bridge import ROOT, scan, HOME, digest
 from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import db, decide, encode, get, init, prepare, record, save, transition, worker
@@ -114,7 +115,14 @@ def command(c, op, data):
     if op == "record":
         return record(c, data["id"], data["rev"])
     if op == "save":
+        if data["kind"] == "release" and data["data"].get("video"):
+            path = (HOME / "videos" / data["data"]["video"]).resolve()
+            if path.parent != (HOME / "videos").resolve() or path.suffix.lower() != ".mp4":
+                raise ValueError("视频必须在绘序视频目录中")
+            data["data"]["videoHash"] = digest(path)
         return save(c, **data)
+    if op == "sync":
+        return sync_cloud(c, data)
     if op == "plan":
         return batch(c, data)
     if op == "upscale":
@@ -136,6 +144,53 @@ def command(c, op, data):
     if op == "handoff":
         return handoff(c, **data)
     raise ValueError("未知操作")
+
+
+def sync_cloud(c, data):
+    """按个人页面记录编号去重，仅创建提案或待核对计划，不信任外部确认。"""
+    key = data["key"]
+    if not re.fullmatch(r"[\w-]{1,120}", key):
+        raise ValueError("无效云端编号")
+    c.execute("create table if not exists inbox(id text primary key, result text, payload text)")
+    known = c.execute("select * from inbox where id=?", (key,)).fetchone()
+    canonical = json.dumps(data, sort_keys=True, ensure_ascii=False)
+    if known:
+        if known["payload"] != canonical:
+            raise ValueError("同一云端编号的计划已更改，请重新确认")
+        return json.loads(known["result"])
+    if data["kind"] == "proposal":
+        item = data["data"]
+        if not item.get("source"):
+            raise ValueError("云端线索必须提供来源")
+        result = save(c, "proposal", item)
+    elif data["kind"] == "plan":
+        if not data.get("confirmed_at") or not data["data"].get("topic"):
+            raise ValueError("缺少云端确认时间或题材版本")
+        result = batch(c, data["data"])
+    else:
+        raise ValueError("不支持的云端记录")
+    c.execute("insert into inbox values(?,?,?)", (key, encode(result), canonical))
+    return result
+
+
+@app.post("/reference")
+async def reference(request: Request):
+    """验证本机参考图并复制到专用输入目录，永不覆盖已有文件。"""
+    raw = await request.body()
+    try:
+        with Image.open(io.BytesIO(raw)) as im:
+            if im.format not in ("JPEG", "PNG", "WEBP"):
+                return JSONResponse({"error": "只支持 JPEG、PNG 或 WebP"}, 400)
+            extension = im.format.lower()
+            im.verify()
+    except (OSError, SyntaxError, ValueError):
+        return JSONResponse({"error": "参考图损坏"}, 400)
+    folder = ROOT / "input/HueLoom"
+    folder.mkdir(exist_ok=True)
+    dest = folder / (uuid.uuid4().hex + "." + extension)
+    with dest.open("xb") as stream:
+        stream.write(raw)
+    return {"image": "HueLoom/" + dest.name}
 
 
 @app.post("/api/{op}")
