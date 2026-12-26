@@ -1156,6 +1156,49 @@ async function onClick(event) {
 
 // Keep the original image on the loopback service and the underlying dialog open.
 let previewItems = [], previewIndex = 0, previewOpener = null
+let previewScale = 1, previewFitScale = 1, previewFitMode = true
+let previewDrag = null
+const zoomControls = ['previewMinus','previewPlus','previewZoom','previewActual']
+
+// Measure the viewer itself, not the viewport or the intrinsic image box.
+function fitPreview() {
+  const image = $('previewImage')
+  const stage = $('previewStage')
+  if (!image.naturalWidth || !image.naturalHeight || !stage.clientWidth) return
+  image.style.width = '0px'
+  image.style.height = '0px'
+  previewFitScale = Math.min(stage.clientWidth / image.naturalWidth, stage.clientHeight / image.naturalHeight)
+  previewFitMode = true
+  resizePreview(previewFitScale)
+  stage.scrollLeft = 0
+  stage.scrollTop = 0
+}
+function resizePreview(scale, position = null) {
+  const image = $('previewImage')
+  const stage = $('previewStage')
+  if (!image.naturalWidth || !image.naturalHeight) return
+  const stageBox = stage.getBoundingClientRect()
+  const anchor = position || {clientX:stageBox.left + stage.clientWidth/2,clientY:stageBox.top + stage.clientHeight/2}
+  const before = image.getBoundingClientRect()
+  const clamp = val => Math.min(1,Math.max(0,val))
+  const x = before.width ? clamp((anchor.clientX-before.left)/before.width) : .5
+  const y = before.height ? clamp((anchor.clientY-before.top)/before.height) : .5
+  previewScale = Math.max(previewFitScale/4,Math.min(Math.max(4,previewFitScale),scale))
+  image.style.width = Math.max(1,Math.floor(image.naturalWidth*previewScale))+'px'
+  image.style.height = Math.max(1,Math.floor(image.naturalHeight*previewScale))+'px'
+  if (!previewFitMode) {
+    const after = image.getBoundingClientRect()
+    stage.scrollLeft += after.left + after.width*x - anchor.clientX
+    stage.scrollTop += after.top + after.height*y - anchor.clientY
+  }
+  $('previewScale').textContent = Math.round(previewScale*100)+'%'
+  stage.classList.toggle('can-pan',stage.scrollWidth>stage.clientWidth+1 || stage.scrollHeight>stage.clientHeight+1)
+}
+function zoomPreview(factor, position = null) {
+  previewFitMode = false
+  resizePreview(previewScale*factor, position)
+}
+
 function renderPreview() {
   const item = previewItems[previewIndex]
   const image = $('previewImage')
@@ -1164,12 +1207,15 @@ function renderPreview() {
   $('previewNavigation').hidden = previewItems.length < 2
   $('previewPrevious').disabled = previewIndex === 0
   $('previewNext').disabled = previewIndex === previewItems.length - 1
-  $('previewStage').classList.remove('actual-size')
+  $('previewStage').classList.remove('can-pan')
   $('previewStage').scrollTop = 0
   $('previewStage').scrollLeft = 0
-  $('previewZoom').setAttribute('aria-pressed','false')
-  $('previewZoom').textContent = '原尺寸'
+  previewFitMode = true
+  $('previewScale').textContent = '--%'
+  zoomControls.forEach(id=>$(id).disabled=true)
   image.hidden = true
+  image.style.width = '0px'
+  image.style.height = '0px'
   image.alt = item.label || '图片'
   $('previewStatus').hidden = false
   $('previewStatus').textContent = '正在读取原图...'
@@ -1210,14 +1256,40 @@ function initPreview() {
   $('previewClose').addEventListener('click',()=>dialog.close())
   $('previewPrevious').addEventListener('click',()=>movePreview(-1))
   $('previewNext').addEventListener('click',()=>movePreview(1))
-  $('previewZoom').addEventListener('click',()=>{
-    const actual = $('previewStage').classList.toggle('actual-size')
-    $('previewZoom').setAttribute('aria-pressed',String(actual))
-    $('previewZoom').textContent = actual ? '适应窗口' : '原尺寸'
+  const stage = $('previewStage')
+  $('previewZoom').addEventListener('click',fitPreview)
+  $('previewActual').addEventListener('click',()=>{previewFitMode=false;resizePreview(1)})
+  $('previewMinus').addEventListener('click',()=>zoomPreview(1/1.25))
+  $('previewPlus').addEventListener('click',()=>zoomPreview(1.25))
+  stage.addEventListener('wheel',event=>{
+    if (image.hidden || !image.naturalWidth) return
+    event.preventDefault()
+    zoomPreview(event.deltaY < 0 ? 1.12 : 1/1.12,event)
+  },{passive:false})
+  stage.addEventListener('pointerdown',event=>{
+    if (event.pointerType !== 'mouse' || event.button !== 0 || !stage.classList.contains('can-pan')) return
+    if (event.target !== image) return
+    event.preventDefault()
+    previewDrag = {x:event.clientX,y:event.clientY,left:stage.scrollLeft,top:stage.scrollTop}
+    stage.setPointerCapture(event.pointerId)
+    stage.classList.add('dragging')
   })
+  stage.addEventListener('pointermove',event=>{
+    if (!previewDrag) return
+    stage.scrollLeft = previewDrag.left + previewDrag.x - event.clientX
+    stage.scrollTop = previewDrag.top + previewDrag.y - event.clientY
+  })
+  for (const name of ['pointerup','pointercancel','lostpointercapture']) stage.addEventListener(name,()=>{
+    previewDrag=null
+    stage.classList.remove('dragging')
+  })
+  window.addEventListener('resize',()=>{if(dialog.open && previewFitMode && !image.hidden) fitPreview()})
   image.addEventListener('load',()=>{
+    if (!dialog.open) return
     image.hidden = false
     $('previewStatus').hidden = true
+    fitPreview()
+    zoomControls.forEach(id=>$(id).disabled=false)
   })
   image.addEventListener('error',()=>{
     image.hidden = true
@@ -1225,7 +1297,11 @@ function initPreview() {
     $('previewStatus').textContent = '无法读取此图，可能已被移动或删除。'
   })
   dialog.addEventListener('keydown',event=>{
-    if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
+    if (!image.hidden && ['+','=','-','0'].includes(event.key)) {
+      event.preventDefault()
+      if(event.key==='0') fitPreview()
+      else zoomPreview(event.key==='-'?1/1.25:1.25)
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowRight') {
       event.preventDefault()
       movePreview(event.key === 'ArrowLeft' ? -1 : 1)
     }
@@ -1239,6 +1315,7 @@ function initPreview() {
   dialog.addEventListener('close',()=>{
     image.removeAttribute('src')
     previewItems = []
+    previewDrag = null
     if (previewOpener?.isConnected) previewOpener.focus()
     previewOpener = null
   })

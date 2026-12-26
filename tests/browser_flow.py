@@ -42,7 +42,7 @@ def check():
                 page = browser.new_page(viewport={"width": 1280, "height": 850})
                 page.set_default_timeout(6000)
                 # Keep user reference pixels local and unobserved; verify actual URLs separately.
-                page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="960" height="720"><rect width="960" height="720" fill="#ddd"/></svg>'))
+                page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2400"><rect width="1400" height="2400" fill="#ddd"/></svg>'))
                 page.goto(loom.BASE)
                 page.wait_for_selector("[data-card-id]")
                 assert page.locator("[data-lora-section]").count() == 2
@@ -64,8 +64,39 @@ def check():
                 assert page.locator("#previewImage").get_attribute("src").endswith(original_url)
                 page.keyboard.press("ArrowRight")
                 assert not page.locator("#previewImage").get_attribute("src").endswith(original_url)
+                expect(page.locator("#previewImage")).to_be_visible()
+                stage=page.locator("#previewStage")
+                image=page.locator("#previewImage")
+                def assert_fit():
+                    outer=stage.bounding_box()
+                    inner=image.bounding_box()
+                    assert inner["width"]<=outer["width"]+1 and inner["height"]<=outer["height"]+1, (outer,inner)
+                    assert inner["x"]>=outer["x"]-1 and inner["y"]>=outer["y"]-1
+                    assert inner["x"]+inner["width"]<=outer["x"]+outer["width"]+1
+                    assert inner["y"]+inner["height"]<=outer["y"]+outer["height"]+1
+                    return inner["height"]
+                fitted=assert_fit()
+                page.click("#previewPlus")
+                assert image.bounding_box()["height"] > fitted
+                page.click("#previewMinus")
                 page.click("#previewZoom")
-                assert page.locator("#previewStage").get_attribute("class") == "actual-size"
+                assert abs(assert_fit()-fitted)<2
+                page.click("#previewActual")
+                assert abs(image.bounding_box()["height"]-2400)<2
+                page.click("#previewZoom")
+                assert_fit()
+                stage.hover()
+                page.mouse.wheel(0,-120)
+                expect(page.locator("#previewScale")).not_to_have_text(str(round(fitted/2400*100))+"%")
+                assert image.bounding_box()["height"] > fitted
+                page.click("#previewZoom")
+                assert_fit()
+                page.set_viewport_size({"width":390,"height":844})
+                page.wait_for_timeout(200)
+                assert_fit()
+                page.set_viewport_size({"width":1280,"height":850})
+                page.wait_for_timeout(200)
+                assert_fit()
                 assert len(page.context.pages) == 1
                 page.keyboard.press("Escape")
                 expect(page.locator("#imagePreview")).to_be_hidden()
@@ -94,10 +125,10 @@ def check():
                 page.fill("#cardAlias", "reference-card-test")
                 page.click('[data-op="saveAlias"]')
                 page.wait_for_selector("#modal", state="hidden")
-                assert page.locator('[data-card-id="'+card_id+'"] .card-title b').inner_text() == "reference-card-test"
+                expect(page.locator('[data-card-id="'+card_id+'"] .card-title b')).to_have_text("reference-card-test")
                 page.reload()
                 page.wait_for_selector("[data-card-id]")
-                assert page.locator('[data-card-id="'+card_id+'"] .card-title b').inner_text() == "reference-card-test"
+                expect(page.locator('[data-card-id="'+card_id+'"] .card-title b')).to_have_text("reference-card-test")
                 page.locator('[data-op="new"][data-key="full"]').click()
                 page.fill('[data-keyfield="name"]', "本机测试配置")
                 page.click('[data-op="save"]')

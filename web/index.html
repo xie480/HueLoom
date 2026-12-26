@@ -31,12 +31,20 @@
       <div class="preview-toolbar">
         <b id="previewTitle">图片预览</b>
         <span id="previewCount" aria-live="polite"></span>
-        <button type="button" id="previewZoom" aria-pressed="false">原尺寸</button>
+        <div class="preview-zoom-controls" aria-label="图片缩放">
+          <button type="button" id="previewMinus" aria-label="缩小">−</button>
+          <span id="previewScale" aria-live="polite">--%</span>
+          <button type="button" id="previewPlus" aria-label="放大">+</button>
+          <button type="button" id="previewZoom" aria-label="适应窗口">适应窗口</button>
+          <button type="button" id="previewActual" aria-label="原尺寸">100%</button>
+        </div>
         <button type="button" id="previewClose" aria-label="关闭图片预览">×</button>
       </div>
       <div id="previewStage">
-        <img id="previewImage" alt="">
-        <p id="previewStatus" role="status" hidden></p>
+        <div id="previewSurface">
+          <img id="previewImage" alt="" draggable="false">
+          <p id="previewStatus" role="status" hidden></p>
+        </div>
       </div>
       <div id="previewNavigation" class="preview-navigation">
         <button type="button" id="previewPrevious" aria-label="上一张">← 上一张</button>
