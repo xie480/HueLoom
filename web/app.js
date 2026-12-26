@@ -722,14 +722,14 @@ function gallery(items = state.art, compact = false) {
           a.info.rating,
           a.info.note,
         ].join(' ')
-        return `<article data-text="${esc(text.toLowerCase())}" data-status="${label}"><small>${esc(p.group)} / ${p.date} · ${label}</small>
+        return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}</small>
+    ${compact ? '' : `<label class="art-select" title="选择对比或批处理"><input type="checkbox" data-art="${id}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${chosen.has(id) ? 'checked' : ''}></label>`}</div>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
       a.status === '已删除'
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
-    ${compact ? '' : `<label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id) ? 'checked' : ''}></label>`}
-    <div class="bar">${btn('保留', '保留', id)}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
+    <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
@@ -1251,8 +1251,13 @@ async function action(op, key) {
         '</div>',
     )
   if (['保留', '删除', 'feedback'].includes(op)) {
-    const ids = key ? [key] : [...chosen]
+    let ids = key ? [key] : [...chosen]
     if (!ids.length) throw Error('请先选图')
+    // Only pending artwork needs acceptance; retained/final items remain selectable for comparison.
+    if (op === '保留') {
+      ids = ids.filter((id) => state.art.some((a) => a.id === id && a.status === '待验收'))
+      if (!ids.length) return note('所选作品已保留')
+    }
     if (
       op === '删除' &&
       !confirm(
