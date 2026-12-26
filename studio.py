@@ -1,0 +1,251 @@
+"""本机版本库、串行任务与作品归档。"""
+import json
+import os
+import re
+import sqlite3
+import time
+import uuid
+from contextlib import contextmanager
+from datetime import datetime
+from pathlib import Path
+
+import requests
+
+from bridge import HOME, URL, digest, source
+from workflow import SAVERS, check_assets, compile_plan, imports
+
+WORKS = Path(os.getenv("HUE_WORKS", r"D:\AIStudio\Works"))
+DATABASE = HOME / "studio.sqlite"
+KINDS = {"topic", "full", "lora", "proposal", "draft", "release", "setting", "feedback"}
+
+
+def now():
+    """返回带时区的本机时间。"""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
+def encode(value):
+    """统一 SQLite 与归档 JSON 格式。"""
+    return json.dumps(value, ensure_ascii=False, allow_nan=False)
+
+
+@contextmanager
+def db():
+    """提供串行写事务，在异常时回滚并关闭连接。"""
+    conn = sqlite3.connect(DATABASE, timeout=15, isolation_level="IMMEDIATE")
+    conn.row_factory = sqlite3.Row
+    try:
+        with conn:
+            conn.execute("begin immediate")
+            yield conn
+    finally:
+        conn.close()
+
+
+def init():
+    """建立数据表并按锁定卡片快照去重，重复启动不设置默认。"""
+    HOME.mkdir(parents=True, exist_ok=True)
+    with db() as c:
+        c.executescript("""
+        create table if not exists records(id text, rev integer, kind text, data text,
+            stamp text, primary key(id, rev));
+        create table if not exists jobs(id text primary key, state text, plan text,
+            confirmed text, remote text, detail text, stamp text);
+        create table if not exists art(id text primary key, job text, path text unique,
+            status text, size integer, info text, hash text, stamp text);
+        """)
+        for item in imports():
+            key = uuid.uuid5(uuid.NAMESPACE_URL, encode(item["cards"])).hex
+            c.execute("insert or ignore into records values(?,1,'lora',?,?)", (key, encode(item), now()))
+
+
+def record(c, key, rev):
+    """精确读取指定版本，不自动升级。"""
+    row = c.execute("select * from records where id=? and rev=?", (key, rev)).fetchone()
+    if not row:
+        raise ValueError("版本不存在")
+    return dict(row, data=json.loads(row["data"]))
+
+
+def save(c, kind, data, key=None, rev=0):
+    """追加不可变记录，拒绝并发覆盖及未绑定的正式题材。"""
+    if kind not in KINDS or not data["name"].strip():
+        raise ValueError("名称或类型无效")
+    key = key or uuid.uuid4().hex
+    last = c.execute("select kind,rev from records where id=? order by rev desc", (key,)).fetchone()
+    if (last and (last["kind"] != kind or last["rev"] != rev)) or (not last and rev):
+        raise ValueError("记录已变化，请刷新")
+    if kind == "topic" or (kind == "setting" and data["name"] == "默认组合"):
+        combo = record(c, *data["binding"])
+        if combo["kind"] != "full" or combo["data"].get("archived"):
+            raise ValueError("请指定有效完整组合")
+    if kind == "full" and not data.get("archived"):
+        compile_plan(data["config"], key)
+    c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, kind, encode(data), now()))
+    return [key, rev + 1]
+
+
+def safe_name(text):
+    """限制作品路径为单个合法 Windows 文件名。"""
+    if not text.strip(" .") or re.search(r'[<>:"/\\|?*\x00-\x1f]', text) or text.endswith((" ", ".")) or Path(text).is_reserved():
+        raise ValueError("题材或标题含无效路径字符")
+    return text
+
+
+def prepare(c, config, title, topic=None, batch=None, character="", origin=None):
+    """冻结计划与随机种子，返回待确认编号；无确认不排队。"""
+    key = uuid.uuid4().hex
+    plan = compile_plan(config, key)
+    group = "自由创作"
+    if topic:
+        item = record(c, *topic)
+        if item["kind"] != "topic" or item["data"].get("archived"):
+            raise ValueError("题材已归档或无效")
+        group = item["data"]["name"]
+        combo = record(c, *item["data"]["binding"])["data"]["config"]
+        if combo["version"] != config["version"]:
+            raise ValueError("题材工作流不匹配")
+        plan["binding"] = item["data"]["binding"]
+    plan.update(title=safe_name(title), group=safe_name(group), topic=topic, batch=batch or key,
+                character=character, origin=origin, date=now()[:10])
+    c.execute("insert into jobs values(?,'待确认',?,null,null,'',?)", (key, encode(plan), now()))
+    return key, plan
+
+
+def transition(c, key, action):
+    """校验状态转换，重复确认不会再次提交。"""
+    states = {"确认生成": (["待确认"], "排队"), "暂停": (["排队"], "暂停"),
+              "恢复": (["暂停"], "排队"), "取消": (["待确认", "暂停", "排队"], "取消")}
+    allowed, dest = states[action]
+    row = c.execute("select * from jobs where id=?", (key,)).fetchone()
+    if not row or row["state"] not in allowed:
+        raise ValueError("任务状态已改变")
+    c.execute("update jobs set state=?,confirmed=coalesce(confirmed,?) where id=?",
+              (dest, now() if action == "确认生成" else None, key))
+
+
+def manifest(c, key):
+    """更新作品旁的独立元数据文件，保留删除记录。"""
+    job = c.execute("select * from jobs where id=?", (key,)).fetchone()
+    files = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art where job=?", (key,))]
+    if files:
+        folder = Path(files[0]["path"]).parent
+        dest = folder / (key + ".json")
+        temp = dest.with_suffix(".tmp")
+        temp.write_text(encode(dict(job, plan=json.loads(job["plan"]), files=files)), encoding="utf8")
+        temp.replace(dest)
+
+
+def archive(c, key, plan, history, output):
+    """仅接收本任务隔离目录的输出，同卷移动避免保留副本。"""
+    folder = WORKS / plan["group"] / (plan["date"] + "-" + plan["title"])
+    if not folder.resolve().is_relative_to(WORKS.resolve()):
+        raise ValueError("作品目录越界")
+    folder.mkdir(parents=True, exist_ok=True)
+    savers = ["900104"] if plan.get("upscale") else SAVERS[plan["config"]["name"]]
+    for saver in savers:
+        refs = history["outputs"][saver]["images"]
+        if not refs:
+            raise ValueError("无图片输出")
+        for index, ref in enumerate(refs):
+            src = (output / ref["subfolder"] / ref["filename"]).resolve()
+            if ref["type"] != "output" or src.parent != output.resolve() / "HueLoom" / key:
+                raise ValueError("输出不属于本次任务")
+            ident = f"{key}-{saver}-{index}"
+            dest = folder / (ident + src.suffix)
+            if src.is_file() and not dest.exists():
+                src.rename(dest)
+            if not dest.is_file() or src.exists():
+                raise ValueError("归档冲突")
+            c.execute("insert or ignore into art values(?,?,?,'待验收',?,?,?,?)",
+                      (ident, key, str(dest), dest.stat().st_size, encode({"source": str(src)}), digest(dest), now()))
+    c.execute("update jobs set state='完成',detail='' where id=?", (key,))
+    manifest(c, key)
+
+
+def decide(c, ident, action, info=None):
+    """保留、标记成片或按文件身份删除，返回释放的逻辑字节数。"""
+    row = c.execute("select * from art where id=?", (ident,)).fetchone()
+    if not row or row["status"] == "已删除" or action not in ("保留", "成片", "删除", "备注"):
+        raise ValueError("验收操作无效")
+    path = Path(row["path"])
+    if not path.resolve().is_relative_to(WORKS.resolve()) or path.stem != ident or path.is_symlink():
+        raise ValueError("拒绝操作非受管文件")
+    if digest(path) != row["hash"]:
+        raise ValueError("文件已被修改")
+    meta = json.loads(row["info"])
+    meta.update(info or {})
+    released = 0
+    if action == "删除":
+        if path.stat().st_nlink > 1 or c.execute("select 1 from jobs where state in ('排队','暂停','运行','提交中') and json_extract(plan,'$.origin')=?", (ident,)).fetchone():
+            raise ValueError("仍有共享引用")
+        path.unlink()
+        released = row["size"]
+        action = "已删除"
+    c.execute("update art set status=?,info=? where id=?",
+              (row["status"] if action == "备注" else action, encode(meta), ident))
+    manifest(c, row["job"])
+    return released
+
+
+def get(endpoint):
+    """查询 ComfyUI 接口，保留真实错误。"""
+    result = requests.get(URL + endpoint, timeout=15)
+    result.raise_for_status()
+    return result.json()
+
+
+def tick():
+    """处理一个队列步骤，提交结果不明时保留现场，禁止自动重发。"""
+    with db() as c:
+        row = c.execute("""select * from jobs where state in ('排队','运行','提交中')
+            and confirmed is not null order by state='排队',rowid limit 1""").fetchone()
+    if not row:
+        return False
+    key = row["id"]
+    plan = json.loads(row["plan"])
+    try:
+        stats = get("/system_stats")["system"]
+        args = stats["argv"]
+        output = Path(args[args.index("--output-directory") + 1]) if "--output-directory" in args else source("Anima").parents[3] / "output"
+        if row["state"] == "运行":
+            result = get("/history/" + row["remote"]).get(row["remote"])
+            if result is None:
+                return True
+            if not result["status"]["completed"] or result["status"]["status_str"] != "success":
+                raise ValueError(str(result["status"]["messages"])[-1200:])
+            with db() as c:
+                archive(c, key, plan, result, output)
+        elif row["state"] == "提交中":
+            raise ValueError("上次提交回执未知，请核对 ComfyUI 历史，禁止重复提交")
+        else:
+            conf = plan["config"]
+            if digest(source(conf["name"])) != conf["version"]:
+                raise ValueError("工作流版本已变化")
+            if stats["ram_free"] <= 0:
+                raise ValueError("无可用内存")
+            check_assets(plan)
+            with db() as c:
+                if not c.execute("update jobs set state='提交中' where id=? and state='排队'", (key,)).rowcount:
+                    return True
+            response = requests.post(URL + "/prompt", json=dict(prompt=plan["graph"], client_id=key,
+                                     extra_data={"hueloom": key}), timeout=60)
+            if not response.ok:
+                raise ValueError(response.text[:1600])
+            remote = response.json()["prompt_id"]
+            with db() as c:
+                c.execute("update jobs set state='运行',remote=?,detail='' where id=?", (remote, key))
+    except (requests.ConnectionError, requests.Timeout) as exc:
+        with db() as c:
+            c.execute("update jobs set detail=? where id=?", (str(exc), key))
+    except (ValueError, KeyError, OSError, requests.HTTPError) as exc:
+        with db() as c:
+            c.execute("update jobs set state='失败',detail=? where id=?", (str(exc), key))
+            c.execute("update jobs set state='暂停' where state='排队'")
+    return True
+
+
+def worker():
+    """单个本机服务进程按序处理任务。"""
+    while True:
+        time.sleep(2 if tick() else 1)
