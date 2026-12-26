@@ -93,7 +93,9 @@ def catalog(name):
         values["reference/enabled"] = entry["defaultReference"]
         for n in nodes.values():
             if n["type"] == "AnimaCheckpointCard":
-                presets.append(n["properties"]["preset"])
+                props = n["properties"]
+                preset = props["preset"]
+                presets.append(dict(preset, refs=props.get("examples", {}).get(preset["model"], [])))
         for port in ("main_triggers", "refine"):
             for key in chain(graph, graph["2131"]["inputs"][port][0]):
                 props = nodes[key]["properties"]["animaProfiles"]
@@ -103,6 +105,7 @@ def catalog(name):
                         id=key,
                         group=groups[key].split(" ·")[0],
                         refs=images(props.get(file, {})),
+                        ref_profiles={name: images(profile) for name, profile in props.items() if images(profile)},
                         refine=port == "refine",
                     )
                 )

@@ -48,6 +48,19 @@ class StudioTests(unittest.TestCase):
                 [("lora", 9)],
             )
 
+    def test_reference_catalog_and_media(self):
+        """Real catalog reference albums are complete, paths are restricted."""
+        spec = workflow.catalog("Anima")
+        self.assertTrue(any(len(card["refs"]) > 1 for card in spec["cards"]))
+        self.assertTrue(any(len(preset["refs"]) > 1 for preset in spec["presets"]))
+        for preset in spec["presets"]:
+            for file in preset["refs"]:
+                path = server.ROOT / "input/anima_checkpoint_examples" / file
+                self.assertTrue(path.is_file())
+                response = self.client.get("/media/anima_checkpoint_examples/" + file + "?thumb=true")
+                self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.client.get("/media/anima_checkpoint_examples/missing.webp").status_code, 404)
+
     def test_profiles(self):
         """所有预设写入真实模型、调度和提示路由。"""
         for p in workflow.catalog("Anima")["presets"]:

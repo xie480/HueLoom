@@ -19,6 +19,9 @@ let state,
   fields,
   selected = 0,
   timer
+let loadedCombo = null
+let assetLists = { sources: [], loras: [] }
+const aliasSetting = 'LoRA 节点命名'
 let pending = [],
   editing = null,
   chosen = new Set()
@@ -60,15 +63,129 @@ function btn(op, label, key = '', cls = '') {
 }
 
 // 打开原生对话框并把焦点移入。
-function sheet(title, body) {
+function sheet(title, body, wide = false) {
   $('sheet').innerHTML = `<h2>${esc(title)}</h2>` + body
-  $('modal').showModal()
+  $('modal').classList.toggle('wide', wide)
+  if (!$('modal').open) $('modal').showModal()
   $('modal').scrollTop = 0
 }
 
 // 构造下拉框，键值保持版本信息。
 function select(id, options, current = '') {
-  return `<select id="${id}" aria-label="${id}">${options.map(([k, v]) => `<option value="${esc(k)}" ${String(k) === String(current) ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select>`
+  const value = options.find(([k]) => String(k) === String(current)) || options[0]
+  return `<div class="selectbox" data-selectbox>
+    <select hidden id="${esc(id)}" aria-label="${esc(id)}">${options.map(([k,v]) => `<option value="${esc(k)}" ${String(k)===String(value?.[0])?'selected':''}>${esc(v)}</option>`).join('')}</select>
+    <button type="button" class="select-trigger" aria-label="${esc(id)}" aria-haspopup="listbox" aria-expanded="false" aria-controls="${esc(id)}-menu"><span>${esc(value?.[1])}</span><svg aria-hidden="true" viewBox="0 0 16 16"><path d="m4 6 4 4 4-4"/></svg></button>
+    <div class="select-menu" role="listbox" id="${esc(id)}-menu" hidden>${options.map(([k,v]) => `<button type="button" role="option" aria-selected="${String(k)===String(value?.[0])}" data-choice="${esc(k)}" tabindex="-1">${esc(v)}<span aria-hidden="true">✓</span></button>`).join('')}</div></div>`
+}
+
+// 自定义选择器保留表单值与原输入处理器；支持键盘、焦点及 Escape。
+function closeMenus(except = null) {
+  document.querySelectorAll('[data-selectbox]').forEach(box => {
+    if (box === except) return
+    box.querySelector('.select-menu').hidden = true
+    box.querySelector('.select-trigger').setAttribute('aria-expanded','false')
+  })
+}
+function toggleMenu(box, open) {
+  closeMenus(box)
+  const trigger = box.querySelector('.select-trigger')
+  const menu = box.querySelector('.select-menu')
+  menu.hidden = !open
+  trigger.setAttribute('aria-expanded', String(open))
+  if (open) (menu.querySelector('[aria-selected="true"]') || menu.querySelector('button'))?.focus()
+  else trigger.focus()
+}
+function chooseOption(box, choice) {
+  const el = box.querySelector('select')
+  const trigger = box.querySelector('.select-trigger')
+  el.value = choice.dataset.choice
+  trigger.querySelector('span').textContent = el.selectedOptions[0].textContent
+  box.querySelectorAll('[data-choice]').forEach(x => x.setAttribute('aria-selected', String(x === choice)))
+  toggleMenu(box, false)
+  el.dispatchEvent(new Event('input', { bubbles: true }))
+}
+function dropdownClick(event) {
+  const box = event.target.closest('[data-selectbox]')
+  if (!box) return closeMenus()
+  const choice = event.target.closest('[data-choice]')
+  if (choice) { event.preventDefault(); return chooseOption(box, choice) }
+  if (event.target.closest('.select-trigger')) toggleMenu(box, box.querySelector('.select-menu').hidden)
+}
+function dropdownKey(event) {
+  const box = event.target.closest('[data-selectbox]')
+  if (!box) return
+  const menu = box.querySelector('.select-menu')
+  if (event.key === 'Escape' && !menu.hidden) {
+    event.preventDefault()
+    event.stopPropagation()
+    toggleMenu(box, false)
+  } else if (event.key === 'Tab') closeMenus()
+  else if (['ArrowDown','ArrowUp','Home','End'].includes(event.key)) {
+    event.preventDefault()
+    if (menu.hidden) return toggleMenu(box, true)
+    const options = [...menu.querySelectorAll('button')]
+    const i = options.indexOf(document.activeElement)
+    const next = event.key === 'Home' ? 0 : event.key === 'End' ? options.length-1 : Math.max(0, Math.min(options.length-1, i+(event.key==='ArrowDown'?1:-1)))
+    options[next]?.focus()
+  }
+}
+
+// 文件选择本身仍允许输入；搜索建议采用相同的非原生菜单。
+function assetInput(key, value, list, attr) {
+  const id = 'asset-' + key.replaceAll(/[^a-zA-Z0-9_-]/g,'-')
+  return `<div class="asset-picker" data-asset-picker="${list}">
+    <input id="${id}" ${attr} value="${esc(value)}" type="text" autocomplete="off" aria-autocomplete="list" aria-controls="${id}-options" aria-expanded="false">
+    <button type="button" class="asset-toggle" aria-label="浏览可用文件">⌄</button>
+    <div role="listbox" class="asset-menu" id="${id}-options" hidden></div>
+  </div>`
+}
+function closeAssets(except = null) {
+  document.querySelectorAll('[data-asset-picker]').forEach(box => {
+    if (box === except) return
+    box.querySelector('.asset-menu').hidden = true
+    box.querySelector('input').setAttribute('aria-expanded','false')
+  })
+}
+function openAssets(box, all = false) {
+  closeAssets(box)
+  closeMenus()
+  const field = box.querySelector('input')
+  const menu = box.querySelector('.asset-menu')
+  const matches = (assetLists[box.dataset.assetPicker] || []).filter(x => all || x.toLowerCase().includes(field.value.toLowerCase())).slice(0,100)
+  menu.innerHTML = matches.length ? matches.map(x => `<button type="button" data-asset-value="${esc(x)}" role="option">${esc(x)}</button>`).join('') : '<small>没有匹配文件，请输入名称搜索</small>'
+  menu.hidden = false
+  field.setAttribute('aria-expanded','true')
+}
+function assetClick(event) {
+  const box = event.target.closest('[data-asset-picker]')
+  if (!box) return closeAssets()
+  const choice = event.target.closest('[data-asset-value]')
+  const field = box.querySelector('input')
+  if (choice) {
+    field.value = choice.dataset.assetValue
+    closeAssets()
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+    closeAssets()
+    if (field.dataset.param.endsWith('/lora_name') || field.dataset.param.endsWith('/lora')) render()
+    else field.focus()
+  } else if (event.target.closest('.asset-toggle')) openAssets(box,true)
+}
+function assetKey(event) {
+  const box = event.target.closest('[data-asset-picker]')
+  if (!box) return
+  const field = box.querySelector('input')
+  const menu = box.querySelector('.asset-menu')
+  if (event.key === 'Escape' && !menu.hidden) {
+    event.preventDefault();event.stopPropagation();closeAssets();field.focus()
+  } else if (event.key === 'Tab') closeAssets()
+  else if (['ArrowDown','ArrowUp'].includes(event.key)) {
+    event.preventDefault()
+    if (menu.hidden) openAssets(box,true)
+    const opts = [...menu.querySelectorAll('button')]
+    const i = opts.indexOf(document.activeElement)
+    opts[Math.max(0, Math.min(opts.length-1,i+(event.key==='ArrowDown'?1:-1)))]?.focus()
+  }
 }
 
 // 按编号与版本定位单一记录。
@@ -124,6 +241,7 @@ async function load(name, config = null, binding = null) {
   if (!config) for (const key of seeds[name]) values[key] = null
   fields = values[studio] ? JSON.parse(values[studio]) : []
   topic = binding
+  loadedCombo = null
   selected = 0
   render()
 }
@@ -146,19 +264,10 @@ function input(key, label, large = false) {
     : key.endsWith('/lora_name') || key.endsWith('/lora')
       ? 'loras'
       : ''
+  const attr = `data-param="${esc(key)}" ${disabled ? 'disabled' : ''}`
   if (key === '1744/image' || key === '2117/image')
-    return (
-      '<label>' +
-      esc(label) +
-      '<input list="sources" data-param="' +
-      key +
-      '" value="' +
-      esc(v) +
-      '"><input type="file" data-upload="' +
-      key +
-      '" accept="image/png,image/jpeg,image/webp"></label>'
-    )
-  const attr = `data-param="${esc(key)}" ${disabled ? 'disabled' : ''} ${list ? `list="${list}"` : ''}`
+    return `<label>${esc(label)}${assetInput(key,v,'sources',attr)}<input type="file" data-upload="${esc(key)}" accept="image/png,image/jpeg,image/webp"></label>`
+  if (list) return `<label>${esc(label)}${assetInput(key,v,list,attr)}</label>`
   if (typeof v === 'boolean')
     return `<label class="switch">${esc(label)}<input ${attr} type="checkbox" ${v ? 'checked' : ''}></label>`
   const num = typeof v === 'number' || v === null
@@ -180,19 +289,40 @@ function keys(card) {
   ).map((k) => card.id + '/' + k)
 }
 
-// 输出当前卡片参考图、模型、强度和触发词。
+// 参考图始终来自真实节点元数据；缩略图按需加载，点击查看原图。
+function references(files, kind, label='参考图') {
+  const unique = [...new Set(files || [])]
+  if (!unique.length) return '<small class="empty-ref">暂无参考图</small>'
+  return `<div class="ref-gallery"><small>${esc(label)} · ${unique.length} 张</small><div class="ref-strip">${unique.map((file,i) => {
+    const url = '/media/' + kind + '/' + encodeURIComponent(file)
+    return `<a href="${url}" target="_blank" rel="noopener" title="查看第 ${i+1} 张原图"><img loading="lazy" decoding="async" alt="${esc(label)} ${i+1}" src="${url}?thumb=true"></a>`
+  }).join('')}</div></div>`
+}
+function cardName(c) {
+  return latest('setting').find(r=>r.data.name===aliasSetting)?.data.aliases?.[spec.name+':'+c.id] || String(values[keys(c)[1]] || '').split('\\').pop().replace(/\.safetensors$/i,'')
+}
+function refsFor(c, file) {
+  return c.ref_profiles?.[file] || (file===spec.values[keys(c)[1]]?c.refs:[])
+}
+function category(c) {
+  return spec.name==='Anima' ? c.refine?'精修 LoRA':c.group==='画风辅助'?'画风辅助 LoRA':'画风 LoRA' : c.group+' LoRA'
+}
 function cards() {
-  return spec.cards
-    .map((c, i) => {
-      const [on, file, w, t] = keys(c)
-      const text = values[file].split('\\').pop().replace('.safetensors', '')
-      const pic =
-        c.refs[0] && values[file] === spec.values[file]
-          ? `<img loading="lazy" alt="卡片参考" src="/media/anima_cards/${encodeURIComponent(c.refs[0])}?thumb=true">`
-          : `<span class="blank">${String(i + 1).padStart(2, '0')}</span>`
-      return `<div class="card" data-group="${esc(c.group)}" data-text="${esc(text.toLowerCase())}"><div>${pic}</div><div>${input(on, c.group)}<b>${esc(text)}</b>${input(w, '权重')}</div><details><summary>模型与触发词</summary>${input(file, 'LoRA 文件') + (t ? input(t, '触发词', true) : '')}</details></div>`
-    })
-    .join('')
+  const groups = [...new Set(spec.cards.map(category))]
+  return groups.map(group => {
+    const list = spec.cards.filter(c => category(c) === group)
+    const enabled = list.filter(c => values[keys(c)[0]]).length
+    return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small></header><div class="grid">${list.map(c => {
+      const [on,file,w,t] = keys(c)
+      const name = cardName(c)
+      const text = String(values[file] || '')
+      return `<div class="card" data-group="${esc(group)}" data-card-id="${esc(c.id)}" data-text="${esc((name+' '+text).toLowerCase())}">
+        <div class="card-main"><div class="card-title"><b>${esc(name)}</b>${btn('renameCard','命名',c.id,'quiet')}</div><small class="card-identifier">#${esc(c.id)} · ${esc(text.split('\\').pop())}</small>${input(on,'启用') + input(w,'权重')}</div>
+        ${references(refsFor(c,values[file]),'anima_cards')}
+        <details><summary>模型与触发词</summary>${input(file,'LoRA 文件')+(t?input(t,'触发词',true):'')}</details>
+      </div>`
+    }).join('')}</div></section>`
+  }).join('')
 }
 
 // 工作台按提示词、卡片、参数检查器排列，保留子图高级参数。
@@ -254,9 +384,9 @@ function desk() {
         values[spec.profile.model],
       )
     : `<p>${esc(values['497:494/unet_name'])}</p>`
-  const combos = ['full', 'lora'].flatMap((kind) =>
-    latest(kind).map((r) => [ref(r), r.data.name + ' · v' + r.rev]),
-  )
+  const active = spec.presets.find(p => p.model === values[spec.profile.model])
+  const presetGallery = anima ? references(active?.refs, 'anima_checkpoint_examples', '模型参考图') : '<small class="empty-ref">当前 Krea 2 工作流没有模型预设参考图</small>'
+  const loaded = loadedCombo ? `<div class="loaded-combo"><span>已载入 <b>${esc(loadedCombo.data.name)}</b> · v${loadedCombo.rev}</span>${btn('edit','重命名已载入组合',ref(loadedCombo),'quiet')}</div>` : ''
   return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数 ↓', '', 'jump')}${select(
     'workflow',
     [
@@ -264,13 +394,13 @@ function desk() {
       ['Krea2', 'Krea 2 · FP8'],
     ],
     spec.name,
-  )}${select('combo', [['', '载入组合'], ...combos])}${btn('new', '保存完整组合', 'full')}</div>
+  )}${btn('pickCombo','选择载入组合','', 'primary')}${btn('new','保存完整组合','full')}</div>${loaded}
   ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
-  <div class="bar"><h2>LoRA 卡片</h2>${btn('new', '保存子组合', 'lora')}</div>
-  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...[...new Set(spec.cards.map((c) => c.group))].map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
-  <div class="grid">${cards()}</div></section>
-  <aside><h2>生成参数</h2><label>模型预设${preset}</label>
+  <div class="bar"><h2>LoRA 卡片</h2>${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
+  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...[...new Set(spec.cards.map(category))].map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
+  <div class="lora-groups">${cards()}</div></section>
+  <aside><h2>生成参数</h2><label>模型预设${preset}</label>${presetGallery}
   <label>画幅${select('aspect', [
     ['', '自定义'],
     ['1', '1 : 1'],
@@ -303,7 +433,12 @@ function desk() {
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
 async function apply(key, binding = null) {
   const r = await read(key)
-  if (r.kind === 'full') return load(r.data.config.name, r.data.config, binding)
+  if (r.kind === 'full') {
+    await load(r.data.config.name, r.data.config, binding)
+    loadedCombo = r
+    render()
+    return
+  }
   if (
     (r.data.workflow && r.data.workflow !== spec.name) ||
     (!r.data.workflow && spec.name !== 'Anima')
@@ -322,7 +457,7 @@ async function apply(key, binding = null) {
         (member.id ? c.id === member.id : next[keys(c)[1]] === member.file),
     )
     if (!card) {
-      const available = [...document.querySelectorAll('#loras option')].map(option => option.value)
+      const available = assetLists.loras
       const problem = available.length && !available.includes(member.file) ? '本机缺少 LoRA ' : '未找到兼容卡位 '
       throw Error(problem + member.file + '，当前组合未改变')
     }
@@ -334,8 +469,10 @@ async function apply(key, binding = null) {
     if (t) next[t] = member.trigger
   }
   values = next
+  loadedCombo = r
   selected = 0
   render()
+  if ($('modal').open) $('modal').close()
   note('已启用 ' + assigned.size + ' 张卡，已清除上一组合')
 }
 
@@ -355,6 +492,41 @@ function members() {
     })
 }
 
+// 共用组合卡片浏览原始参考；自建组合无成图时明确标注成员参考。
+function comboReferences(r) {
+  if (r.refs?.length) return references(r.refs,'anima_combo_examples','组合参考图')
+  if (r.data.workflow && r.data.workflow !== spec.name) return '<small class="empty-ref">暂无本组合参考图</small>'
+  const files = (r.data.cards || r.preview_cards || []).flatMap(m => {
+    const c = spec.cards.find(c => c.id===m.id)
+    return c ? refsFor(c,m.file) : []
+  })
+  return references(files,'anima_cards','成员参考 · 非组合出图')
+}
+function pickCombo() {
+  const data = ['full','lora'].flatMap(kind=>latest(kind))
+  sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><input id="combo-search" placeholder="搜索组合名称、模型或成员"><div class="combo-picker grid">${data.map(r => {
+    const members = r.data.cards || r.preview_cards || []
+    return `<article data-combo-search="${esc((r.data.name+' '+members.map(m=>m.file).join(' ')).toLowerCase())}"><small>${esc(names[r.kind])} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
+  }).join('') || '<p>尚未保存组合。</p>'}</div>`,true)
+}
+function renameCard(key) {
+  const card = spec.cards.find(c=>c.id===key)
+  if (!card) throw Error('卡片不存在')
+  sheet('命名 LoRA 节点',`<p class="sub">仅修改绘序中 #${esc(key)} 的显示名称，原节点、模型文件与连线不变。</p><label>显示名称<input id="cardAlias" maxlength="120" value="${esc(cardName(card))}"></label>${btn('saveAlias','保存名称',key,'primary')}${btn('clearAlias','恢复文件名',key)}`)
+}
+async function saveAlias(key, clear = false) {
+  const name = $('cardAlias').value.trim()
+  if (!clear && !name) throw Error('请输入名称')
+  const previous = latest('setting').find(r=>r.data.name===aliasSetting)
+  const aliases = {...previous?.data.aliases}
+  if (clear) delete aliases[spec.name+':'+key]
+  else aliases[spec.name+':'+key] = name
+  await api('save',{kind:'setting',key:previous?.id,rev:previous?.rev||0,data:{name:aliasSetting,aliases}})
+  $('modal').close()
+  await sync()
+  render()
+}
+
 // 版本列表既可回看旧版，也能从旧版恢复到工作台。
 function library(kinds) {
   const entries = state.records.filter((r) => kinds.includes(r.kind))
@@ -368,7 +540,7 @@ function library(kinds) {
         return `<article data-text="${esc(JSON.stringify(r.data).toLowerCase())}">
     <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}</small>
     <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
-    ${r.refs.map((file) => `<a target="_blank" href="/media/anima_combo_examples/${encodeURIComponent(file)}"><img loading="lazy" class="pic" alt="组合参考图" src="/media/anima_combo_examples/${encodeURIComponent(file)}?thumb=true"></a>`).join('')}
+    ${combo ? comboReferences(r) : ''}
     <div class="bar">${btn('detail', '详情', key)}
     ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
     ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
@@ -604,7 +776,8 @@ async function persist() {
     if (data.state === '已发布' && !data.link.startsWith('https://'))
       throw Error('请先核实真实作品链接')
   }
-  await api('save', editing)
+  const saved = await api('save', editing)
+  if (['full','lora'].includes(kind) && (selected === 0 || loadedCombo?.id === editing.key)) loadedCombo = {id:saved[0],rev:saved[1],kind,data}
   $('modal').close()
   await sync()
   render()
@@ -625,7 +798,7 @@ function review(plans) {
 // 根据搜索词、卡片分类或图片状态过滤。
 function narrow() {
   const q = $('search')?.value.toLowerCase() || ''
-  document.querySelectorAll('[data-text]').forEach((el) => {
+  $('main').querySelectorAll('[data-text]').forEach((el) => {
     el.hidden =
       !el.dataset.text.includes(q) ||
       !!($('category')?.value && $('category').value !== el.dataset.group) ||
@@ -635,11 +808,16 @@ function narrow() {
         el.dataset.status !== $('status').value
       )
   })
+  document.querySelectorAll('[data-lora-section]').forEach(section => {section.hidden = !section.querySelector('.card:not([hidden])')})
 }
 
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
   if (op === 'close') return $('modal').close()
+  if (op === 'pickCombo') return pickCombo()
+  if (op === 'pickApply') { await apply(key); $('modal').close(); return }
+  if (op === 'renameCard') return renameCard(key)
+  if (op === 'saveAlias' || op === 'clearAlias') return saveAlias(key,op==='clearAlias')
   if (op === 'page') {
     if (selected === 0) config()
     selected = Number(key)
@@ -910,6 +1088,15 @@ function onInput({ target: el }) {
             ? null
             : Number(el.value)
           : el.value
+  if (d.param && el.type === 'checkbox') {
+    const section = el.closest('[data-lora-section]')
+    if (section) {
+      const group = section.dataset.loraSection
+      const cards = spec.cards.filter(c => category(c) === group)
+      const enabled = cards.filter(c => values[keys(c)[0]]).length
+      section.querySelector('.group-heading small').textContent = enabled + ' / ' + cards.length + ' 启用'
+    }
+  }
   if (['2151:1/value', '2140/value'].includes(d.param)) render()
   if (el.id === 'aspect' && el.value) {
     const prefix = spec.name === 'Anima' ? '1945/resolution_custom_' : '508/'
@@ -926,8 +1113,20 @@ function onInput({ target: el }) {
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
   if (['search', 'category', 'status'].includes(el.id)) narrow()
   if (el.id === 'workflow') load(el.value).catch((e) => note(e.message))
-  if (el.id === 'combo' && el.value)
-    apply(el.value).catch((e) => note(e.message))
+  if (el.id === 'combo-search') document.querySelectorAll('[data-combo-search]').forEach(x=>{x.hidden=!x.dataset.comboSearch.includes(el.value.toLowerCase())})
+  if (d.param && el.closest('[data-asset-picker]')) {
+    openAssets(el.closest('[data-asset-picker]'))
+    if (d.param.endsWith('/lora_name') || d.param.endsWith('/lora')) {
+      const holder=el.closest('[data-card-id]')
+      const card=spec.cards.find(c=>c.id===holder?.dataset.cardId)
+      if(card) {
+        const old=holder.querySelector('.ref-gallery, .empty-ref')
+        old.outerHTML=references(refsFor(card,el.value),'anima_cards')
+        holder.querySelector('.card-title b').textContent=cardName(card)
+        holder.querySelector('.card-identifier').textContent='#'+card.id+' · '+el.value.split('\\').pop()
+      }
+    }
+  }
   if (el.id === 'preset') {
     const preset = spec.presets.find((p) => p.model === el.value)
     for (const [field, k] of Object.entries(spec.profile))
@@ -954,19 +1153,15 @@ async function onClick(event) {
 // 首屏按需加载配置，轮询仅在页面可见时执行。
 async function start() {
   document.addEventListener('input', onInput)
+  document.addEventListener('click', dropdownClick)
+  document.addEventListener('click', assetClick)
+  document.addEventListener('keydown', dropdownKey, true)
+  document.addEventListener('keydown', assetKey, true)
   document.addEventListener('click', onClick)
   await sync()
   api('assets')
     .then((lists) => {
-      for (const [id, key] of [
-        ['sources', 'images'],
-        ['loras', 'loras'],
-      ]) {
-        const list = document.createElement('datalist')
-        list.id = id
-        for (const value of lists[key]) list.append(new Option(value, value))
-        document.body.append(list)
-      }
+      assetLists = {sources: lists.images, loras: lists.loras}
     })
     .catch((e) => note(e.message))
   const preset = latest('setting').find((x) => x.data.name === '默认组合')

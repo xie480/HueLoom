@@ -65,8 +65,21 @@ def state(c, light=False):
         for r in c.execute("select * from records order by rowid desc"):
             data = json.loads(r["data"])
             refs = [item["file"] for item in data.pop("refs", [])]
-            data.pop("config", None)
-            records.append(dict(r, data=data, refs=refs))
+            config = data.pop("config", None)
+            preview_cards = []
+            if r["kind"] == "full" and config:
+                data["workflow"] = config["name"]
+                values = config["values"]
+                for key, enabled in values.items():
+                    if key.endswith("/enabled") and enabled is True:
+                        card_id = key.rsplit("/", 1)[0]
+                        if card_id + "/lora_name" in values:
+                            preview_cards.append(dict(id=card_id, file=values[card_id + "/lora_name"]))
+                    elif key.endswith("/on") and enabled is True:
+                        card_id = key.rsplit("/", 1)[0]
+                        if card_id + "/lora" in values:
+                            preview_cards.append(dict(id=card_id, file=values[card_id + "/lora"]))
+            records.append(dict(r, data=data, refs=refs, preview_cards=preview_cards))
         result["records"] = records
     return result
 
@@ -264,7 +277,7 @@ def media(kind: str, ident: str, thumb: bool = False):
                 _, path = asset(c, ident)
             except ValueError:
                 return Response(status_code=404)
-    elif kind in ("anima_cards", "anima_combo_examples"):
+    elif kind in ("anima_cards", "anima_combo_examples", "anima_checkpoint_examples"):
         base = ROOT / "input" / kind
         path = (base / ident).resolve()
         if path.parent != base or path.suffix.lower() not in (".png", ".webp", ".jpg", ".jpeg"):

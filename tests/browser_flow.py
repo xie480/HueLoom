@@ -6,7 +6,7 @@ import threading
 import time
 from pathlib import Path
 import uvicorn
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import sync_playwright, expect
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import studio
@@ -41,15 +41,59 @@ def check():
                 )
                 page = browser.new_page(viewport={"width": 1280, "height": 850})
                 page.set_default_timeout(6000)
+                # Keep user reference pixels local and unobserved; verify actual URLs separately.
+                page.route("**/media/**", lambda route: route.abort())
                 page.goto(loom.BASE)
+                page.wait_for_selector("[data-card-id]")
+                assert page.locator("[data-lora-section]").count() == 3
+                assert page.locator("[data-card-id] .ref-strip").first.locator("a").count() >= 2
+                page.locator("#preset + .select-trigger").click()
+                page.locator("#preset-menu [role=option]").nth(1).click()
+                assert page.locator("aside .ref-strip a").count() == 4
+                page.locator("#preset + .select-trigger").click()
+                page.keyboard.press("Home")
+                page.keyboard.press("Enter")
+                page.locator('[data-op="pickCombo"]').click()
+                assert page.locator(".combo-picker article").count() == 9
+                assert page.locator(".combo-picker .ref-strip a").count() > 0
+                page.locator('[data-op="close"]').click()
+                card = page.locator("[data-card-id]").first
+                card_id = card.get_attribute("data-card-id")
+                card.locator('[data-op="renameCard"]').click()
+                page.fill("#cardAlias", "reference-card-test")
+                page.click('[data-op="saveAlias"]')
+                page.wait_for_selector("dialog", state="hidden")
+                assert page.locator('[data-card-id="'+card_id+'"] .card-title b').inner_text() == "reference-card-test"
+                page.reload()
+                page.wait_for_selector("[data-card-id]")
+                assert page.locator('[data-card-id="'+card_id+'"] .card-title b').inner_text() == "reference-card-test"
                 page.locator('[data-op="new"][data-key="full"]').click()
                 page.fill('[data-keyfield="name"]', "本机测试配置")
                 page.click('[data-op="save"]')
                 page.wait_for_selector("dialog", state="hidden")
+                page.click('[data-op="pickCombo"]')
+                page.locator(".combo-picker article").filter(has_text="本机测试配置").locator('[data-op="pickApply"]').click()
+                page.wait_for_selector(".loaded-combo")
+                page.locator(".loaded-combo [data-op=edit]").click()
+                page.fill('[data-keyfield="name"]', "renamed-combo-test")
+                page.click('[data-op="save"]')
+                page.wait_for_selector("dialog", state="hidden")
+                assert "renamed-combo-test" in page.locator(".loaded-combo").inner_text()
+                page.set_viewport_size({"width":390,"height":844})
+                page.locator("#workflow + .select-trigger").click()
+                page.locator("#workflow-menu [role=option]").nth(1).click()
+                page.wait_for_selector('[data-lora-section]')
+                expect(page.locator("[data-lora-section]")).to_have_count(2)
+                assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                page.locator("#workflow + .select-trigger").click()
+                page.locator("#workflow-menu [role=option]").first.click()
+                expect(page.locator("[data-lora-section]")).to_have_count(3)
+                page.set_viewport_size({"width":1280,"height":850})
                 page.locator("nav button").nth(1).click()
                 page.locator('[data-op="new"][data-key="topic"]').click()
                 page.fill('[data-keyfield="name"]', "测试题材")
-                page.select_option("#binding", index=1)
+                page.locator("#binding + .select-trigger").click()
+                page.locator("#binding-menu [role=option]").nth(1).click()
                 page.click('[data-op="save"]')
                 page.click('[data-op="enter"]')
                 page.fill('[data-form="title"]', "本机测试")
