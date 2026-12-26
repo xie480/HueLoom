@@ -13,9 +13,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from bridge import HOME, ROOT, scan
+from bridge import ROOT, scan
+from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
-from studio import db, decide, encode, get, init, now, prepare, record, save, transition, worker
+from studio import db, decide, encode, get, init, prepare, record, save, transition, worker
 from workflow import SEEDS, STUDIO, catalog
 
 PORT = 8177
@@ -42,7 +43,9 @@ def state(c, light=False):
     jobs = []
     for row in c.execute("select * from jobs order by rowid desc"):
         plan = json.loads(row["plan"])
-        jobs.append({**dict(row), "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")}})
+        step = STEPS.get(row["remote"], {})
+        stage = plan["graph"].get(str(step.get("node")), {}).get("class_type", "")
+        jobs.append({**dict(row), "progress": dict(step, stage=stage), "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")}})
     arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art order by rowid desc")]
     result = dict(jobs=jobs, art=arts)
     if not light:
@@ -123,8 +126,7 @@ def command(c, op, data):
         for key in data["ids"]:
             transition(c, key, data["action"])
         return data["ids"]
-    if op == "decide":
-        return sum(decide(c, key, data["action"], data.get("info")) for key in data["ids"])
+
     if op == "folder":
         _, path = asset(c, data["id"])
         os.startfile(path.parent)
@@ -140,6 +142,13 @@ def command(c, op, data):
 def execute(op: str, data: dict):
     """处理本机命令，长耗时 I/O 不持有写事务。"""
     try:
+        if op == "decide":
+            # 每个决定独立落库，后续文件失败不会回滚已完成的删除记录。
+            released = 0
+            for ident in dict.fromkeys(data["ids"]):
+                with db() as c:
+                    released += decide(c, ident, data["action"], data.get("info"))
+            return released
         if op == "catalog":
             return catalog(data["name"])
         if op == "scan":
@@ -147,7 +156,9 @@ def execute(op: str, data: dict):
             init()
             return list(SEEDS)
         if op == "assets":
-            return {kind: get("/models/" + kind) for kind in ("loras", "diffusion_models", "upscale_models")}
+            result = {kind: get("/models/" + kind) for kind in ("loras", "diffusion_models", "upscale_models")}
+            result["images"] = get("/object_info/LoadImage")["LoadImage"]["input"]["required"]["image"][0]
+            return result
         if op == "backup":
             return backup()
         if op == "check":
@@ -190,5 +201,6 @@ app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
 
 if __name__ == "__main__":
     init()
+    threading.Thread(target=listen, daemon=True).start()
     threading.Thread(target=worker, daemon=True).start()
     uvicorn.run(app, host="127.0.0.1", port=PORT, access_log=False)

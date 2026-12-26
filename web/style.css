@@ -67,3 +67,6 @@ dialog::backdrop{background:#221b1588}
 @media(max-width:1050px){.shell{grid-template-columns:1fr;gap:14px}nav{display:flex;position:static;height:auto;padding:5px;overflow:auto}nav button{width:auto;white-space:nowrap;margin:0;height:38px}nav:after{display:none}main{padding-right:0}}
 @media(max-width:730px){header{height:auto;flex-wrap:wrap;padding:10px}header b{font-size:21px;margin-right:auto}#meter{order:3;width:100%}.shell{padding:9px}.split{display:flex;flex-direction:column;gap:12px}aside{position:static;width:100%;max-height:none}.sticky{bottom:0}nav small{display:none}.bar{gap:6px}.bar input,.bar select{flex:1 1 120px}h1{font-size:23px}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+.jump{display:none}
+input:disabled{opacity:.42;cursor:not-allowed}
+@media(max-width:730px){.jump{display:inline-block}nav button{padding:6px 8px;font-size:13px}nav{gap:2px;justify-content:space-between}.card{grid-template-columns:100px 1fr}.card img,.blank{width:100px;height:125px}}

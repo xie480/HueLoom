@@ -4,7 +4,6 @@ import json
 import os
 from pathlib import Path
 
-import requests
 from playwright.sync_api import sync_playwright
 
 HOME = Path(os.getenv("HUE_HOME", r"D:\AIStudio\HueLoom"))
@@ -45,12 +44,26 @@ def scan():
             result = page.evaluate("""async graph => {
               await app.loadGraphData(graph, true, false, 'HueLoom-inspect.json')
               const {output} = await app.graphToPrompt()
-              return output
+              const graphs = {graph:output}
+              const adapter = app.graph._nodes.find(n=>n.type==='AnimaRefAdapter')
+              if(adapter) {
+                const initial=adapter.mode
+                adapter.mode=0
+                graphs.reference=(await app.graphToPrompt()).output
+                adapter.mode=initial
+                graphs.defaultReference=initial===0
+                if(initial===0) {
+                  adapter.mode=4
+                  graphs.graph=(await app.graphToPrompt()).output
+                  adapter.mode=initial
+                }
+              }
+              return graphs
             }""", raw)
-            print(name, len(result), flush=True)
-            if not result or version != digest(path):
+            print(name, len(result["graph"]), flush=True)
+            if not result["graph"] or version != digest(path):
                 raise ValueError("工作流为空或扫描期间发生变化")
-            data[name] = dict(version=version, graph=result)
+            data[name] = dict(version=version, **result)
         browser.close()
         temp = HOME / "mapping.tmp"
         temp.write_text(json.dumps(data, ensure_ascii=False), encoding="utf8")

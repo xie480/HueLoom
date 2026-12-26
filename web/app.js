@@ -74,6 +74,9 @@ async function sync(light=false) {
 // 读取原图配置或固定的历史快照。
 async function load(name,config=null,binding=null) {
   const next = await api('catalog',{name})
+  if(config&&name==='Anima'&&!Object.hasOwn(config.values,'reference/enabled')) {
+    config.values={...next.values,...config.values,'reference/enabled':false}
+  }
   if(config && config.version!==next.version) throw Error('旧版配置与当前工作流不一致')
   spec = next
   values = structuredClone(config?.values || spec.values)
@@ -93,7 +96,9 @@ function config() {
 // 将原节点值映射为可编辑控件。
 function input(key,label,large=false) {
   const v = values[key]
-  const attr = `data-param="${esc(key)}"`
+  const disabled=spec.name==='Anima' && !values['2140/value'] && ['2131/use_refine','2141/value','2142/value','2143/value'].includes(key)
+  const list=key.endsWith('/image')?'sources':key.endsWith('/lora_name')||key.endsWith('/lora')?'loras':''
+  const attr = `data-param="${esc(key)}" ${disabled?'disabled':''} ${list?`list="${list}"`:''}`
   if(typeof v==='boolean') return `<label class="switch">${esc(label)}<input ${attr} type="checkbox" ${v?'checked':''}></label>`
   const num = typeof v==='number'||v===null
   return `<label>${esc(label)}${large?`<textarea class="hero" ${attr}>${esc(v)}</textarea>`:`<input ${attr} type="${num?'number':'text'}" step="any" value="${esc(v)}" placeholder="${num?'随机':''}">`}</label>`
@@ -128,7 +133,7 @@ function desk() {
     ${values['2151:1/value']?input('2151:2/value','测试正向',true)+input('2151:3/value','测试负向',true):main>=0?field(fields[main],main):'请选择有效 General Tags'}
     <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f,i)=>f.pane==='negative'?field(f,i):'').join('')}</details>
     <details><summary>其余 Studio 字段</summary>${fields.map((f,i)=>f.pane==='positive'&&i!==main?field(f,i):'').join('')}</details>` : input('537/value','正向提示词',true)+input('539/value','负向提示词',true)
-  const switches = anima?{'2140/value':'质量档 · 关闭为快速','2131/use_refine':'精修 LoRA','2141/value':'HighRez','2142/value':'脸部修复','2143/value':'眼部修复','2189/switch':'最终放大','1736:1737/value':'图生图','1744/image':'输入图 · ComfyUI input'}:{}
+  const switches = anima?{'2140/value':'质量档 · 关闭为快速','2131/use_refine':'精修 LoRA','2141/value':'HighRez','2142/value':'脸部修复','2143/value':'眼部修复','2189/switch':'最终放大','1736:1737/value':'图生图','1744/image':'图生图输入','reference/enabled':'角色参考适配器','2117/image':'角色参考图'}:{}
   const dims = anima?['1945/resolution_custom_width','1945/resolution_custom_height']:['508/width','508/height']
   const used = new Set([studio,...Object.keys(switches),...dims,...seeds[spec.name],...spec.cards.flatMap(keys),'537/value','539/value','2151:1/value','2151:2/value','2151:3/value'])
   const advanced = Object.entries(spec.groups).map(([id,name])=>{
@@ -137,13 +142,14 @@ function desk() {
   }).join('')
   const preset = anima ? select('preset',spec.presets.map(p=>[p.model,p.model]),values[spec.profile.model]) : `<p>${esc(values['497:494/unet_name'])}</p>`
   const combos = ['full','lora'].flatMap(kind=>latest(kind).map(r=>[ref(r),r.data.name+' · v'+r.rev]))
-  return `<div class="bar"><h1>生图工作台</h1>${select('workflow',[['Anima','Anima · V2'],['Krea2','Krea 2 · FP8']],spec.name)}${select('combo',[['','载入组合'],...combos])}${btn('new','保存完整组合','full')}</div>
+  return `<div class="bar"><h1>生图工作台</h1>${btn("params","生成参数 ↓","","jump")}${select('workflow',[['Anima','Anima · V2'],['Krea2','Krea 2 · FP8']],spec.name)}${select('combo',[['','载入组合'],...combos])}${btn('new','保存完整组合','full')}</div>
   ${topic?`<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach','解除本次关联')}</article>`:''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0,10)}</small></div>${prompts}
   <div class="bar"><h2>LoRA 卡片</h2>${btn('new','保存子组合','lora')}</div>
   <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category',[['','全部分类'],...[...new Set(spec.cards.map(c=>c.group))].map(x=>[x,x])])}${btn('off','全部关闭')}</div>
   <div class="grid">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>
+  <label>画幅${select('aspect',[['','自定义'],['1','1 : 1'],['1.5','2 : 3'],['0.66666667','3 : 2'],['1.77777778','9 : 16'],['0.5625','16 : 9']])}</label>
   <div class="pair">${input(dims[0],'宽度')}${input(dims[1],'高度')}</div>
   ${seeds[spec.name].map((k,i)=>input(k,i?'二采种子':'种子 · 留空随机')).join('')}
   ${Object.entries(switches).map(([k,v])=>input(k,v)).join('')}
@@ -227,9 +233,9 @@ function gallery() {
 // 只展示当前状态允许的操作。
 function jobs() {
   return state.jobs.map(j=>`<article><small>${j.stamp} · ${j.id.slice(0,8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
-    <p>${esc(j.plan.summary.model)} ${esc(j.detail)}</p><div class="bar">${btn('trace','详情',j.id)}
+    <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max?esc(j.progress.value)+"/"+esc(j.progress.max):""} ${esc(j.detail)}</p><div class="bar">${btn('trace','详情',j.id)}
     ${j.state==='排队'?btn('暂停','暂停',j.id):''}${j.state==='暂停'?btn('恢复','恢复',j.id):''}
-    ${['暂停','排队','待确认'].includes(j.state)?btn('取消','取消',j.id):''}
+    ${['暂停','排队','待确认','运行'].includes(j.state)?btn('取消','取消',j.id):''}
     ${j.state==='待确认'?btn('review','核对',j.id):''}${j.state==='失败'?btn('retry','核对后重试',j.id):''}</div></article>`).join('') || '<p>队列为空</p>'
 }
 
@@ -311,10 +317,12 @@ function narrow() {
 async function action(op,key) {
   if(op==='close') return $('modal').close()
   if(op==='page') {
+    if(selected===0) config()
     selected=Number(key)
     window.scrollTo(0,0)
   }
   if(op==='scan') {
+    if(!confirm('重扫后将重新读取源文件，未保存的工作台修改会被替换。')) return
     note('正在重新展开工作流…')
     await api('scan')
     return load(spec.name)
@@ -323,6 +331,7 @@ async function action(op,key) {
   if(op==='resetField') fields[key]=JSON.parse(spec.values[studio])[key]
   if(op==='off') for(const c of spec.cards) values[keys(c)[0]]=false
   if(op==='detach') topic=null
+  if(op==='params') return document.querySelector('aside').scrollIntoView()
   if(op==='new') return editor(key)
   if(op==='save') return persist()
   if(op==='apply') return apply(key)
@@ -400,7 +409,14 @@ async function action(op,key) {
 function onInput({target:el}) {
   const d=el.dataset
   if(d.param) values[d.param]=el.type==='checkbox'?el.checked:el.type==='number'?(el.value===''?null:Number(el.value)):el.value
-  if(d.param==='2151:1/value') render()
+  if(['2151:1/value','2140/value'].includes(d.param)) render()
+  if(el.id==='aspect'&&el.value) {
+    const prefix=spec.name==='Anima'?'1945/resolution_custom_':'508/'
+    const area=values[prefix+'width']*values[prefix+'height']
+    values[prefix+'width']=Math.round(Math.sqrt(area/Number(el.value))/8)*8
+    values[prefix+'height']=Math.round(Math.sqrt(area*Number(el.value))/8)*8
+    render()
+  }
   if(d.form) form[d.form]=el.value
   if(d.field!==undefined) fields[d.field].text=el.value
   if(d.enable!==undefined) fields[d.enable].enabled=el.checked
@@ -435,6 +451,14 @@ async function start() {
   document.addEventListener('input',onInput)
   document.addEventListener('click',onClick)
   await sync()
+  api('assets').then(lists=>{
+    for(const [id,key] of [['sources','images'],['loras','loras']]) {
+      const list=document.createElement('datalist')
+      list.id=id
+      for(const value of lists[key]) list.append(new Option(value,value))
+      document.body.append(list)
+    }
+  }).catch(e=>note(e.message))
   const preset=latest('setting').find(x=>x.data.name==='默认组合')
   if(preset) await apply(preset.data.binding.join('@'))
   else await load('Anima')

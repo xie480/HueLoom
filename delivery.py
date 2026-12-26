@@ -1,7 +1,6 @@
 """作品衍生版本、发布确认与本机备份。"""
 import os
 import re
-import shutil
 import sqlite3
 import subprocess
 import uuid

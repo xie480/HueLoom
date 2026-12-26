@@ -12,6 +12,7 @@ from pathlib import Path
 import requests
 
 from bridge import HOME, URL, digest, source
+from monitor import CLIENT
 from workflow import SAVERS, check_assets, compile_plan, imports
 
 WORKS = Path(os.getenv("HUE_WORKS", r"D:\AIStudio\Works"))
@@ -69,6 +70,8 @@ def record(c, key, rev):
 
 def save(c, kind, data, key=None, rev=0):
     """追加不可变记录，拒绝并发覆盖及未绑定的正式题材。"""
+    if re.search(r'"(?:token|api[_-]?key|password|cookie|authorization|secret)"\s*:', encode(data), re.I):
+        raise ValueError("禁止写入登录凭据")
     if kind not in KINDS or not data["name"].strip():
         raise ValueError("名称或类型无效")
     key = key or uuid.uuid4().hex
@@ -79,6 +82,12 @@ def save(c, kind, data, key=None, rev=0):
         combo = record(c, *data["binding"])
         if combo["kind"] != "full" or combo["data"].get("archived"):
             raise ValueError("请指定有效完整组合")
+    if kind == "release":
+        if data["state"] == "已发布" and not data.get("link", "").startswith("https://"):
+            raise ValueError("必须先核实实际链接")
+        for image in data["images"]:
+            if not c.execute("select 1 from art where id=? and status in ('保留','成片')", (image,)).fetchone():
+                raise ValueError("只能使用已保留的素材")
     if kind == "full" and not data.get("archived"):
         compile_plan(data["config"], key)
     c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, kind, encode(data), now()))
@@ -118,6 +127,13 @@ def transition(c, key, action):
               "恢复": (["暂停"], "排队"), "取消": (["待确认", "暂停", "排队"], "取消")}
     allowed, dest = states[action]
     row = c.execute("select * from jobs where id=?", (key,)).fetchone()
+    if row and row["state"] == "运行" and action == "取消":
+        response = requests.post(URL + "/api/jobs/" + row["remote"] + "/cancel", timeout=10)
+        response.raise_for_status()
+        if response.json()["cancelled"]:
+            c.execute("update jobs set state='取消' where id=?", (key,))
+            return
+        raise ValueError("任务已结束或不在队列中，正在核对历史")
     if not row or row["state"] not in allowed:
         raise ValueError("任务状态已改变")
     c.execute("update jobs set state=?,confirmed=coalesce(confirmed,?) where id=?",
@@ -179,6 +195,10 @@ def decide(c, ident, action, info=None):
     if action == "删除":
         if path.stat().st_nlink > 1 or c.execute("select 1 from jobs where state in ('排队','暂停','运行','提交中') and json_extract(plan,'$.origin')=?", (ident,)).fetchone():
             raise ValueError("仍有共享引用")
+        if c.execute("""select 1 from records r,json_each(r.data,'$.images') i
+                where kind='release' and i.value=? and r.rev=(select max(rev) from records where id=r.id)
+                and not coalesce(json_extract(r.data,'$.archived'),0)""", (ident,)).fetchone():
+            raise ValueError("作品仍被发布记录引用")
         path.unlink()
         released = row["size"]
         action = "已删除"
@@ -193,6 +213,17 @@ def get(endpoint):
     result = requests.get(URL + endpoint, timeout=15)
     result.raise_for_status()
     return result.json()
+
+
+def diagnosis(status):
+    """提取执行错误的节点及原因，不将整段节点清单作为错误提示。"""
+    for event, data in reversed(status["messages"]):
+        if event == "execution_error":
+            reason = data["exception_message"].strip()
+            if data["node_type"] == "Masks Combine Batch" and "non-empty TensorList" in reason:
+                reason += "。修复节点未收到蒙版。请核对画面是否包含检测目标，再确认是否调整开关。"
+            return f"{data['node_id']} · {data['node_type']} · {reason}"
+    return status["status_str"]
 
 
 def tick():
@@ -211,9 +242,13 @@ def tick():
         if row["state"] == "运行":
             result = get("/history/" + row["remote"]).get(row["remote"])
             if result is None:
+                queue = get("/queue")
+                if not any(i[1] == row["remote"] for i in queue["queue_running"] + queue["queue_pending"]):
+                    if not get("/history/" + row["remote"]):
+                        raise ValueError("队列和历史均无此任务，请人工核验后操作")
                 return True
             if not result["status"]["completed"] or result["status"]["status_str"] != "success":
-                raise ValueError(str(result["status"]["messages"])[-1200:])
+                raise ValueError(diagnosis(result["status"]))
             with db() as c:
                 archive(c, key, plan, result, output)
                 if plan.get("upscale"):
@@ -222,7 +257,15 @@ def tick():
                     if link.exists() and link.samefile(src):
                         link.unlink()
         elif row["state"] == "提交中":
-            raise ValueError("上次提交回执未知，请核对 ComfyUI 历史，禁止重复提交")
+            # 响应丢失时按受管编号找回真实回执，不重新 POST。
+            queue = get("/queue")
+            items = queue["queue_running"] + queue["queue_pending"]
+            items.extend(h["prompt"] for h in get("/history?max_items=100").values())
+            matches = {i[1] for i in items if i[3].get("hueloom") == key}
+            if len(matches) != 1:
+                raise ValueError("上次提交回执未知，请核对 ComfyUI 历史，禁止重复提交")
+            with db() as c:
+                c.execute("update jobs set state='运行',remote=?,detail='' where id=?", (matches.pop(), key))
         else:
             conf = plan["config"]
             if digest(source(conf["name"])) != conf["version"]:
@@ -244,7 +287,7 @@ def tick():
             with db() as c:
                 if not c.execute("update jobs set state='提交中' where id=? and state='排队'", (key,)).rowcount:
                     return True
-            response = requests.post(URL + "/prompt", json=dict(prompt=plan["graph"], client_id=key,
+            response = requests.post(URL + "/prompt", json=dict(prompt=plan["graph"], client_id=CLIENT,
                                      extra_data={"hueloom": key}), timeout=60)
             if not response.ok:
                 raise ValueError(response.text[:1600])
@@ -256,7 +299,7 @@ def tick():
             c.execute("update jobs set detail=? where id=?", (str(exc), key))
     except (ValueError, KeyError, OSError, requests.HTTPError) as exc:
         with db() as c:
-            c.execute("update jobs set state='失败',detail=? where id=?", (str(exc), key))
+            c.execute("update jobs set state='失败',detail=? where id=? and state!='取消'", (str(exc), key))
             c.execute("update jobs set state='暂停' where state='排队'")
     return True
 
@@ -265,4 +308,3 @@ def worker():
     """单个本机服务进程按序处理任务。"""
     while True:
         time.sleep(2 if tick() else 1)
-

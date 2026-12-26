@@ -1,6 +1,7 @@
 """从原生 API 图派生可编辑参数，提交前按卡链重新构造执行摘要。"""
 import json
 import re
+import sys
 from copy import deepcopy
 from pathlib import Path
 from secrets import randbelow
@@ -9,6 +10,9 @@ from PIL import Image
 import requests
 
 from bridge import HOME, ROOT, URL, digest, source
+
+sys.path.append(str(ROOT / "custom_nodes/ComfyUI-EasyUseAnima"))
+from easyuse_anima.prompt.advanced import _build_advanced_prompts
 
 # 键来自 checkpoint_cards.js，值是展开子图后的实际 API 输入。
 PROFILE = {
@@ -57,7 +61,7 @@ def images(props):
 def catalog(name):
     """返回 GUI 与 CLI 共用的可编辑标量、预设及有序卡片。"""
     entry, nodes = mapping(name)
-    graph = entry["graph"]
+    graph = entry.get("reference", entry["graph"])
     values = {}
     groups = {}
     for key, node in graph.items():
@@ -71,6 +75,7 @@ def catalog(name):
     cards = []
     presets = []
     if name == "Anima":
+        values["reference/enabled"] = entry["defaultReference"]
         for n in nodes.values():
             if n["type"] == "AnimaCheckpointCard":
                 presets.append(n["properties"]["preset"])
@@ -136,9 +141,14 @@ def compile_plan(config, job):
     if config["version"] != spec["version"]:
         raise ValueError("配置版本过期")
     values = deepcopy(config["values"])
+    # 早期归档的原图始终旁路参考适配器，按已确认的历史状态迁移。
+    if name == "Anima" and "reference/enabled" not in values:
+        values["reference/enabled"] = False
+        values.update({k: v for k, v in spec["values"].items() if k.startswith("2116/")})
     if values.keys() != spec["values"].keys():
         raise ValueError("参数集合不匹配")
-    graph = mapping(name)[0]["graph"]
+    entry = mapping(name)[0]
+    graph = entry["reference" if values.get("reference/enabled") else "graph"]
     for key in SEEDS[name]:
         if values[key] is None:
             values[key] = randbelow(2**52)
@@ -147,15 +157,12 @@ def compile_plan(config, job):
         preset = next(p for p in spec["presets"] if p["model"] == values[PROFILE["model"]])
         quality = values["2140/value"]
         fields = json.loads(values[STUDIO])
-        texts = {}
-        for pane in ("positive", "negative"):
-            texts[pane] = ", ".join(f["text"].strip() for f in fields if f["enabled"]
-                                    and f["pane"] == pane and f["text"].strip()
-                                    and not (f["type"] == "quality" and values[
-                                        "1945/use_" + ("negative_" if pane == "negative" else "") + "anima_mod_guidance"]))
+        positive, negative, quality_pos, quality_neg, *_ = _build_advanced_prompts(
+            fields, values["1945/use_anima_mod_guidance"], values["1945/use_negative_anima_mod_guidance"],
+            values["1945/pin_trigger_tags_to_front"])
         test = values["2151:1/value"]
-        pos = values["2151:2/value"] if test else texts["positive"]
-        neg = values["2151:3/value"] if test else texts["negative"]
+        pos = values["2151:2/value"] if test else positive
+        neg = values["2151:3/value"] if test else negative
         if values["2177:2180/value"]:
             pos += ", " + values[PROFILE["positive"]]
         if values[PROFILE["override_negative"]]:
@@ -186,6 +193,12 @@ def compile_plan(config, job):
         if type(value) != type(default) and not ({type(value), type(default)} <= {float, int}):
             raise ValueError("参数类型不匹配 " + key)
         node, *path = key.split("/")
+        if key == "reference/enabled" or (node not in graph and node in entry.get("reference", {})):
+            continue
+        if graph[node]["class_type"] == "LoadImage":
+            path_value = Path(value)
+            if path_value.is_absolute() or ".." in path_value.parts or ":" in value or "[" in value:
+                raise ValueError("参考图必须位于 ComfyUI input")
         target = graph[node]["inputs"]
         for segment in path[:-1]:
             target = target[segment]
@@ -195,6 +208,18 @@ def compile_plan(config, job):
     summary = dict(model=model, positive=", ".join(words + [pos]), negative=neg,
                    second=", ".join(all_words + [pos]) if name == "Anima" and quality else "",
                    loras=active, seeds=[values[k] for k in SEEDS[name]])
+    if name == "Anima":
+        summary["guidance"] = {"positive": "" if test else quality_pos,
+                               "negative": "" if test or values[PROFILE["override_negative"]] else quality_neg}
+        summary["switches"] = {k: values[k] for k in ("2140/value", "2131/use_refine", "2141/value",
+            "2142/value", "2143/value", "2189/switch", "2151:1/value", "1736:1737/value", "reference/enabled")}
+        summary["sampling"] = {k: values[v] for k, v in PROFILE.items() if k not in ("positive", "negative")}
+        summary["size"] = [values["1945/resolution_custom_" + axis] for axis in ("width", "height")]
+    else:
+        summary["sampling"] = {k: v for k, v in values.items() if k.startswith(("504/", "19/"))}
+        summary["size"] = [values["508/width"], values["508/height"]]
+    if any(v <= 0 for v in summary["size"]) or any(type(v) != int or not 0 <= v < 2**53 for v in summary["seeds"]):
+        raise ValueError("尺寸或种子无效")
     return dict(graph=graph, summary=summary, config=dict(config, values=values))
 
 
