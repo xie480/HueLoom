@@ -188,8 +188,29 @@ def check():
                 assert free[0]["plan"]["title"].startswith("创作-")
                 assert free[0]["plan"]["title"] in page.locator("#sheet").inner_text()
                 assert not free[0]["confirmed"]
-                page.click('[data-op="close"]')
-                loom.call("task", {"ids":[free[0]["id"]],"action":"取消"})
+                # Confirm only in this isolated service (the worker is never started).
+                page.click('[data-op="confirm"]')
+                expect(page.locator("nav button").first).to_have_class("active")
+                expect(page.locator("#workspaceProgress")).to_contain_text("排队")
+                job_id=free[0]["id"]
+                remote="simulated-workbench-job"
+                with studio.db() as c:
+                    c.execute("update jobs set state=?,remote=? where id=?", ("运行",remote,job_id))
+                server.STEPS[remote]={"node":"890:905","value":2,"max":8}
+                expect(page.locator("#workspaceProgress progress")).to_have_attribute("value","2",timeout=10000)
+                expect(page.locator("#workspaceProgress progress")).to_have_attribute("max","8")
+                with studio.db() as c:
+                    c.execute("update jobs set state=? where id=?",("完成",job_id))
+                    c.execute("insert into art values(?,?,?,?,?,?,?,?)",("browser-test-art",job_id,str(Path(work)/"synthetic-result.png"),"待验收",123,"{}","synthetic",studio.now()))
+                server.STEPS.pop(remote,None)
+                expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible(timeout=10000)
+                expect(page.locator("#workspaceArt [data-op=保留]")).to_be_visible()
+                page.locator("#workspaceArt a[data-image-preview]").click()
+                expect(page.locator("#imagePreview")).to_be_visible()
+                page.click("#previewClose")
+                page.reload()
+                expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible()
+                assert page.locator("nav button").first.get_attribute("class") == "active"
                 page.locator("nav button").nth(1).click()
                 page.locator('[data-op="new"][data-key="topic"]').click()
                 page.fill('[data-keyfield="name"]', "测试题材")

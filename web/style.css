@@ -706,3 +706,54 @@ a[data-image-preview] { cursor: zoom-in; }
     }
   }
 }
+
+/* Batch feedback stays next to the image-generation controls. */
+.workbench-results {
+  margin: 20px 0 24px;
+  padding: 15px;
+  border: 1px solid #cfbca7;
+  border-radius: 10px;
+  background: #f5eee3;
+  scroll-margin-top: 16px;
+}
+.workbench-results > .bar {margin-bottom:10px;}
+.workbench-results .batch-summary {
+  border-radius: 7px;
+  padding: 11px;
+  margin-bottom: 12px;
+  background: #fffdf8;
+  border: 1px solid var(--line);
+}
+.batch-summary b {display:block;overflow-wrap:anywhere;}
+.batch-status {display:flex;flex-wrap:wrap;gap:6px;margin-top:8px;}
+.batch-status span {
+  font-size:12px;
+  padding:3px 8px;
+  background:#f2e8dc;
+  border:1px solid #dec9b8;
+  border-radius:6px;
+  color:var(--muted);
+}
+.batch-jobs article,.batch-art article {margin:0;}
+.batch-jobs article p {font-size:12px;}
+.batch-art-heading {margin:16px 0 8px;}
+.batch-art-heading h3 {margin:0;}
+.batch-art-heading small {margin-left:auto;}
+.job-progress {
+  appearance:none;
+  display:block;
+  width:100%;
+  height:7px;
+  border:0;
+  border-radius:99px;
+  overflow:hidden;
+  margin:8px 0;
+  background:#e7dac9;
+  accent-color:var(--red);
+}
+.job-progress::-webkit-progress-bar {background:#e7dac9;border-radius:99px;}
+.job-progress::-webkit-progress-value {background:var(--red);border-radius:99px;}
+.job-progress::-moz-progress-bar {background:var(--red);border-radius:99px;}
+@media(max-width:730px) {
+  .workbench-results {padding:10px;margin:14px 0;}
+}

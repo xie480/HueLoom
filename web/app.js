@@ -22,6 +22,9 @@ let state,
 let loadedCombo = null
 let assetLists = { sources: [], loras: [] }
 const aliasSetting = 'LoRA 节点命名'
+const workbenchWatchKey = 'hueloom-current-batch'
+let watchedJobs = (sessionStorage.getItem(workbenchWatchKey) || '').split(',').filter(Boolean)
+let previousProgress = '', previousResults = ''
 let pending = [],
   editing = null,
   chosen = new Set()
@@ -218,6 +221,7 @@ async function sync(light = false) {
   $('meter').textContent =
     `待验收 ${state.art.filter((a) => a.status === '待验收').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
   if (light && $('jobs')) $('jobs').innerHTML = jobs()
+  if (light) refreshWorkbenchResults()
 }
 
 // 读取原图配置或固定的历史快照。
@@ -394,7 +398,7 @@ function desk() {
   const active = spec.presets.find(p => p.model === values[spec.profile.model])
   const presetGallery = anima ? references(active?.refs, 'anima_checkpoint_examples', '模型参考图') : '<small class="empty-ref">当前 Krea 2 工作流没有模型预设参考图</small>'
   const loaded = loadedCombo ? `<div class="loaded-combo"><span>已载入 <b>${esc(loadedCombo.data.name)}</b> · v${loadedCombo.rev}</span>${btn('edit','重命名已载入组合',ref(loadedCombo),'quiet')}</div>` : ''
-  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数 ↓', '', 'jump')}${select(
+  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数 ↓', '', 'jump')}${btn('results','当前批次 ↓')}${select(
     'workflow',
     [
       ['Anima', 'Anima · V2'],
@@ -404,6 +408,7 @@ function desk() {
   )}${btn('pickCombo','选择载入组合','', 'primary')}${btn('new','保存完整组合','full')}</div>${loaded}
   ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
+  ${workbenchResults()}
   <div class="bar"><h2>LoRA 卡片</h2>${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
   <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...[...new Set(visibleCards().map(category))].map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
   <div class="lora-groups" data-workflow="${esc(spec.name)}">${cards()}</div></section>
@@ -571,9 +576,9 @@ function library(kinds) {
 }
 
 // 显示筛选后的验收图、成片和历史记录。
-function gallery() {
+function gallery(items = state.art, compact = false) {
   return (
-    state.art
+    items
       .map((a) => {
         const j = state.jobs.find((j) => j.id === a.job)
         const p = j.plan
@@ -593,7 +598,7 @@ function gallery() {
       a.status === '已删除'
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
-    <label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id) ? 'checked' : ''}></label>
+    ${compact ? '' : `<label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id) ? 'checked' : ''}></label>`}
     <div class="bar">${btn('保留', '保留', id)}${btn('删除', '删除', id)}${btn('成片', '选为成片', id)}${btn('folder', '目录', id)}
     ${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
@@ -604,20 +609,71 @@ function gallery() {
 }
 
 // 只展示当前状态允许的操作。
-function jobs() {
+function jobs(entries = state.jobs) {
   return (
-    state.jobs
+    entries
       .map(
         (
           j,
         ) => `<article><small>${j.stamp} · ${j.id.slice(0, 8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
-    <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p><div class="bar">${btn('trace', '详情', j.id)}
+    <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p>${jobProgress(j)}<div class="bar">${btn('trace', '详情', j.id)}
     ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
     ${['暂停', '排队', '待确认', '运行'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
     ${j.state === '待确认' ? btn('review', '核对', j.id) : ''}${j.state === '失败' ? btn('retry', '核对后重试', j.id) : ''}</div></article>`,
       )
       .join('') || '<p>队列为空</p>'
   )
+}
+
+// Current node progress is not overall task progress.
+function jobProgress(j) {
+  if (j.state === '完成') return '<progress class="job-progress" max="1" value="1" aria-label="已完成"></progress>'
+  if (j.state !== '运行') return ''
+  const max = Number(j.progress?.max)
+  const val = Number(j.progress?.value)
+  if (Number.isFinite(max) && max > 0 && Number.isFinite(val))
+    return `<progress class="job-progress" max="${max}" value="${Math.min(max, Math.max(0,val))}" aria-label="当前节点执行进度"></progress>`
+  return '<progress class="job-progress" aria-label="当前节点处理中"></progress>'
+}
+
+// Retain confirmed jobs across refreshes, independently of the current form.
+function currentBatchJobs() {
+  const explicit = state.jobs.filter(j=>watchedJobs.includes(j.id))
+  if (explicit.length) return [...explicit].reverse()
+  const latest = state.jobs.find(j=>j.confirmed)
+  if (!latest) return []
+  return state.jobs.filter(j=>j.id===latest.id || (latest.plan.batch && j.plan.batch===latest.plan.batch)).reverse()
+}
+function currentBatchProgress() {
+  const list = currentBatchJobs()
+  if (!list.length) return '<p class="sub">确认生成后，当前批次的执行进度会显示在这里。</p>'
+  const counts = ['完成','运行','排队','暂停','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
+  return `<div class="batch-summary"><b>${esc(list[0].plan.title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span>${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
+}
+function currentBatchArt() {
+  const list = currentBatchJobs()
+  if(!list.length) return ''
+  const ids=new Set(list.map(j=>j.id))
+  const items=state.art.filter(a=>ids.has(a.job)).reverse()
+  return `<div class="bar batch-art-heading"><h3>当前批次候选图</h3><small>${items.filter(a=>a.status!=='已删除').length} 张</small></div>${items.length?`<div class="grid batch-art">${gallery(items,true)}</div>`:'<p class="sub">生成结果保存后，可直接在这里预览和验收。</p>'}`
+}
+function workbenchResults() {
+  previousProgress=currentBatchProgress()
+  previousResults=currentBatchArt()
+  return `<section class="workbench-results" id="workspaceResults"><div class="bar"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}</div><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></section>`
+}
+function refreshWorkbenchResults() {
+  if (!$('workspaceProgress')) return
+  const progress=currentBatchProgress()
+  const art=currentBatchArt()
+  if(progress!==previousProgress) {
+    $('workspaceProgress').innerHTML=progress
+    previousProgress=progress
+  }
+  if(art!==previousResults && !$('imagePreview').open) {
+    $('workspaceArt').innerHTML=art
+    previousResults=art
+  }
 }
 
 // 按页面组织操作，保留工作台内存状态。
@@ -815,7 +871,7 @@ function review(plans) {
 // 根据搜索词、卡片分类或图片状态过滤。
 function narrow() {
   const q = $('search')?.value.toLowerCase() || ''
-  $('main').querySelectorAll('[data-text]').forEach((el) => {
+  $('main').querySelectorAll(selected===0 ? '.lora-groups [data-text]' : '[data-text]').forEach((el) => {
     el.hidden =
       !el.dataset.text.includes(q) ||
       !!($('category')?.value && $('category').value !== el.dataset.group) ||
@@ -867,6 +923,7 @@ async function action(op, key) {
     return note('已复制编辑请求，粘贴到 Codex 后确认')
   }
   if (op === 'params') return document.querySelector('aside').scrollIntoView()
+  if (op === 'results') return $('workspaceResults').scrollIntoView({block:'start'})
   if (op === 'revise') {
     const draft = await read(key)
     const r = await read(draft.data.topic.join('@'))
@@ -977,8 +1034,14 @@ async function action(op, key) {
   }
   if (op === 'confirm') {
     await api('task', { ids: pending, action: '确认生成' })
+    watchedJobs = [...pending]
+    sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
     $('modal').close()
-    selected = 4
+    selected = 0
+    await sync()
+    render()
+    $('workspaceResults')?.scrollIntoView({block:'start'})
+    return
   }
   if (['暂停', '取消', '恢复'].includes(op))
     await api('task', { ids: [key], action: op })
