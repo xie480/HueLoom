@@ -359,9 +359,23 @@ a {
   padding: 12px 0;
   background: #f3eee4;
 }
-.sticky button {
-  width: 100%;
+.sticky .bar {
+  margin-top: 8px;
+  display: flex;
+  flex-wrap: nowrap;
+  gap: 8px;
 }
+.sticky [data-op="generate"] {
+  flex: 1;
+}
+.sticky #stickyCancel:empty,
+#progressCancel:empty {
+  display: none;
+}
+.sticky #stickyCancel button {
+  white-space: nowrap;
+}
+
 dialog {
   width: min(740px, 94vw);
   max-height: 90dvh;

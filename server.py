@@ -21,7 +21,7 @@ from PIL import Image
 from bridge import ROOT, scan, HOME, digest, source
 from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
-from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker
+from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch
 from workflow import SEEDS, STUDIO, catalog
 from comfy_connection import health as comfy_health, recover as comfy_recover
 
@@ -89,7 +89,12 @@ def state(c, light=False):
 def batch(c, data):
     """把候选数与逐行分镜拆成同批独立计划，整体确认。"""
     raw_count = data.get("count")
-    count = 1 if raw_count is None or (isinstance(raw_count, str) and not raw_count.strip()) else int(raw_count)
+    if raw_count is None or (isinstance(raw_count,str) and not raw_count.strip()):
+        count = 1
+    elif isinstance(raw_count,bool) or not re.fullmatch(r"[0-9]+", str(raw_count).strip()):
+        raise ValueError("生成张数必须为正整数")
+    else:
+        count = int(raw_count)
     raw_scenes = data.get("scenes") or []
     if not isinstance(raw_scenes, list) or not all(isinstance(scene, str) for scene in raw_scenes):
         raise ValueError("分镜必须是提示词列表")
@@ -173,6 +178,23 @@ def command(c, op, data):
         return sync_cloud(c, data)
     if op == "plan":
         return batch(c, data)
+    if op == "generate":
+        # Explicit workbench click authorizes the whole frozen batch atomically.
+        # Skill and cloud planning still use /plan and separate confirmation.
+        if data.get("confirmed") is not True:
+            raise ValueError("请先确认生成")
+        # One independent seeded candidate per job. The workbench count is
+        # authoritative, not a hidden native latent batch multiplier.
+        config = data["config"]
+        native_batch = {"Anima":"1736:1987/batch_size","Krea2":"508/batch_size"}.get(config["name"])
+        if native_batch in config["values"]:
+            config["values"][native_batch] = 1
+        plans = batch(c,data)
+        for plan in plans:
+            transition(c,plan["id"],"确认生成")
+        return plans
+    if op == "cancel-batch":
+        return cancel_batch(c,data["batch"])
     if op == "upscale":
         return upscale(c, data["id"])
     if op == "job":
@@ -262,7 +284,7 @@ def execute(op: str, data: dict):
             return comfy_recover(data.get("confirmed"), start_only=True)
         if op == "comfy-recover":
             with db() as c:
-                busy = c.execute("select count(*) from jobs where state in (?,?)", ("\u8fd0\u884c", "\u6392\u961f")).fetchone()[0]
+                busy = c.execute("select count(*) from jobs where state in (?,?,?,?)", ("\u8fd0\u884c", "\u6392\u961f", "\u63d0\u4ea4\u4e2d", "\u53d6\u6d88\u4e2d")).fetchone()[0]
             if busy:
                 raise ValueError("\u7ed8\u5e8f\u4ecd\u6709\u8fd0\u884c\u6216\u6392\u961f\u4efb\u52a1\uff0c\u4e3a\u907f\u514d\u4e2d\u65ad\u4e0d\u5141\u8bb8\u91cd\u542f")
             return comfy_recover(data.get("confirmed"))

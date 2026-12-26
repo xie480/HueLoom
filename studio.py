@@ -141,23 +141,44 @@ def prepare(c, config, title, topic=None, batch=None, character="", origin=None)
     return key, plan
 
 
+CANCELABLE = ("待确认", "暂停", "排队", "运行", "提交中", "取消中")
+
+
+def request_cancel(c, key):
+    """Cancel unsent work immediately; let the worker cancel only the matching remote ID."""
+    row = c.execute("select state from jobs where id=?", (key,)).fetchone()
+    if not row or row["state"] not in CANCELABLE:
+        return False
+    if row["state"] == "取消中":
+        return True
+    state = "取消中" if row["state"] in ("运行", "提交中") else "取消"
+    c.execute("update jobs set state=?,detail='' where id=?", (state,key))
+    return True
+
+
+def cancel_batch(c, batch_id):
+    """Atomically cancel only the unfinished members of one batch."""
+    if not isinstance(batch_id,str) or not re.fullmatch(r"[a-f0-9]{32}",batch_id):
+        raise ValueError("Invalid batch ID")
+    jobs = c.execute("select id from jobs where json_extract(plan,'$.batch')=?", (batch_id,)).fetchall()
+    if not jobs:
+        raise ValueError("Batch no longer exists")
+    return [row["id"] for row in jobs if request_cancel(c,row["id"])]
+
+
 def transition(c, key, action):
-    """校验状态转换，重复确认不会再次提交。"""
+    """Validate transitions; repeated confirmation must not enqueue twice."""
+    if action == "取消":
+        if not request_cancel(c,key):
+            raise ValueError("任务状态已改变")
+        return
     states = {
         "确认生成": (["待确认"], "排队"),
         "暂停": (["排队"], "暂停"),
         "恢复": (["暂停"], "排队"),
-        "取消": (["待确认", "暂停", "排队"], "取消"),
     }
     allowed, dest = states[action]
     row = c.execute("select * from jobs where id=?", (key,)).fetchone()
-    if row and row["state"] == "运行" and action == "取消":
-        response = requests.post(URL + "/api/jobs/" + row["remote"] + "/cancel", timeout=10)
-        response.raise_for_status()
-        if response.json()["cancelled"]:
-            c.execute("update jobs set state='取消' where id=?", (key,))
-            return
-        raise ValueError("任务已结束或不在队列中，正在核对历史")
     if not row or row["state"] not in allowed:
         raise ValueError("任务状态已改变")
     c.execute(
@@ -281,7 +302,7 @@ def decide(c, ident, action, info=None):
         if (
             path.stat().st_nlink > 1
             or c.execute(
-                "select 1 from jobs where state in ('排队','暂停','运行','提交中') and json_extract(plan,'$.origin')=?",
+                "select 1 from jobs where state in ('排队','暂停','运行','提交中','取消中') and json_extract(plan,'$.origin')=?",
                 (ident,),
             ).fetchone()
         ):
@@ -329,7 +350,7 @@ def diagnosis(status):
 def tick():
     """处理一个队列步骤，提交结果不明时保留现场，禁止自动重发。"""
     with db() as c:
-        row = c.execute("""select * from jobs where state in ('排队','运行','提交中')
+        row = c.execute("""select * from jobs where state in ('排队','运行','提交中','取消中')
             and confirmed is not null order by state='排队',rowid limit 1""").fetchone()
     if not row:
         return False
@@ -343,7 +364,27 @@ def tick():
             if "--output-directory" in args
             else source("Anima").parents[3] / "output"
         )
-        if row["state"] == "运行":
+        if row["state"] == "取消中" and row["remote"]:
+            # ComfyUI's scoped cancellation is atomic against another job starting.
+            response = requests.post(URL + "/api/jobs/" + row["remote"] + "/cancel", timeout=10)
+            response.raise_for_status()
+            if response.json()["cancelled"] is True:
+                with db() as c:
+                    c.execute("update jobs set state='取消',detail='' where id=? and state='取消中'", (key,))
+                return True
+            # If completion won the race, keep its output rather than discarding it.
+            result = get("/history/" + row["remote"]).get(row["remote"])
+            if result is None:
+                raise ValueError("未能确认任务取消，请核对 ComfyUI 历史")
+            if not result["status"]["completed"] or result["status"]["status_str"] != "success":
+                if any(event == "execution_interrupted" for event, _ in result["status"]["messages"]):
+                    with db() as c:
+                        c.execute("update jobs set state='取消',detail='' where id=?", (key,))
+                    return True
+                raise ValueError(diagnosis(result["status"]))
+            with db() as c:
+                archive(c,key,plan,result,output)
+        elif row["state"] == "运行":
             result = get("/history/" + row["remote"]).get(row["remote"])
             if result is None:
                 queue = get("/queue")
@@ -360,7 +401,7 @@ def tick():
                     link = output / "HueLoom" / key / ("input" + src.suffix)
                     if link.exists() and link.samefile(src):
                         link.unlink()
-        elif row["state"] == "提交中":
+        elif row["state"] in ("提交中","取消中"):
             # 响应丢失时按受管编号找回真实回执，不重新 POST。
             queue = get("/queue")
             items = queue["queue_running"] + queue["queue_pending"]
@@ -369,7 +410,7 @@ def tick():
             if len(matches) != 1:
                 raise ValueError("上次提交回执未知，请核对 ComfyUI 历史，禁止重复提交")
             with db() as c:
-                c.execute("update jobs set state='运行',remote=?,detail='' where id=?", (matches.pop(), key))
+                c.execute("update jobs set state=case when state='取消中' then state else '运行' end,remote=?,detail='' where id=?", (matches.pop(), key))
         else:
             conf = plan["config"]
             if digest(source(conf["name"])) != conf["version"]:
@@ -402,14 +443,17 @@ def tick():
                 raise ValueError(response.text[:1600])
             remote = response.json()["prompt_id"]
             with db() as c:
-                c.execute("update jobs set state='运行',remote=?,detail='' where id=?", (remote, key))
+                c.execute("update jobs set state=case when state='取消中' then state else '运行' end,remote=?,detail='' where id=?", (remote, key))
     except (requests.ConnectionError, requests.Timeout) as exc:
         with db() as c:
             c.execute("update jobs set detail=? where id=?", (str(exc), key))
     except (ValueError, KeyError, OSError, requests.HTTPError) as exc:
         with db() as c:
-            c.execute("update jobs set state='失败',detail=? where id=? and state!='取消'", (str(exc), key))
-            c.execute("update jobs set state='暂停' where state='排队'")
+            # A stale worker snapshot must never pause unrelated queues after
+            # the user successfully cancelled a not-yet-submitted job.
+            failed = c.execute("update jobs set state='失败',detail=? where id=? and state!='取消'", (str(exc), key)).rowcount
+            if failed:
+                c.execute("update jobs set state='暂停' where state='排队'")
     return True
 
 

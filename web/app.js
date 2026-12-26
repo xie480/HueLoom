@@ -20,6 +20,7 @@ let state,
   selected = 0,
   timer
 let loadedCombo = null
+let generating = false
 let assetLists = { sources: [], loras: [] }
 let assetsReady = false, assetsLoading = false
 const aliasSetting = 'LoRA 节点命名'
@@ -496,6 +497,8 @@ function desk() {
     studio,
     ...Object.keys(switches),
     ...dims,
+    // The visible candidate count controls independent seeded jobs.
+    ...(anima ? ['1736:1987/batch_size'] : ['508/batch_size']),
     ...seeds[spec.name],
     ...spec.cards.flatMap(keys),
     '537/value',
@@ -558,7 +561,6 @@ function desk() {
   ${Object.entries({
     title: '作品标题 · 可选',
     character: '角色 · 可选',
-    count: '每个分镜候选数 · 可选',
     scenes: '分镜 · 可选，每行覆盖一次正向',
   })
     .map(
@@ -566,7 +568,7 @@ function desk() {
         `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes" placeholder="留空使用当前正向提示词">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}" placeholder="${id === 'title' ? '留空随机名称' : id === 'count' ? '默认 1' : '可选'}" ${id === 'count' ? 'min="1" max="100" step="1"' : ''}>`}</label>`,
     )
     .join('')}
-  <div class="sticky">${btn('plan', '核对生成计划', '', 'primary')}</div></aside></div>`
+  <div class="sticky"><label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('generate', '生成', '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
 }
 
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
@@ -710,23 +712,24 @@ function gallery(items = state.art, compact = false) {
         const j = state.jobs.find((j) => j.id === a.job)
         const p = j.plan
         const id = a.id
+        const label = a.status === '成片' ? '保留' : a.status
         const text = [
           p.group,
           p.title,
           p.date,
           p.character,
-          a.status,
+          label,
           a.info.rating,
           a.info.note,
         ].join(' ')
-        return `<article data-text="${esc(text.toLowerCase())}" data-status="${a.status}"><small>${esc(p.group)} / ${p.date} · ${a.status}</small>
+        return `<article data-text="${esc(text.toLowerCase())}" data-status="${label}"><small>${esc(p.group)} / ${p.date} · ${label}</small>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
       a.status === '已删除'
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
     ${compact ? '' : `<label class="switch">选择对比或批处理<input type="checkbox" data-art="${id}" ${chosen.has(id) ? 'checked' : ''}></label>`}
-    <div class="bar">${btn('保留', '保留', id)}${btn('删除', '删除', id)}${btn('成片', '选为成片', id)}${btn('folder', '目录', id)}
+    <div class="bar">${btn('保留', '保留', id)}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
@@ -745,7 +748,7 @@ function jobs(entries = state.jobs) {
         ) => `<article><small>${j.stamp} · ${j.id.slice(0, 8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
     <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p>${jobProgress(j)}<div class="bar">${btn('trace', '详情', j.id)}
     ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
-    ${['暂停', '排队', '待确认', '运行'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
+    ${['暂停', '排队', '待确认', '运行', '提交中'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
     ${j.state === '待确认' ? btn('review', '核对', j.id) : ''}${j.state === '失败' ? btn('retry', '核对后重试', j.id) : ''}</div></article>`,
       )
       .join('') || '<p>队列为空</p>'
@@ -772,10 +775,25 @@ function currentBatchJobs() {
   if (!latest) return []
   return visible.filter(j=>j.id===latest.id || (latest.plan.batch && j.plan.batch===latest.plan.batch)).reverse()
 }
+function batchCountLabel() {
+  return form.scenes.split('\n').some(line=>line.trim()) ? '每个分镜生成张数' : '本批生成张数'
+}
+function batchCountTotal() {
+  const scenes = Math.max(1, form.scenes.split('\n').filter(line=>line.trim()).length)
+  const count = Number(form.count || 1)
+  return Number.isInteger(count) && count >= 1 && count*scenes <= 100
+    ? '本批共 ' + count*scenes + (spec.name==='Krea2' ? ' 个候选（每个保存两阶段图）' : ' 张')
+    : '每批请输入 1–100 张'
+}
+function batchCancelButton() {
+  const list = currentBatchJobs()
+  const pending = list.filter(j=>['排队','运行','暂停','提交中'].includes(j.state))
+  return pending.length && pending[0].plan.batch ? btn('cancelBatch','取消本批',pending[0].plan.batch,'quiet') : ''
+}
 function currentBatchProgress() {
   const list = currentBatchJobs()
   if (!list.length) return '<p class="sub">确认生成后，当前批次的执行进度会显示在这里。</p>'
-  const counts = ['完成','运行','排队','暂停','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
+  const counts = ['完成','运行','提交中','排队','暂停','取消中','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
   return `<div class="batch-summary"><b>${esc(list[0].plan.title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span>${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
 }
 function currentBatchArt() {
@@ -788,7 +806,7 @@ function currentBatchArt() {
 function workbenchResults() {
   previousProgress=currentBatchProgress()
   previousResults=currentBatchArt()
-  return `<section class="workbench-results" id="workspaceResults"><div class="bar"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}<button type="button" class="quiet" id="resultsToggle" data-op="toggleResults" aria-controls="workspaceResultsBody" aria-expanded="${!resultsCollapsed}">${resultsCollapsed?'▾ 展开':'▴ 收起'}</button></div><div id="workspaceResultsBody" ${resultsCollapsed?'hidden':''}><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></div></section>`
+  return `<section class="workbench-results" id="workspaceResults"><div class="bar"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}<span id="progressCancel">${batchCancelButton()}</span><button type="button" class="quiet" id="resultsToggle" data-op="toggleResults" aria-controls="workspaceResultsBody" aria-expanded="${!resultsCollapsed}">${resultsCollapsed?'▾ 展开':'▴ 收起'}</button></div><div id="workspaceResultsBody" ${resultsCollapsed?'hidden':''}><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></div></section>`
 }
 function setResultsCollapsed(collapsed) {
   resultsCollapsed=collapsed
@@ -801,6 +819,11 @@ function setResultsCollapsed(collapsed) {
 }
 function refreshWorkbenchResults() {
   if (!$('workspaceProgress')) return
+  const cancel = batchCancelButton()
+  for (const id of ['stickyCancel','progressCancel']) {
+    const el = $(id)
+    if (el && el.innerHTML !== cancel) el.innerHTML = cancel
+  }
   const progress=currentBatchProgress()
   const art=currentBatchArt()
   if(progress!==previousProgress) {
@@ -837,7 +860,7 @@ function render() {
       head +
       select(
         'status',
-        ['全部', '待验收', '保留', '成片'].map((s) => [s, s]),
+        ['全部', '待验收', '保留'].map((s) => [s, s]),
       ) +
       btn('compare', '对比') +
       btn('保留', '保留所选') +
@@ -995,6 +1018,16 @@ async function persist() {
 }
 
 // 显示冻结计划，关闭对话框不会提交。
+async function showSubmittedBatch(ids) {
+  watchedJobs = [...ids]
+  setResultsCollapsed(false)
+  sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
+  if ($('modal').open) $('modal').close()
+  selected = 0
+  await sync()
+  render()
+  $('workspaceResults')?.scrollIntoView({block:'start'})
+}
 function review(plans) {
   pending = plans.map((p) => p.id)
   sheet(
@@ -1178,26 +1211,30 @@ async function action(op, key) {
           })
         ).exit,
     )
-  if (op === 'plan') {
-    return review(
-      await api('plan', {
-        ...form,
-        config: config(),
-        topic: topic ? [topic.id, topic.rev] : null,
-        scenes: form.scenes.split('\n').filter(line => line.trim()),
-      }),
-    )
+  if (op === 'generate') {
+    if (generating) return
+    const scenes = form.scenes.split('\n').filter(line => line.trim())
+    const count = Number(form.count || 1)
+    if (!Number.isInteger(count) || count<1 || count*Math.max(1,scenes.length)>100)
+      throw Error('每批请输入 1–100 张')
+    generating = true
+    try {
+      const plans = await api('generate', {
+        ...form, count, config: config(), confirmed: true,
+        topic: topic ? [topic.id, topic.rev] : null, scenes,
+      })
+      await showSubmittedBatch(plans.map(p=>p.id))
+    } finally {generating = false}
+    return
   }
   if (op === 'confirm') {
     await api('task', { ids: pending, action: '确认生成' })
-    watchedJobs = [...pending]
-    setResultsCollapsed(false)
-    sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
-    $('modal').close()
-    selected = 0
+    return showSubmittedBatch(pending)
+  }
+  if (op === 'cancelBatch') {
+    await api('cancel-batch',{batch:key})
     await sync()
     render()
-    $('workspaceResults')?.scrollIntoView({block:'start'})
     return
   }
   if (['暂停', '取消', '恢复'].includes(op))
@@ -1213,7 +1250,7 @@ async function action(op, key) {
           .join('') +
         '</div>',
     )
-  if (['保留', '删除', '成片', 'feedback'].includes(op)) {
+  if (['保留', '删除', 'feedback'].includes(op)) {
     const ids = key ? [key] : [...chosen]
     if (!ids.length) throw Error('请先选图')
     if (
@@ -1343,7 +1380,11 @@ function onInput({ target: el }) {
       Math.round(Math.sqrt(area * Number(el.value)) / 8) * 8
     render()
   }
-  if (d.form) form[d.form] = el.value
+  if (d.form) {
+    form[d.form] = el.value
+    if ($('batchCountLabel')) $('batchCountLabel').textContent=batchCountLabel()
+    if ($('batchCountTotal')) $('batchCountTotal').textContent=batchCountTotal()
+  }
   if (d.field !== undefined) fields[d.field].text = el.value
   if (d.enable !== undefined) fields[d.enable].enabled = el.checked
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)

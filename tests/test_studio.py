@@ -99,6 +99,61 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 comfy_connection.port_owners()
 
+    def test_direct_generate_and_scoped_batch_cancellation(self):
+        headers={"X-HueLoom":"local"}
+        self.config["values"]["1736:1987/batch_size"]=2
+        payload={"config":self.config,"count":3,"confirmed":True}
+        bad=self.client.post("/api/generate",json={**payload,"count":1.5},headers=headers)
+        self.assertEqual(bad.status_code,400)
+        bad=self.client.post("/api/generate",json={**payload,"confirmed":False},headers=headers)
+        self.assertEqual(bad.status_code,400)
+        with studio.db() as c:
+            self.assertEqual(c.execute("select count(*) from jobs").fetchone()[0],0)
+        result=self.client.post("/api/generate",json=payload,headers=headers)
+        self.assertEqual(result.status_code,200)
+        ids=[p["id"] for p in result.json()]
+        with studio.db() as c:
+            entries=c.execute("select * from jobs order by rowid").fetchall()
+            self.assertEqual(len(entries),3)
+            self.assertTrue(all(json.loads(r["plan"])["config"]["values"]["1736:1987/batch_size"]==1 for r in entries))
+            self.assertTrue(all(r["confirmed"] and r["state"]=="排队" for r in entries))
+            batch_id=json.loads(entries[0]["plan"])["batch"]
+            c.execute("update jobs set state='完成' where id=?",(ids[0],))
+            c.execute("update jobs set state='运行',remote='remote-owned' where id=?",(ids[1],))
+            other,_=studio.prepare(c,self.config,"unrelated")
+            studio.transition(c,other,"确认生成")
+        result=self.client.post("/api/cancel-batch",json={"batch":batch_id},headers=headers)
+        self.assertEqual(set(result.json()),set(ids[1:]))
+        with studio.db() as c:
+            statuses={r["id"]:r["state"] for r in c.execute("select id,state from jobs")}
+        self.assertEqual(statuses,{ids[0]:"完成",ids[1]:"取消中",ids[2]:"取消",other:"排队"})
+        with patch.object(studio,"get",return_value={"system":{"argv":["--output-directory",str(self.root)]}}), patch.object(studio.requests,"post") as post:
+            post.return_value.json.return_value={"cancelled":True}
+            self.assertTrue(studio.tick())
+            post.assert_called_once_with(studio.URL+"/api/jobs/remote-owned/cancel",timeout=10)
+        with studio.db() as c:
+            self.assertEqual(c.execute("select state from jobs where id=?",(ids[1],)).fetchone()[0],"取消")
+            self.assertEqual(c.execute("select state from jobs where id=?",(other,)).fetchone()[0],"排队")
+
+    def test_cancel_during_submission_recovers_receipt(self):
+        """Never submit an ambiguous request again; cancel only its recovered prompt."""
+        with studio.db() as c:
+            ident,_=studio.prepare(c,self.config,"pending-receipt")
+            studio.transition(c,ident,"确认生成")
+            c.execute("update jobs set state='提交中' where id=?",(ident,))
+            studio.request_cancel(c,ident)
+        responses=[
+            {"system":{"argv":["--output-directory",str(self.root)]}},
+            {"queue_running":[],"queue_pending":[[0,"remote-recovered",{},{"hueloom":ident}]]},
+            {},
+        ]
+        with patch.object(studio,"get",side_effect=responses),patch.object(studio.requests,"post") as post:
+            self.assertTrue(studio.tick())
+            post.assert_not_called()
+        with studio.db() as c:
+            row=c.execute("select state,remote from jobs where id=?",(ident,)).fetchone()
+            self.assertEqual(tuple(row),("取消中","remote-recovered"))
+
     def test_comfy_recovery_blocks_active_job(self):
         """Recovery cannot interrupt confirmed HueLoom work."""
         headers={"X-HueLoom":"local"}

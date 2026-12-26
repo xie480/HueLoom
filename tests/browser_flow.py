@@ -154,11 +154,13 @@ def check():
                     assert inner["x"]+inner["width"]<=outer["x"]+outer["width"]+1
                     assert inner["y"]+inner["height"]<=outer["y"]+outer["height"]+1
                     return inner["height"]
+                page.wait_for_timeout(150)
                 fitted=assert_fit()
                 page.click("#previewPlus")
                 assert image.bounding_box()["height"] > fitted
                 page.click("#previewMinus")
                 page.click("#previewZoom")
+                page.wait_for_timeout(100)
                 assert abs(assert_fit()-fitted)<2
                 page.click("#previewActual")
                 assert abs(image.bounding_box()["height"]-2400)<2
@@ -255,17 +257,19 @@ def check():
                 page.fill('[data-form="character"]', "")
                 page.fill('[data-form="count"]', "")
                 page.fill('[data-form="scenes"]', "")
-                page.click('[data-op="plan"]')
-                page.wait_for_selector('[data-op="confirm"]')
+                expect(page.locator("#batchCountTotal")).to_contain_text("1")
+                page.click('[data-op="generate"]')
+                expect(page.locator("#workspaceProgress")).to_contain_text("排队")
+                expect(page.locator("#modal")).to_be_hidden()
                 free=loom.call("state", {})["jobs"]
                 assert len(free)==1
                 assert free[0]["plan"]["topic"] is None
                 assert free[0]["plan"]["group"]=="自由创作"
                 assert free[0]["plan"]["title"].startswith("创作-")
-                assert free[0]["plan"]["title"] in page.locator("#sheet").inner_text()
-                assert not free[0]["confirmed"]
-                # Confirm only in this isolated service (the worker is never started).
-                page.click('[data-op="confirm"]')
+                assert free[0]["plan"]["title"] in page.locator("#workspaceProgress").inner_text()
+                assert free[0]["confirmed"]
+                expect(page.locator("#stickyCancel button")).to_be_visible()
+                # The isolated worker is never started.
                 expect(page.locator("nav button").first).to_have_class("active")
                 expect(page.locator("#workspaceResultsBody")).to_be_visible()
                 expect(page.locator("#workspaceProgress")).to_contain_text("排队")
@@ -282,6 +286,7 @@ def check():
                 server.STEPS.pop(remote,None)
                 expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible(timeout=10000)
                 expect(page.locator("#workspaceArt [data-op=保留]")).to_be_visible()
+                expect(page.locator("#workspaceArt [data-op=成片]")).to_have_count(0)
                 page.locator("#workspaceArt a[data-image-preview]").click()
                 expect(page.locator("#imagePreview")).to_be_visible()
                 page.click("#previewClose")
@@ -308,18 +313,22 @@ def check():
                 page.click('[data-op="enter"]')
                 page.fill('[data-form="title"]', "本机测试")
                 page.fill('[data-form="count"]', "2")
-                page.click('[data-op="plan"]')
-                page.wait_for_selector('[data-op="confirm"]')
+                expect(page.locator("#batchCountTotal")).to_contain_text("2")
+                page.click('[data-op="generate"]')
+                expect(page.locator("#workspaceProgress")).to_contain_text("排队 2")
                 jobs = [j for j in loom.call("state", {})["jobs"] if j["plan"]["topic"]]
                 assert len(jobs) == 2 and all(
-                    j["state"] == "待确认" and not j["confirmed"] for j in jobs
+                    j["state"] == "排队" and j["confirmed"] for j in jobs
                 )
                 assert all(j["plan"]["group"] == "测试题材" for j in jobs)
                 assert (
                     jobs[0]["plan"]["summary"]["seeds"]
                     != jobs[1]["plan"]["summary"]["seeds"]
                 )
-                page.click('[data-op="close"]')
+                page.locator("#stickyCancel button").click()
+                expect(page.locator("#workspaceProgress")).to_contain_text("取消 2")
+                expect(page.locator("#stickyCancel button")).to_have_count(0)
+                assert all(j["state"]=="取消" for j in loom.call("state",{})["jobs"] if j["plan"]["topic"])
                 assert not studio.tick()
                 # The topic intentionally binds its original full-combo version.
                 bound_combo = page.locator(".loaded-combo b").inner_text()
