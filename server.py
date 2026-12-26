@@ -6,6 +6,7 @@ import json
 import os
 import shutil
 import socket
+import subprocess
 import threading
 import uuid
 from pathlib import Path
@@ -22,6 +23,7 @@ from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker
 from workflow import SEEDS, STUDIO, catalog
+from comfy_connection import health as comfy_health, recover as comfy_recover
 
 PORT = 8177
 HOST = f"127.0.0.1:{PORT}"
@@ -254,6 +256,14 @@ def execute(op: str, data: dict):
                 bytes=released,
                 freeDelta=shutil.disk_usage(WORKS).free - before if before is not None else None,
             )
+        if op == "comfy-status":
+            return comfy_health()
+        if op == "comfy-recover":
+            with db() as c:
+                busy = c.execute("select count(*) from jobs where state in (?,?)", ("\u8fd0\u884c", "\u6392\u961f")).fetchone()[0]
+            if busy:
+                raise ValueError("\u7ed8\u5e8f\u4ecd\u6709\u8fd0\u884c\u6216\u6392\u961f\u4efb\u52a1\uff0c\u4e3a\u907f\u514d\u4e2d\u65ad\u4e0d\u5141\u8bb8\u91cd\u542f")
+            return comfy_recover(data.get("confirmed"))
         if op == "catalog":
             return catalog(data["name"])
         if op == "scan":
@@ -273,7 +283,7 @@ def execute(op: str, data: dict):
             return {"exit": sau(args + ["check", "--account", data["account"]])}
         with db() as c:
             return command(c, op, data)
-    except (ValueError, KeyError, TypeError, OSError, StopIteration, requests.RequestException) as exc:
+    except (ValueError, KeyError, TypeError, OSError, StopIteration, requests.RequestException, subprocess.SubprocessError) as exc:
         return JSONResponse({"error": str(exc) or "缺少必要字段"}, status_code=400)
 
 

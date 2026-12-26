@@ -757,3 +757,19 @@ a[data-image-preview] { cursor: zoom-in; }
 @media(max-width:730px) {
   .workbench-results {padding:10px;margin:14px 0;}
 }
+
+/* Connection status remains available on every workbench page. */
+#comfyConnection {display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;}
+.connection-badge {
+  display:inline-flex;align-items:center;gap:7px;
+  border:1px solid var(--line);border-radius:999px;
+  padding:5px 9px;font-size:12px;background:#fffdf8;white-space:nowrap;
+}
+.connection-badge::before {content:'';display:block;width:8px;height:8px;border-radius:50%;background:#a39a8e;flex:none;}
+.connection-badge[data-connection-state="connected"]::before {background:#4b8963;box-shadow:0 0 0 3px #4b89631a;}
+.connection-badge[data-connection-state="starting"]::before {background:#ba862b;}
+.connection-badge[data-connection-state="offline"]::before,
+.connection-badge[data-connection-state="unresponsive"]::before {background:#b23021;}
+@media(max-width:1050px) {
+  header {height:auto;min-height:70px;flex-wrap:wrap;padding-block:10px;}
+}

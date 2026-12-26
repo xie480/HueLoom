@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 from PIL import Image
 
 import delivery
+import comfy_connection
 import server
 import studio
 import workflow
@@ -38,6 +39,52 @@ class StudioTests(unittest.TestCase):
             del self.config[name]
         self.values = self.config["values"]
         self.values["890:1864/seed"] = None
+
+    def test_comfy_recovery_guard(self):
+        """Use exact portable command and refuse accidental or duplicate starts."""
+        root = self.root / "portable"
+        root.mkdir()
+        exe = root / "python.exe"
+        exe.touch()
+        (root / "main.py").touch()
+        output = root / "output"
+        output.mkdir()
+        with (
+            patch.object(comfy_connection, "ROOT", root),
+            patch.object(comfy_connection, "HOME", self.root),
+            patch.object(comfy_connection, "EXE", exe),
+            patch.object(comfy_connection, "LAUNCH", None),
+            patch.object(comfy_connection, "LAUNCHED_AT", 0),
+            patch.object(comfy_connection, "output_directory", return_value=output),
+            patch.object(comfy_connection, "health", return_value={"state":"offline"}) as health,
+            patch.object(comfy_connection, "processes", return_value=[]),
+            patch.object(comfy_connection, "port_owners", return_value=set()),
+            patch.object(comfy_connection, "port_open", return_value=False),
+            patch.object(comfy_connection.subprocess, "Popen") as launch,
+            patch.object(comfy_connection.os, "kill") as kill
+        ):
+            with self.assertRaises(ValueError):
+                comfy_connection.recover(False)
+            health.return_value={"state":"connected"}
+            self.assertEqual(comfy_connection.recover(True)["state"],"connected")
+            launch.assert_not_called()
+            health.return_value={"state":"offline"}
+            result=comfy_connection.recover(True)
+            self.assertEqual(result["state"],"starting")
+            command=launch.call_args.args[0]
+            self.assertEqual(command,[str(exe),"-s",str(root/"main.py"),"--windows-standalone-build","--output-directory",str(output)])
+            kill.assert_not_called()
+
+    def test_comfy_recovery_blocks_active_job(self):
+        """Recovery cannot interrupt confirmed HueLoom work."""
+        headers={"X-HueLoom":"local"}
+        with studio.db() as c:
+            key, _ = studio.prepare(c, self.config, "queued-test")
+            studio.transition(c,key,"\u786e\u8ba4\u751f\u6210")
+        with patch.object(server, "comfy_recover") as recover:
+            response=self.client.post("/api/comfy-recover",json={"confirmed":True},headers=headers)
+            self.assertEqual(response.status_code,400)
+            recover.assert_not_called()
 
     def test_scan(self):
         """重复导入不增量，也不会生成默认组合。"""

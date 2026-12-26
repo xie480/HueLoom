@@ -43,7 +43,25 @@ def check():
                 page.set_default_timeout(6000)
                 # Keep user reference pixels local and unobserved; verify actual URLs separately.
                 page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2400"><rect width="1400" height="2400" fill="#ddd"/></svg>'))
+                # Connection controls: synthetic replies only; never restart real ComfyUI.
+                connection={"state":"connected","version":"0.test","can_restart":False}
+                def simulate_recover(route):
+                    assert route.request.post_data_json == {"confirmed":True}
+                    connection.update(state="starting",version="",can_restart=False)
+                    route.fulfill(json=connection)
+                page.route("**/api/comfy-status",lambda route:route.fulfill(json=connection))
+                page.route("**/api/comfy-recover",simulate_recover)
                 page.goto(loom.BASE)
+                expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","connected")
+                connection.update(state="offline",version="",can_restart=True)
+                page.click('[data-op="checkComfy"]')
+                expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","offline")
+                page.once("dialog",lambda dialog:dialog.accept())
+                page.click('[data-op="recoverComfy"]')
+                expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","starting")
+                connection.update(state="connected",version="0.test",can_restart=False)
+                page.click('[data-op="checkComfy"]')
+                expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","connected")
                 page.wait_for_selector("[data-card-id]")
                 assert page.evaluate("getComputedStyle(document.documentElement, '::-webkit-scrollbar').width") == "10px"
                 assert page.evaluate("getComputedStyle(document.querySelector('aside'), '::-webkit-scrollbar-thumb').backgroundColor") == "rgb(170, 153, 133)"

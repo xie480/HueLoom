@@ -212,6 +212,26 @@ async function read(key) {
   return api('record', { id, rev: Number(rev) })
 }
 
+// ComfyUI health is independent of workflow validation and result polling.
+let comfyStatus = null, comfyChecking = false
+function paintComfy(status) {
+  const prior=comfyStatus
+  comfyStatus=status
+  const badge=$('comfyConnection').querySelector('.connection-badge')
+  if(prior && badge && prior.state===status.state && prior.version===status.version && prior.can_restart===status.can_restart) {
+    badge.title=status.checked || ''
+    return
+  }
+  const labels={connected:'已连接',starting:'启动中',unresponsive:'接口无响应',offline:'已断开',unknown:'检测失败'}
+  $('comfyConnection').innerHTML=`<span class="connection-badge" data-connection-state="${esc(status.state)}" title="${esc(status.checked || '')}">ComfyUI · ${esc(labels[status.state] || '检测中')}${status.version?' '+esc(status.version):''}</span>${btn('checkComfy','重新检测','','quiet')}${status.can_restart?btn('recoverComfy','启动 / 重启','','quiet'):''}`
+}
+async function refreshComfy() {
+  if(comfyChecking) return
+  comfyChecking=true
+  try {paintComfy(await api('comfy-status'))}
+  catch(error) {paintComfy({state:'unknown',can_restart:false})}
+  finally {comfyChecking=false}
+}
 // 刷新本机索引，不覆盖编辑中的配置。
 async function sync(light = false) {
   state = { ...state, ...(await api(light ? 'progress' : 'state')) }
@@ -887,6 +907,14 @@ function narrow() {
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
   if (op === 'close') return $('modal').close()
+  if (op === 'checkComfy') return refreshComfy()
+  if (op === 'recoverComfy') {
+    if (!comfyStatus?.can_restart) return refreshComfy()
+    if (!confirm('ComfyUI 已断开或无响应。确认启动/重启已识别的本机 ComfyUI？若有其他工作流正在生成，请先等待完成。绘序有运行或排队任务时不会重启。')) return
+    const status=await api('comfy-recover',{confirmed:true})
+    paintComfy(status)
+    return
+  }
   if (op === 'pickCombo') return pickCombo()
   if (op === 'pickApply') { await apply(key); $('modal').close(); return }
   if (op === 'renameCard') return renameCard(key)
@@ -1406,6 +1434,7 @@ async function start() {
   document.addEventListener('keydown', assetKey, true)
   document.addEventListener('click', onClick)
   await sync()
+  refreshComfy()
   api('assets')
     .then((lists) => {
       assetLists = {sources: lists.images, loras: lists.loras}
@@ -1415,7 +1444,10 @@ async function start() {
   if (preset) await apply(preset.data.binding.join('@'))
   else await load('Anima')
   setInterval(() => {
-    if (!document.hidden) sync(true).catch((e) => note(e.message))
+    if (!document.hidden) {
+      sync(true).catch((e) => note(e.message))
+      refreshComfy()
+    }
   }, 4000)
 }
 start().catch((e) => ($('main').textContent = e.message))
