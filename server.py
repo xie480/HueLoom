@@ -86,12 +86,21 @@ def state(c, light=False):
 
 def batch(c, data):
     """把候选数与逐行分镜拆成同批独立计划，整体确认。"""
-    count = int(data.get("count", 1))
-    scenes = data.get("scenes") or [None]
+    raw_count = data.get("count")
+    count = 1 if raw_count is None or (isinstance(raw_count, str) and not raw_count.strip()) else int(raw_count)
+    raw_scenes = data.get("scenes") or []
+    if not isinstance(raw_scenes, list) or not all(isinstance(scene, str) for scene in raw_scenes):
+        raise ValueError("分镜必须是提示词列表")
+    scenes = [scene for scene in raw_scenes if scene.strip()] or [None]
     if not 1 <= count * len(scenes) <= 100:
         raise ValueError("每批 1 至 100 张")
     result = []
     batch_id = uuid.uuid4().hex
+    raw_title = data.get("title")
+    if raw_title is not None and not isinstance(raw_title, str):
+        raise ValueError("作品标题必须是文本")
+    # Generate one stable title for the entire batch, including all storyboard candidates.
+    title = (raw_title or "").strip() or ("创作-" + batch_id[:12])
     for scene in scenes:
         config = data["config"]
         values = config["values"]
@@ -111,9 +120,9 @@ def batch(c, data):
                 values[STUDIO] = encode(fields)
         for _ in range(count):
             key, plan = prepare(
-                c, config, data["title"], data.get("topic"), batch_id, data.get("character", "")
+                c, config, title, data.get("topic"), batch_id, data.get("character") or ""
             )
-            result.append(dict(id=key, summary=plan["summary"]))
+            result.append(dict(id=key, summary=plan["summary"], title=plan["title"], group=plan["group"]))
     return result
 
 

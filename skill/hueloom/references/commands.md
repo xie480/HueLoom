@@ -8,7 +8,7 @@
 |catalog|name 取 Anima 或 Krea2，返回 version、values、presets、profile、cards|
 |record|id 与 rev 精确定位。full 包含 config，lora 包含 cards，topic 的 binding 为完整组合 [id,rev]|
 |save|kind 与 data，更新再传 key 和 rev。data.name 必填。topic 需 binding。新建 full 需 config。禁止写入凭据|
-|plan|title、config、count、scenes（逐行分镜数组）、可选 topic=[id,rev] 和 character。返回待确认编号和摘要|
+|plan|config 必填。title 留空随机生成批次标题，count 留空默认 1，scenes 可省略以使用当前正向，topic=[id,rev] 和 character 均可选。无题材为自由创作；返回待确认编号、标题和摘要|
 |job|id，读取冻结的实际提交图与参数|
 |task|ids 数组，action 取 确认生成、暂停、恢复、取消|
 |decide|ids 为作品编号，action 取 保留、成片、删除、备注。info 可含 rating、note、failure|

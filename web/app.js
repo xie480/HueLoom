@@ -424,14 +424,14 @@ function desk() {
   ${anima ? '<small>快速档跳过二采、HighRez、脸部和眼部修复。</small>' : ''}
   <details><summary>高级参数 · 原生节点</summary>${advanced}</details>
   ${Object.entries({
-    title: '作品标题',
-    character: '角色',
-    count: '每个分镜候选数',
-    scenes: '分镜 · 每行覆盖一次正向',
+    title: '作品标题 · 可选',
+    character: '角色 · 可选',
+    count: '每个分镜候选数 · 可选',
+    scenes: '分镜 · 可选，每行覆盖一次正向',
   })
     .map(
       ([id, label]) =>
-        `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}">`}</label>`,
+        `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes" placeholder="留空使用当前正向提示词">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}" placeholder="${id === 'title' ? '留空随机名称' : id === 'count' ? '默认 1' : '可选'}" ${id === 'count' ? 'min="1" max="100" step="1"' : ''}>`}</label>`,
     )
     .join('')}
   <div class="sticky">${btn('plan', '核对生成计划', '', 'primary')}</div></aside></div>`
@@ -806,7 +806,7 @@ function review(plans) {
   sheet(
     '核对生成计划',
     plans
-      .map((p) => `<pre>${esc(JSON.stringify(p.summary, null, 2))}</pre>`)
+      .map((p) => `<pre>${esc(JSON.stringify(p.title ? { title: p.title, group: p.group, ...p.summary } : p.summary, null, 2))}</pre>`)
       .join('') +
       btn('confirm', '确认生成 ' + plans.length + ' 项', '', 'primary'),
   )
@@ -966,13 +966,12 @@ async function action(op, key) {
         ).exit,
     )
   if (op === 'plan') {
-    if (!form.title.trim()) throw Error('请填写作品标题')
     return review(
       await api('plan', {
         ...form,
         config: config(),
         topic: topic ? [topic.id, topic.rev] : null,
-        scenes: form.scenes.split('\n').filter(Boolean),
+        scenes: form.scenes.split('\n').filter(line => line.trim()),
       }),
     )
   }

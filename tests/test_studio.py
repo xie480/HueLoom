@@ -121,6 +121,33 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 studio.save(c, "full", combo, *binding)
 
+    def test_optional_free_creation(self):
+        """Free creation can omit title, character, count, storyboards and topic."""
+        headers = {"X-HueLoom": "local"}
+        def submit(**fields):
+            response = self.client.post("/api/plan", json=dict(config=self.config, **fields), headers=headers)
+            self.assertEqual(response.status_code, 200)
+            return response.json()
+        first = submit()
+        self.assertEqual(len(first), 1)
+        self.assertRegex(first[0]["title"], r"^创作-[0-9a-f]{12}$")
+        plan = self.client.post("/api/job", json={"id": first[0]["id"]}, headers=headers).json()
+        self.assertEqual(plan["group"], "自由创作")
+        self.assertIsNone(plan["topic"])
+        self.assertEqual(plan["character"], "")
+        self.assertEqual(plan["title"], first[0]["title"])
+        second = submit(title=" ", count="", character="", scenes=["", " "])
+        self.assertEqual(len(second), 1)
+        self.assertNotEqual(second[0]["title"], first[0]["title"])
+        self.assertEqual(second[0]["summary"]["positive"], first[0]["summary"]["positive"])
+        multiple = submit(count=2)
+        self.assertEqual(len(multiple), 2)
+        self.assertEqual(multiple[0]["title"], multiple[1]["title"])
+        named = submit(title="explicit-title")
+        self.assertEqual(named[0]["title"], "explicit-title")
+        with studio.db() as c:
+            self.assertEqual(c.execute("select count(*) from jobs where confirmed is not null").fetchone()[0], 0)
+
     def test_batch(self):
         """分镜使用不同随机种子，确认后不可重复确认，暂停可恢复。"""
         with studio.db() as c:

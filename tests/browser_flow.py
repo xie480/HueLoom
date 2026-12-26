@@ -174,6 +174,22 @@ def check():
                 page.locator("#workflow-menu [role=option]").first.click()
                 expect(page.locator('[data-workflow="Anima"] [data-lora-section]')).to_have_count(2)
                 page.set_viewport_size({"width":1280,"height":850})
+                # Free creation: all four optional fields remain empty.
+                page.fill('[data-form="title"]', "")
+                page.fill('[data-form="character"]', "")
+                page.fill('[data-form="count"]', "")
+                page.fill('[data-form="scenes"]', "")
+                page.click('[data-op="plan"]')
+                page.wait_for_selector('[data-op="confirm"]')
+                free=loom.call("state", {})["jobs"]
+                assert len(free)==1
+                assert free[0]["plan"]["topic"] is None
+                assert free[0]["plan"]["group"]=="自由创作"
+                assert free[0]["plan"]["title"].startswith("创作-")
+                assert free[0]["plan"]["title"] in page.locator("#sheet").inner_text()
+                assert not free[0]["confirmed"]
+                page.click('[data-op="close"]')
+                loom.call("task", {"ids":[free[0]["id"]],"action":"取消"})
                 page.locator("nav button").nth(1).click()
                 page.locator('[data-op="new"][data-key="topic"]').click()
                 page.fill('[data-keyfield="name"]', "测试题材")
@@ -185,7 +201,7 @@ def check():
                 page.fill('[data-form="count"]', "2")
                 page.click('[data-op="plan"]')
                 page.wait_for_selector('[data-op="confirm"]')
-                jobs = loom.call("state", {})["jobs"]
+                jobs = [j for j in loom.call("state", {})["jobs"] if j["plan"]["topic"]]
                 assert len(jobs) == 2 and all(
                     j["state"] == "待确认" and not j["confirmed"] for j in jobs
                 )
