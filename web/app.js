@@ -310,6 +310,7 @@ function category(c) {
 // Only the Anima refinement rail is hidden; the source configuration stays intact.
 function visibleCards() {
   return spec.cards.filter(c => spec.name !== 'Anima' || !c.refine)
+    .sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}))
 }
 function cards() {
   const groups = [...new Set(visibleCards().map(category))]
@@ -506,8 +507,17 @@ function comboReferences(r) {
   })
   return references(files,'anima_cards','成员参考 · 非组合出图')
 }
+// The API sends newest records first for version resolution. Order only views
+// by the first stored version of each combo, so edits never move an old combo.
+function oldestCombos(entries) {
+  const creationOrder = new Map()
+  for (const record of [...state.records].reverse()) {
+    if (!creationOrder.has(record.id)) creationOrder.set(record.id, creationOrder.size)
+  }
+  return [...entries].sort((a,b)=>creationOrder.get(a.id)-creationOrder.get(b.id)||a.rev-b.rev)
+}
 function pickCombo() {
-  const data = ['full','lora'].flatMap(kind=>latest(kind))
+  const data = oldestCombos(['full','lora'].flatMap(kind=>latest(kind)))
   sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><input id="combo-search" placeholder="搜索组合名称、模型或成员"><div class="combo-picker grid">${data.map(r => {
     const members = r.data.cards || r.preview_cards || []
     return `<article data-combo-search="${esc((r.data.name+' '+members.map(m=>m.file).join(' ')).toLowerCase())}"><small>${esc(names[r.kind])} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
@@ -533,7 +543,8 @@ async function saveAlias(key, clear = false) {
 
 // 版本列表既可回看旧版，也能从旧版恢复到工作台。
 function library(kinds) {
-  const entries = state.records.filter((r) => kinds.includes(r.kind))
+  const records = state.records.filter((r) => kinds.includes(r.kind))
+  const entries = kinds.every(kind => ['full','lora'].includes(kind)) ? oldestCombos(records) : records
   return (
     entries
       .map((r) => {
@@ -710,8 +721,8 @@ function editor(kind, existing = null, copy = false) {
         'binding',
         [
           ['', '请选择'],
-          ...state.records
-            .filter((x) => x.kind === 'full' && !x.data.archived)
+          ...oldestCombos(state.records
+            .filter((x) => x.kind === 'full' && !x.data.archived))
             .map((x) => [ref(x), x.data.name + ' v' + x.rev]),
         ],
         data.binding?.join('@'),

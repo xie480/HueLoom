@@ -51,6 +51,10 @@ def check():
                 assert page.evaluate("getComputedStyle(document.querySelector('#previewStage'), '::-webkit-scrollbar-thumb').backgroundColor") == "rgb(128, 118, 106)"
 
                 assert page.locator("[data-lora-section]").count() == 2
+                for rail in page.locator("[data-lora-section]").all():
+                    ids = [int(card.get_attribute("data-card-id")) for card in rail.locator("[data-card-id]").all()]
+                    assert ids == sorted(ids)
+
                 # Desktop: the auxiliary rail aligns to the top of the style gallery.
                 page.set_viewport_size({"width":1920,"height":1080})
                 sections = page.locator("[data-lora-section]")
@@ -60,8 +64,8 @@ def check():
                 assert abs(sections.nth(1).locator(".card").first.bounding_box()["width"] - second["width"]) < 2
                 page.set_viewport_size({"width":1280,"height":850})
 
-                assert page.locator("[data-card-id] .ref-strip").first.locator("a").count() >= 2
-                link = page.locator("[data-card-id] .ref-strip a").first
+                assert page.locator("[data-card-id] .ref-strip:has(a:nth-child(2))").count() > 0
+                link = page.locator("[data-card-id] .ref-strip:has(a:nth-child(2)) a").first
                 original_url = link.get_attribute("href")
                 link.click()
                 expect(page.locator("#imagePreview")).to_be_visible()
@@ -114,6 +118,11 @@ def check():
                 page.keyboard.press("Enter")
                 page.locator('[data-op="pickCombo"]').click()
                 assert page.locator(".combo-picker article").count() == 9
+                imported=loom.call("state", {})["records"]
+                expected=[r["id"]+"@"+str(r["rev"]) for r in reversed(imported) if r["kind"]=="lora"]
+                actual=[b.get_attribute("data-key") for b in page.locator(".combo-picker [data-op=pickApply]").all()]
+                assert actual == expected
+
                 assert page.locator(".combo-picker .ref-strip a").count() > 0
                 page.locator(".combo-picker .ref-strip a").first.click()
                 expect(page.locator("#imagePreview")).to_be_visible()
@@ -146,6 +155,13 @@ def check():
                 page.click('[data-op="save"]')
                 page.wait_for_selector("#modal", state="hidden")
                 assert "renamed-combo-test" in page.locator(".loaded-combo").inner_text()
+                page.click('[data-op="pickCombo"]')
+                assert "renamed-combo-test" in page.locator(".combo-picker article").last.inner_text()
+                page.click('[data-op="close"]')
+                page.locator("nav button").nth(3).click()
+                expect(page.locator("#main article h3").last).to_have_text("renamed-combo-test")
+                page.locator("nav button").nth(0).click()
+
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#workflow + .select-trigger").click()
                 page.locator("#workflow-menu [role=option]").nth(1).click()
