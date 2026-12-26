@@ -216,6 +216,11 @@ def tick():
                 raise ValueError(str(result["status"]["messages"])[-1200:])
             with db() as c:
                 archive(c, key, plan, result, output)
+                if plan.get("upscale"):
+                    src = Path(plan["summary"]["source"])
+                    link = output / "HueLoom" / key / ("input" + src.suffix)
+                    if link.exists() and link.samefile(src):
+                        link.unlink()
         elif row["state"] == "提交中":
             raise ValueError("上次提交回执未知，请核对 ComfyUI 历史，禁止重复提交")
         else:
@@ -224,7 +229,18 @@ def tick():
                 raise ValueError("工作流版本已变化")
             if stats["ram_free"] <= 0:
                 raise ValueError("无可用内存")
-            check_assets(plan)
+            if plan.get("upscale"):
+                row_art = None
+                with db() as c:
+                    row_art = c.execute("select * from art where id=?", (plan["origin"],)).fetchone()
+                src = Path(row_art["path"])
+                if row_art["status"] == "已删除" or digest(src) != row_art["hash"]:
+                    raise ValueError("放大源图已变更")
+                folder = output / "HueLoom" / key
+                folder.mkdir(parents=True, exist_ok=True)
+                (folder / ("input" + src.suffix)).hardlink_to(src)
+            else:
+                check_assets(plan)
             with db() as c:
                 if not c.execute("update jobs set state='提交中' where id=? and state='排队'", (key,)).rowcount:
                     return True
@@ -249,3 +265,4 @@ def worker():
     """单个本机服务进程按序处理任务。"""
     while True:
         time.sleep(2 if tick() else 1)
+

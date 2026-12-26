@@ -1,0 +1,194 @@
+"""绘序回环 API，浏览器与 Skill 共享同一命令入口。"""
+import io
+import json
+import os
+import threading
+import uuid
+from pathlib import Path
+
+import requests
+import uvicorn
+from fastapi import FastAPI, Request
+from fastapi.responses import FileResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from PIL import Image
+
+from bridge import HOME, ROOT, scan
+from delivery import account_args, asset, backup, edited, handoff, sau
+from studio import db, decide, encode, get, init, now, prepare, record, save, transition, worker
+from workflow import SEEDS, STUDIO, catalog
+
+PORT = 8177
+HOST = f"127.0.0.1:{PORT}"
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.middleware("http")
+async def local(request: Request, call_next):
+    """限定回环 Host、写请求来源和内容类型，禁止浏览器缓存图库。"""
+    headers = request.headers
+    if headers.get("host") != HOST or headers.get("origin", "http://" + HOST) != "http://" + HOST:
+        return Response(status_code=403)
+    if request.method == "POST" and headers.get("x-hueloom") != "local":
+        return Response(status_code=403)
+    response = await call_next(request)
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Content-Security-Policy"] = "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+    return response
+
+
+def state(c, light=False):
+    """列表只传索引和摘要，详情按需读取。"""
+    jobs = []
+    for row in c.execute("select * from jobs order by rowid desc"):
+        plan = json.loads(row["plan"])
+        jobs.append({**dict(row), "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")}})
+    arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art order by rowid desc")]
+    result = dict(jobs=jobs, art=arts)
+    if not light:
+        records = []
+        for r in c.execute("select * from records order by rowid desc"):
+            data = json.loads(r["data"])
+            refs = [item["file"] for item in data.pop("refs", [])]
+            data.pop("config", None)
+            records.append(dict(r, data=data, refs=refs))
+        result["records"] = records
+    return result
+
+
+def batch(c, data):
+    """把候选数与逐行分镜拆成同批独立计划，整体确认。"""
+    count = int(data.get("count", 1))
+    scenes = data.get("scenes") or [None]
+    if not 1 <= count * len(scenes) <= 100:
+        raise ValueError("每批 1 至 100 张")
+    result = []
+    batch_id = uuid.uuid4().hex
+    for scene in scenes:
+        config = data["config"]
+        values = config["values"]
+        if scene:
+            if config["name"] == "Krea2":
+                values["537/value"] = scene
+            elif values["2151:1/value"]:
+                values["2151:2/value"] = scene
+            else:
+                fields = json.loads(values[STUDIO])
+                field = next(f for f in fields if f["enabled"] and f["pane"] == "positive" and f["label"] == "General Tags")
+                field["text"] = scene
+                values[STUDIO] = encode(fields)
+        for _ in range(count):
+            key, plan = prepare(c, config, data["title"], data.get("topic"), batch_id, data.get("character", ""))
+            result.append(dict(id=key, summary=plan["summary"]))
+    return result
+
+
+def upscale(c, ident):
+    """复用原插件四节点独立放大流程，仅加载用户指定的归档源图。"""
+    row, path = asset(c, ident)
+    original = json.loads(c.execute("select plan from jobs where id=?", (row["job"],)).fetchone()[0])
+    config = original["config"]
+    if config["name"] != "Anima":
+        raise ValueError("当前工作流未提供独立放大")
+    key, plan = prepare(c, config, original["title"], original["topic"], origin=ident)
+    model = config["values"]["2124/model_name"]
+    plan["upscale"] = True
+    plan["summary"] = dict(model=model, source=str(path), operation="独立放大")
+    plan["graph"] = {
+        "900101": dict(class_type="LoadImage", inputs=dict(image=f"HueLoom/{key}/input{path.suffix} [output]")),
+        "900102": dict(class_type="UpscaleModelLoader", inputs=dict(model_name=model)),
+        "900103": dict(class_type="ImageUpscaleWithModel", inputs=dict(image=["900101", 0], upscale_model=["900102", 0])),
+        "900104": dict(class_type="SaveImage", inputs=dict(images=["900103", 0], filename_prefix=f"HueLoom/{key}/upscaled")),
+    }
+    c.execute("update jobs set plan=? where id=?", (encode(plan), key))
+    return [dict(id=key, summary=plan["summary"])]
+
+
+def command(c, op, data):
+    """执行单事务命令，所有用户决定都需明确的操作类型。"""
+    if op in ("state", "progress"):
+        return state(c, op == "progress")
+    if op == "record":
+        return record(c, data["id"], data["rev"])
+    if op == "save":
+        return save(c, **data)
+    if op == "plan":
+        return batch(c, data)
+    if op == "upscale":
+        return upscale(c, data["id"])
+    if op == "job":
+        row = c.execute("select plan from jobs where id=?", (data["id"],)).fetchone()
+        return json.loads(row[0])
+    if op == "task":
+        for key in data["ids"]:
+            transition(c, key, data["action"])
+        return data["ids"]
+    if op == "decide":
+        return sum(decide(c, key, data["action"], data.get("info")) for key in data["ids"])
+    if op == "folder":
+        _, path = asset(c, data["id"])
+        os.startfile(path.parent)
+        return str(path.parent)
+    if op == "edited":
+        return edited(c, **data)
+    if op == "handoff":
+        return handoff(c, **data)
+    raise ValueError("未知操作")
+
+
+@app.post("/api/{op}")
+def execute(op: str, data: dict):
+    """处理本机命令，长耗时 I/O 不持有写事务。"""
+    try:
+        if op == "catalog":
+            return catalog(data["name"])
+        if op == "scan":
+            scan()
+            init()
+            return list(SEEDS)
+        if op == "assets":
+            return {kind: get("/models/" + kind) for kind in ("loras", "diffusion_models", "upscale_models")}
+        if op == "backup":
+            return backup()
+        if op == "check":
+            args = account_args(data["platform"], data["account"])
+            return {"exit": sau(args + ["check", "--account", data["account"]])}
+        with db() as c:
+            return command(c, op, data)
+    except (ValueError, KeyError, TypeError, OSError, StopIteration, requests.RequestException) as exc:
+        return JSONResponse({"error": str(exc) or "缺少必要字段"}, status_code=400)
+
+
+@app.get("/media/{kind}/{ident}")
+def media(kind: str, ident: str, thumb: bool = False):
+    """本机按需生成内存缩略图，禁止路径穿越与已删除作品回显。"""
+    if kind == "art":
+        with db() as c:
+            try:
+                _, path = asset(c, ident)
+            except ValueError:
+                return Response(status_code=404)
+    elif kind in ("anima_cards", "anima_combo_examples"):
+        base = ROOT / "input" / kind
+        path = (base / ident).resolve()
+        if path.parent != base or path.suffix.lower() not in (".png", ".webp", ".jpg", ".jpeg"):
+            return Response(status_code=403)
+    else:
+        return Response(status_code=404)
+    if not path.is_file():
+        return Response(status_code=404)
+    if not thumb:
+        return FileResponse(path)
+    buf = io.BytesIO()
+    with Image.open(path) as im:
+        im.thumbnail((360, 360))
+        im.save(buf, format="WEBP", quality=82)
+    return Response(buf.getvalue(), media_type="image/webp")
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
+
+if __name__ == "__main__":
+    init()
+    threading.Thread(target=worker, daemon=True).start()
+    uvicorn.run(app, host="127.0.0.1", port=PORT, access_log=False)
