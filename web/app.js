@@ -26,10 +26,74 @@ const workbenchWatchKey = 'hueloom-current-batch'
 let watchedJobs = (sessionStorage.getItem(workbenchWatchKey) || '').split(',').filter(Boolean)
 let previousProgress = '', previousResults = ''
 let resultsCollapsed = sessionStorage.getItem('hueloom-results-collapsed') === '1'
+try {
+  const preference = localStorage.getItem('hueloom-results-collapsed')
+  if (preference !== null) resultsCollapsed = preference === '1'
+} catch {}
 let pending = [],
   editing = null,
   chosen = new Set()
-const form = { title: '', count: 1, scenes: '', character: '' }
+const defaultForm = { title: '', count: 1, scenes: '', character: '' }
+const form = {...defaultForm}
+const draftKey = 'hueloom-workbench-drafts-v1'
+let draftStorageWarning = false
+
+// Synchronous local storage keeps the final edit even on immediate reload.
+function readDrafts() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(draftKey) || '{}')
+    return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {}
+  } catch {return {}}
+}
+function saveWorkbench() {
+  if (!spec || !values || !fields) return
+  try {
+    const saved = readDrafts()
+    const snapshot = {
+      config: {...config(), values: {...values}},
+      form: {...form},
+      topic: topic ? ref(topic) : null,
+      combo: loadedCombo ? ref(loadedCombo) : null,
+    }
+    const next = JSON.stringify({...saved, active:spec.name, [spec.name]:snapshot})
+    if (localStorage.getItem(draftKey) !== next) localStorage.setItem(draftKey,next)
+  } catch {
+    if (!draftStorageWarning) {
+      draftStorageWarning = true
+      note('\u6d4f\u89c8\u5668\u5b58\u50a8\u4e0d\u53ef\u7528\uff0c\u914d\u7f6e\u53ef\u80fd\u65e0\u6cd5\u5728\u91cd\u542f\u540e\u6062\u590d\u3002')
+    }
+  }
+}
+
+// Never restore stale node IDs after a workflow definition changes.
+function validDraft(draft, catalog) {
+  if (!draft || draft.config?.name !== catalog.name ||
+      draft.config.version !== catalog.version ||
+      !draft.config.values || typeof draft.config.values !== 'object') return false
+  const saved = draft.config.values
+  const defaults = catalog.values
+  if (Object.keys(saved).length !== Object.keys(defaults).length) return false
+  if (!Object.entries(defaults).every(([key,value]) =>
+    Object.hasOwn(saved,key) &&
+    (typeof value === 'number' || value === null
+      ? saved[key] === null || (typeof saved[key] === 'number' && Number.isFinite(saved[key]))
+      : typeof saved[key] === typeof value))) return false
+  if (saved[studio]) {
+    try {
+      const parsed = JSON.parse(saved[studio])
+      if (!Array.isArray(parsed) || parsed.some(f=>!f || typeof f.text !== 'string' || typeof f.enabled !== 'boolean')) return false
+    } catch {return false}
+  }
+  return true
+}
+async function restoreBinding(key, kinds) {
+  if (typeof key !== 'string' || !key.includes('@')) return null
+  try {
+    const record = await read(key)
+    return kinds.includes(record.kind) ? record : null
+  } catch {return null}
+}
+
 
 // 对本机元数据和用户输入统一编码，避免作为 HTML 执行。
 function esc(value) {
@@ -246,8 +310,15 @@ async function sync(light = false) {
 }
 
 // 读取原图配置或固定的历史快照。
-async function load(name, config = null, binding = null) {
+async function load(name, config = null, binding = null, restore = !config) {
   const next = await api('catalog', { name })
+  // The explicit rescan command still reloads native defaults.
+  const draft = restore ? readDrafts()[name] : null
+  const restored = validDraft(draft,next)
+  const [restoredTopic,restoredCombo] = restored
+    ? await Promise.all([restoreBinding(draft.topic,['topic']),restoreBinding(draft.combo,['full','lora'])])
+    : [null,null]
+  if (restored) config = draft.config
   if (
     config &&
     name === 'Anima' &&
@@ -265,10 +336,20 @@ async function load(name, config = null, binding = null) {
   values = structuredClone(config?.values || spec.values)
   if (!config) for (const key of seeds[name]) values[key] = null
   fields = values[studio] ? JSON.parse(values[studio]) : []
-  topic = binding
-  loadedCombo = null
+  topic = restored ? restoredTopic : binding
+  loadedCombo = restored ? restoredCombo : null
+  if (restore) {
+    Object.assign(form, defaultForm)
+    if (restored && draft.form && typeof draft.form === 'object') {
+      for (const key of Object.keys(defaultForm)) {
+        const value = draft.form[key]
+        if (typeof value === 'string' || (key === 'count' && typeof value === 'number')) form[key] = value
+      }
+    }
+  }
   selected = 0
   render()
+  if (draft && !restored) note('\u5de5\u4f5c\u6d41\u5df2\u53d8\u66f4\u6216\u8349\u7a3f\u4e0d\u517c\u5bb9\uff0c\u5df2\u52a0\u8f7d\u539f\u59cb\u914d\u7f6e\u3002')
 }
 
 // 生成可保存的完整配置，保留未显示字段。
@@ -688,6 +769,7 @@ function workbenchResults() {
 function setResultsCollapsed(collapsed) {
   resultsCollapsed=collapsed
   sessionStorage.setItem('hueloom-results-collapsed',collapsed?'1':'0')
+  try {localStorage.setItem('hueloom-results-collapsed',collapsed?'1':'0')} catch {}
   if (!$('workspaceResultsBody')) return
   $('workspaceResultsBody').hidden=collapsed
   $('resultsToggle').setAttribute('aria-expanded',String(!collapsed))
@@ -709,6 +791,7 @@ function refreshWorkbenchResults() {
 
 // 按页面组织操作，保留工作台内存状态。
 function render() {
+  saveWorkbench()
   $('nav').innerHTML = pages
     .map(
       (p, i) =>
@@ -940,12 +1023,13 @@ async function action(op, key) {
     note('正在重新展开工作流…')
     await api('scan')
     await sync()
-    return load(spec?.name || 'Anima')
+    return load(spec?.name || 'Anima', null, null, false)
   }
   if (op === 'backup') return note(await api('backup'))
   if (op === 'resetField') fields[key] = JSON.parse(spec.values[studio])[key]
   if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
   if (op === 'detach') topic = null
+  if (['resetField','off','detach'].includes(op)) saveWorkbench()
   if (op === 'image2') {
     const a = state.art.find((x) => x.id === key)
     if (!['保留', '成片'].includes(a.status)) throw Error('请先保留该图片')
@@ -1240,7 +1324,7 @@ function onInput({ target: el }) {
   if (d.enable !== undefined) fields[d.enable].enabled = el.checked
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
   if (['search', 'category', 'status'].includes(el.id)) narrow()
-  if (el.id === 'workflow') load(el.value).catch((e) => note(e.message))
+  if (el.id === 'workflow') return load(el.value).catch((e) => note(e.message))
   if (el.id === 'combo-search') document.querySelectorAll('[data-combo-search]').forEach(x=>{x.hidden=!x.dataset.comboSearch.includes(el.value.toLowerCase())})
   if (d.param && el.closest('[data-asset-picker]')) {
     openAssets(el.closest('[data-asset-picker]'))
@@ -1262,6 +1346,7 @@ function onInput({ target: el }) {
     values['2177:2180/value'] = !!preset.positive.trim()
     render()
   }
+  if (d.param || d.form || d.field !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
 }
 
 // 异步处理期间锁定当前按钮，避免双击重复操作。
@@ -1462,7 +1547,9 @@ async function start() {
     })
     .catch((e) => note(e.message))
   const preset = latest('setting').find((x) => x.data.name === '默认组合')
-  if (preset) await apply(preset.data.binding.join('@'))
+  const drafts = readDrafts()
+  if (Object.hasOwn(seeds,drafts.active) && drafts[drafts.active]) await load(drafts.active)
+  else if (preset) await apply(preset.data.binding.join('@'))
   else await load('Anima')
   setInterval(() => {
     if (!document.hidden) {

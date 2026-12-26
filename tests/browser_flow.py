@@ -36,10 +36,12 @@ def check():
                 time.sleep(0.1)
             assert service.started
             with sync_playwright() as engine:
-                browser = engine.chromium.launch(
-                    channel="chrome", args=["--disable-gpu"]
+                profile = Path(work) / "browser-profile"
+                browser = engine.chromium.launch_persistent_context(
+                    profile, channel="chrome", args=["--disable-gpu"],
+                    viewport={"width":1280,"height":850}
                 )
-                page = browser.new_page(viewport={"width": 1280, "height": 850})
+                page = browser.pages[0]
                 page.set_default_timeout(6000)
                 # Keep user reference pixels local and unobserved; verify actual URLs separately.
                 page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2400"><rect width="1400" height="2400" fill="#ddd"/></svg>'))
@@ -77,8 +79,31 @@ def check():
                 page.click('[data-op="swapDimensions"]')
                 expect(width).to_have_value("1152")
                 expect(height).to_have_value("768")
+                # Immediate refresh must replay draft values, not native defaults.
+                toggle = page.locator('[data-card-id]').first.locator('input[type="checkbox"]').first
+                enabled = not toggle.is_checked()
+                toggle.set_checked(enabled)
+                strength = page.locator('[data-card-id]').first.locator('input[type="number"]').first
+                old_strength = strength.input_value()
+                strength.fill("0.45")
+                page.locator('[data-param="2189/switch"]').set_checked(False)
+                prompt = page.locator('textarea[data-field]').first
+                before_prompt = prompt.input_value()
+                prompt.fill("synthetic, draft, test")
+                page.fill('[data-form="title"]',"draft-restore-test")
+                page.reload()
+                expect(width).to_have_value("1152")
+                expect(height).to_have_value("768")
+                assert toggle.is_checked() == enabled
+                expect(strength).to_have_value("0.45")
+                expect(page.locator('[data-param="2189/switch"]')).not_to_be_checked()
+                expect(prompt).to_have_value("synthetic, draft, test")
+                expect(page.locator('[data-form="title"]')).to_have_value("draft-restore-test")
                 width.fill(old_w)
                 height.fill(old_h)
+                strength.fill(old_strength)
+                prompt.fill(before_prompt)
+                page.fill('[data-form="title"]',"")
                 page.click("#resultsToggle")
                 expect(page.locator("#workspaceResultsBody")).to_be_hidden()
                 page.click("#resultsToggle")
@@ -190,6 +215,8 @@ def check():
                 page.click('[data-op="save"]')
                 page.wait_for_selector("#modal", state="hidden")
                 assert "renamed-combo-test" in page.locator(".loaded-combo").inner_text()
+                page.reload()
+                expect(page.locator(".loaded-combo")).to_contain_text("renamed-combo-test")
                 page.click('[data-op="pickCombo"]')
                 assert "renamed-combo-test" in page.locator(".combo-picker article").last.inner_text()
                 page.click('[data-op="close"]')
@@ -203,9 +230,15 @@ def check():
                 page.wait_for_selector('[data-lora-section]')
                 expect(page.locator('[data-workflow="Krea2"] [data-lora-section]')).to_have_count(2)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                krea_width = page.locator('[data-param="508/width"]')
+                krea_width.fill("832")
+                page.reload()
+                expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
+                expect(krea_width).to_have_value("832")
                 page.locator("#workflow + .select-trigger").click()
                 page.locator("#workflow-menu [role=option]").first.click()
                 expect(page.locator('[data-workflow="Anima"] [data-lora-section]')).to_have_count(2)
+                expect(page.locator(".loaded-combo")).to_contain_text("renamed-combo-test")
                 page.set_viewport_size({"width":1280,"height":850})
                 # Free creation: all four optional fields remain empty.
                 page.fill('[data-form="title"]', "")
@@ -278,6 +311,33 @@ def check():
                 )
                 page.click('[data-op="close"]')
                 assert not studio.tick()
+                # The topic intentionally binds its original full-combo version.
+                bound_combo = page.locator(".loaded-combo b").inner_text()
+                restart_toggle = page.locator('[data-card-id]').first.locator('input[type="checkbox"]').first
+                restart_enabled = not restart_toggle.is_checked()
+                restart_toggle.set_checked(restart_enabled)
+                page.locator('[data-card-id]').first.locator('input[type="number"]').first.fill("0.55")
+                page.click("#resultsToggle")
+                expect(page.locator("#workspaceResultsBody")).to_be_hidden()
+                # Close and restart Chromium with the same isolated profile.
+                # Avoid sessionStorage restoration, so only durable draft state can pass.
+                browser.close()
+                browser = engine.chromium.launch_persistent_context(
+                    profile, channel="chrome", args=["--disable-gpu"],
+                    viewport={"width":1280,"height":850}
+                )
+                page = browser.pages[0]
+                page.route("**/media/**", lambda route: route.fulfill(status=200, content_type="image/svg+xml", body='<svg xmlns="http://www.w3.org/2000/svg" width="1400" height="2400"><rect width="1400" height="2400" fill="#ddd"/></svg>'))
+                page.route("**/api/comfy-status",lambda route:route.fulfill(json=connection))
+                page.goto(loom.BASE)
+                expect(page.locator('[data-form="count"]')).to_have_value("2")
+                expect(page.locator('[data-form="title"]')).to_have_value("\u672c\u673a\u6d4b\u8bd5")
+                expect(page.locator(".loaded-combo b")).to_have_text(bound_combo)
+                expect(page.locator('[data-op="detach"]')).to_be_visible()
+                assert page.locator('[data-card-id]').first.locator('input[type="checkbox"]').first.is_checked() == restart_enabled
+                expect(page.locator('[data-card-id]').first.locator('input[type="number"]').first).to_have_value("0.55")
+                expect(page.locator("#workspaceResultsBody")).to_be_hidden()
+                assert len(loom.call("state",{})["jobs"])==3
                 browser.close()
                 print("GUI / Skill / SQLite 双候选确认边界通过")
         finally:
