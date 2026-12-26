@@ -56,6 +56,9 @@ def init(import_combos=True):
         create table if not exists art(id text primary key, job text, path text unique,
             status text, size integer, info text, hash text, stamp text);
         """)
+        removed = prune_deleted_art(c)
+        if removed:
+            print(f"Removed {removed} legacy deleted artwork records.", flush=True)
         if not import_combos:
             return
         for item in imports():
@@ -163,16 +166,65 @@ def transition(c, key, action):
     )
 
 
-def manifest(c, key):
-    """更新作品旁的独立元数据文件，保留删除记录。"""
+def manifest_file(key, folder):
+    """Validate the job-owned metadata path before replacing or removing it."""
+    folder = Path(folder).resolve()
+    if not folder.is_relative_to(WORKS.resolve()) or not re.fullmatch(r"[a-f0-9]{32}", key):
+        raise ValueError("Invalid managed manifest path")
+    dest = folder / (key + ".json")
+    if dest.is_symlink():
+        raise ValueError("Manifest is a symbolic link")
+    if dest.exists():
+        if not dest.is_file() or json.loads(dest.read_text(encoding="utf8")).get("id") != key:
+            raise ValueError("Manifest identity mismatch")
+    return dest
+
+
+def manifest(c, key, empty_folder=None):
+    """Keep metadata only for remaining artwork; remove an empty owned manifest."""
     job = c.execute("select * from jobs where id=?", (key,)).fetchone()
-    files = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art where job=?", (key,))]
+    files = [dict(r, info=json.loads(r["info"])) for r in c.execute(
+        "select * from art where job=? and status<>?", (key, "已删除")
+    )]
     if files:
-        folder = Path(files[0]["path"]).parent
-        dest = folder / (key + ".json")
+        dest = manifest_file(key, Path(files[0]["path"]).parent)
         temp = dest.with_suffix(".tmp")
+        if temp.is_symlink():
+            raise ValueError("Manifest temporary path is a symbolic link")
         temp.write_text(encode(dict(job, plan=json.loads(job["plan"]), files=files)), encoding="utf8")
         temp.replace(dest)
+    elif empty_folder is not None:
+        dest = manifest_file(key, empty_folder)
+        dest.unlink(missing_ok=True)
+
+
+def prune_deleted_art(c):
+    """Migrate only old artwork tombstones whose image is demonstrably absent."""
+    removed = 0
+    jobs = c.execute("select distinct job from art where status=?", ("已删除",)).fetchall()
+    for job in jobs:
+        key = job["job"]
+        rows = c.execute("select * from art where job=? and status=?", (key, "已删除")).fetchall()
+        paths = [Path(row["path"]) for row in rows]
+        if not paths or any(
+            path.exists() or path.is_symlink() or path.stem != row["id"]
+            or not path.resolve().is_relative_to(WORKS.resolve())
+            for path, row in zip(paths, rows)
+        ):
+            continue
+        folders = {path.parent.resolve() for path in paths}
+        if len(folders) != 1:
+            continue
+        folder = paths[0].parent
+        try:
+            manifest_file(key, folder)
+        except (ValueError, OSError, AttributeError):
+            print("Skipped unverified legacy manifest:", key, flush=True)
+            continue
+        c.execute("delete from art where job=? and status=?", (key, "已删除"))
+        manifest(c, key, folder)
+        removed += len(rows)
+    return removed
 
 
 def archive(c, key, plan, history, output):
@@ -241,9 +293,13 @@ def decide(c, ident, action, info=None):
             (ident,),
         ).fetchone():
             raise ValueError("作品仍被发布记录引用")
+        # Verify the owned metadata before unlinking the image, then remove its row.
+        manifest_file(row["job"], path.parent)
         path.unlink()
         released = row["size"]
-        action = "已删除"
+        c.execute("delete from art where id=?", (ident,))
+        manifest(c, row["job"], path.parent)
+        return released
     c.execute(
         "update art set status=?,info=? where id=?",
         (row["status"] if action == "备注" else action, encode(meta), ident),

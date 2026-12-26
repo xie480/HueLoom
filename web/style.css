@@ -773,3 +773,8 @@ a[data-image-preview] { cursor: zoom-in; }
 @media(max-width:1050px) {
   header {height:auto;min-height:70px;flex-wrap:wrap;padding-block:10px;}
 }
+
+.dimension-heading {display:flex;align-items:center;justify-content:space-between;margin:9px 0 0;}
+.dimension-heading button {color:var(--red);}
+.workbench-results:has(#workspaceResultsBody[hidden]) > .bar {margin-bottom:0;}
+#resultsToggle {min-width:64px;}

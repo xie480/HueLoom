@@ -253,7 +253,36 @@ class StudioTests(unittest.TestCase):
             studio.decide(c, row["id"], "保留")
             self.assertEqual(studio.decide(c, row["id"], "删除"), row["size"])
             self.assertFalse(path.exists())
+            self.assertIsNone(c.execute("select * from art where id=?", (row["id"],)).fetchone())
+            self.assertFalse((path.parent / (row["job"]+".json")).exists())
+            self.assertIsNotNone(c.execute("select * from jobs where id=?", (row["job"],)).fetchone())
         self.assertEqual(self.client.get("/media/art/" + row["id"]).status_code, 404)
+
+    def test_delete_removes_only_selected_art_and_legacy_tombstones(self):
+        """Keep sibling assets and their metadata; never retain deleted image rows."""
+        with studio.db() as c:
+            first=self.fixture(c)
+            path=Path(first["path"])
+            key=first["job"]
+            sibling_id=key+"-extra-1"
+            sibling=path.with_name(sibling_id+".png")
+            Image.new("RGB",(16,16),"green").save(sibling)
+            c.execute("insert into art values(?,?,?,?,?,?,?,?)",
+                      (sibling_id,key,str(sibling),"保留",sibling.stat().st_size,"{}",studio.digest(sibling),studio.now()))
+            studio.manifest(c,key)
+            path.unlink()
+            c.execute("update art set status=? where id=?",("已删除",first["id"]))
+            self.assertEqual(studio.prune_deleted_art(c),1)
+            self.assertEqual(studio.prune_deleted_art(c),0)
+            self.assertTrue(sibling.is_file())
+            self.assertIsNone(c.execute("select * from art where id=?",(first["id"],)).fetchone())
+            self.assertEqual(c.execute("select count(*) from art where job=?",(key,)).fetchone()[0],1)
+            meta=json.loads((path.parent/(key+".json")).read_text(encoding="utf8"))
+            self.assertEqual([item["id"] for item in meta["files"]],[sibling_id])
+            studio.decide(c,sibling_id,"删除")
+            self.assertFalse(sibling.exists())
+            self.assertFalse((path.parent/(key+".json")).exists())
+            self.assertEqual(c.execute("select count(*) from art where job=?",(key,)).fetchone()[0],0)
 
     def test_release(self):
         """素材交接必须保留，二次交接冲突，禁止清理引用。"""

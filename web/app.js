@@ -25,6 +25,7 @@ const aliasSetting = 'LoRA 节点命名'
 const workbenchWatchKey = 'hueloom-current-batch'
 let watchedJobs = (sessionStorage.getItem(workbenchWatchKey) || '').split(',').filter(Boolean)
 let previousProgress = '', previousResults = ''
+let resultsCollapsed = sessionStorage.getItem('hueloom-results-collapsed') === '1'
 let pending = [],
   editing = null,
   chosen = new Set()
@@ -441,6 +442,7 @@ function desk() {
     ['1.77777778', '9 : 16'],
     ['0.5625', '16 : 9'],
   ])}</label>
+  <div class="dimension-heading"><small>分辨率</small>${btn('swapDimensions','⇄ 横竖互换','','quiet')}</div>
   <div class="pair">${input(dims[0], '宽度')}${input(dims[1], '高度')}</div>
   ${seeds[spec.name].map((k, i) => input(k, i ? '二采种子' : '种子 · 留空随机')).join('')}
   ${Object.entries(switches)
@@ -598,7 +600,7 @@ function library(kinds) {
 // 显示筛选后的验收图、成片和历史记录。
 function gallery(items = state.art, compact = false) {
   return (
-    items
+    items.filter(a=>a.status!=='已删除')
       .map((a) => {
         const j = state.jobs.find((j) => j.id === a.job)
         const p = j.plan
@@ -658,11 +660,12 @@ function jobProgress(j) {
 
 // Retain confirmed jobs across refreshes, independently of the current form.
 function currentBatchJobs() {
-  const explicit = state.jobs.filter(j=>watchedJobs.includes(j.id))
-  if (explicit.length) return [...explicit].reverse()
-  const latest = state.jobs.find(j=>j.confirmed)
+  const liveArtJobs = new Set(state.art.filter(a=>a.status!=='已删除').map(a=>a.job))
+  const visible = state.jobs.filter(j=>j.state!=='完成' || liveArtJobs.has(j.id))
+  if (watchedJobs.length) return visible.filter(j=>watchedJobs.includes(j.id)).reverse()
+  const latest = visible.find(j=>j.confirmed)
   if (!latest) return []
-  return state.jobs.filter(j=>j.id===latest.id || (latest.plan.batch && j.plan.batch===latest.plan.batch)).reverse()
+  return visible.filter(j=>j.id===latest.id || (latest.plan.batch && j.plan.batch===latest.plan.batch)).reverse()
 }
 function currentBatchProgress() {
   const list = currentBatchJobs()
@@ -680,7 +683,15 @@ function currentBatchArt() {
 function workbenchResults() {
   previousProgress=currentBatchProgress()
   previousResults=currentBatchArt()
-  return `<section class="workbench-results" id="workspaceResults"><div class="bar"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}</div><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></section>`
+  return `<section class="workbench-results" id="workspaceResults"><div class="bar"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}<button type="button" class="quiet" id="resultsToggle" data-op="toggleResults" aria-controls="workspaceResultsBody" aria-expanded="${!resultsCollapsed}">${resultsCollapsed?'▾ 展开':'▴ 收起'}</button></div><div id="workspaceResultsBody" ${resultsCollapsed?'hidden':''}><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></div></section>`
+}
+function setResultsCollapsed(collapsed) {
+  resultsCollapsed=collapsed
+  sessionStorage.setItem('hueloom-results-collapsed',collapsed?'1':'0')
+  if (!$('workspaceResultsBody')) return
+  $('workspaceResultsBody').hidden=collapsed
+  $('resultsToggle').setAttribute('aria-expanded',String(!collapsed))
+  $('resultsToggle').textContent=collapsed?'▾ 展开':'▴ 收起'
 }
 function refreshWorkbenchResults() {
   if (!$('workspaceProgress')) return
@@ -719,7 +730,7 @@ function render() {
       head +
       select(
         'status',
-        ['全部', '待验收', '保留', '成片', '已删除'].map((s) => [s, s]),
+        ['全部', '待验收', '保留', '成片'].map((s) => [s, s]),
       ) +
       btn('compare', '对比') +
       btn('保留', '保留所选') +
@@ -951,7 +962,16 @@ async function action(op, key) {
     return note('已复制编辑请求，粘贴到 Codex 后确认')
   }
   if (op === 'params') return document.querySelector('aside').scrollIntoView()
-  if (op === 'results') return $('workspaceResults').scrollIntoView({block:'start'})
+  if (op === 'toggleResults') return setResultsCollapsed(!resultsCollapsed)
+  if (op === 'results') {
+    setResultsCollapsed(false)
+    return $('workspaceResults').scrollIntoView({block:'start'})
+  }
+  if (op === 'swapDimensions') {
+    const [w,h]=spec.name==='Anima'?['1945/resolution_custom_width','1945/resolution_custom_height']:['508/width','508/height']
+    ;[values[w],values[h]]=[values[h],values[w]]
+    return render()
+  }
   if (op === 'revise') {
     const draft = await read(key)
     const r = await read(draft.data.topic.join('@'))
@@ -1063,6 +1083,7 @@ async function action(op, key) {
   if (op === 'confirm') {
     await api('task', { ids: pending, action: '确认生成' })
     watchedJobs = [...pending]
+    setResultsCollapsed(false)
     sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
     $('modal').close()
     selected = 0

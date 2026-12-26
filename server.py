@@ -60,7 +60,7 @@ def state(c, light=False):
                 "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")},
             }
         )
-    arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art order by rowid desc")]
+    arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art where status<>? order by rowid desc", ("已删除",))]
     result = dict(jobs=jobs, art=arts)
     if not light:
         records = []

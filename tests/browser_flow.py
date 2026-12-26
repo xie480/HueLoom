@@ -69,6 +69,21 @@ def check():
                 assert page.evaluate("getComputedStyle(document.querySelector('#previewStage'), '::-webkit-scrollbar-thumb').backgroundColor") == "rgb(128, 118, 106)"
 
                 assert page.locator("[data-lora-section]").count() == 2
+                width=page.locator('[data-param="1945/resolution_custom_width"]')
+                height=page.locator('[data-param="1945/resolution_custom_height"]')
+                old_w,old_h=width.input_value(),height.input_value()
+                width.fill("768")
+                height.fill("1152")
+                page.click('[data-op="swapDimensions"]')
+                expect(width).to_have_value("1152")
+                expect(height).to_have_value("768")
+                width.fill(old_w)
+                height.fill(old_h)
+                page.click("#resultsToggle")
+                expect(page.locator("#workspaceResultsBody")).to_be_hidden()
+                page.click("#resultsToggle")
+                expect(page.locator("#workspaceResultsBody")).to_be_visible()
+
                 assert page.locator("[data-lora-section]").nth(0).get_attribute("data-lora-section") == "画风 LoRA"
                 assert page.locator("[data-lora-section]").nth(1).get_attribute("data-lora-section") == "画风辅助 LoRA"
                 for rail in page.locator("[data-lora-section]").all():
@@ -209,6 +224,7 @@ def check():
                 # Confirm only in this isolated service (the worker is never started).
                 page.click('[data-op="confirm"]')
                 expect(page.locator("nav button").first).to_have_class("active")
+                expect(page.locator("#workspaceResultsBody")).to_be_visible()
                 expect(page.locator("#workspaceProgress")).to_contain_text("排队")
                 job_id=free[0]["id"]
                 remote="simulated-workbench-job"
@@ -229,6 +245,17 @@ def check():
                 page.reload()
                 expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible()
                 assert page.locator("nav button").first.get_attribute("class") == "active"
+                page.click("#resultsToggle")
+                expect(page.locator("#workspaceResultsBody")).to_be_hidden()
+                page.reload()
+                expect(page.locator("#workspaceResultsBody")).to_be_hidden()
+                page.click("#resultsToggle")
+                expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible()
+                with studio.db() as c:
+                    c.execute("delete from art where id=?",("browser-test-art",))
+                expect(page.locator("#workspaceArt a[data-image-preview]")).to_have_count(0,timeout=10000)
+                expect(page.locator("#workspaceProgress .batch-jobs")).to_have_count(0)
+
                 page.locator("nav button").nth(1).click()
                 page.locator('[data-op="new"][data-key="topic"]').click()
                 page.fill('[data-keyfield="name"]', "测试题材")
