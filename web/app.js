@@ -649,7 +649,8 @@ async function action(op, key) {
     if (!confirm('重扫后将重新读取源文件，未保存的工作台修改会被替换。')) return
     note('正在重新展开工作流…')
     await api('scan')
-    return load(spec.name)
+    await sync()
+    return load(spec?.name || 'Anima')
   }
   if (op === 'backup') return note(await api('backup'))
   if (op === 'resetField') fields[key] = JSON.parse(spec.values[studio])[key]
@@ -827,7 +828,7 @@ async function action(op, key) {
       action: op === 'feedback' ? '备注' : op,
       info,
     })
-    if (bytes) note('已删除 ' + bytes + ' 字节文件')
+    if (bytes.bytes) note('已删除 ' + bytes.bytes + ' 字节，卷可用空间变化 ' + bytes.freeDelta + ' 字节')
     chosen.clear()
   }
   if (['trace', 'retry', 'reuse', 'review'].includes(op)) {

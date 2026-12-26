@@ -44,7 +44,7 @@ def db():
         conn.close()
 
 
-def init():
+def init(import_combos=True):
     """建立数据表并按锁定卡片快照去重，重复启动不设置默认。"""
     HOME.mkdir(parents=True, exist_ok=True)
     with db() as c:
@@ -56,6 +56,8 @@ def init():
         create table if not exists art(id text primary key, job text, path text unique,
             status text, size integer, info text, hash text, stamp text);
         """)
+        if not import_combos:
+            return
         for item in imports():
             key = uuid.uuid5(uuid.NAMESPACE_URL, encode(item["cards"])).hex
             c.execute("insert or ignore into records values(?,1,'lora',?,?)", (key, encode(item), now()))

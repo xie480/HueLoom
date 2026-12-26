@@ -187,7 +187,9 @@ def compile_plan(config, job):
             values[key] = randbelow(2**52)
     active = []
     if name == "Anima":
-        preset = next(p for p in spec["presets"] if p["model"] == values[PROFILE["model"]])
+        preset = next((p for p in spec["presets"] if p["model"] == values[PROFILE["model"]]), None)
+        if preset is None:
+            raise ValueError("模型不在当前 Checkpoint 预设中")
         quality = values["2140/value"]
         fields = json.loads(values[STUDIO])
         positive, negative, quality_pos, quality_neg, *_ = _build_advanced_prompts(

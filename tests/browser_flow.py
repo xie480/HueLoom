@@ -1,0 +1,78 @@
+"""用独立本机端口和临时数据库验证 GUI 到 Skill 的读写链，不启动执行器。"""
+
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+import uvicorn
+from playwright.sync_api import sync_playwright
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import studio
+import server
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skill/hueloom/scripts"))
+import loom
+
+
+def check():
+    """真实浏览器保存组合、绑定题材并预览计划，验证聊天入口可读同一快照。"""
+    folder = Path(r"D:\Codex\HueLoom\temp")
+    with tempfile.TemporaryDirectory(dir=folder) as work:
+        studio.DATABASE = Path(work) / "ui.sqlite"
+        studio.init()
+        server.HOST = "127.0.0.1:18177"
+        loom.BASE = "http://" + server.HOST
+        service = uvicorn.Server(
+            uvicorn.Config(server.app, host="127.0.0.1", port=18177, log_level="error")
+        )
+        thread = threading.Thread(target=service.run, daemon=True)
+        thread.start()
+        try:
+            for _ in range(50):
+                if service.started:
+                    break
+                time.sleep(0.1)
+            assert service.started
+            with sync_playwright() as engine:
+                browser = engine.chromium.launch(
+                    channel="chrome", args=["--disable-gpu"]
+                )
+                page = browser.new_page(viewport={"width": 1280, "height": 850})
+                page.set_default_timeout(6000)
+                page.goto(loom.BASE)
+                page.locator('[data-op="new"][data-key="full"]').click()
+                page.fill('[data-keyfield="name"]', "本机测试配置")
+                page.click('[data-op="save"]')
+                page.wait_for_selector("dialog", state="hidden")
+                page.locator("nav button").nth(1).click()
+                page.locator('[data-op="new"][data-key="topic"]').click()
+                page.fill('[data-keyfield="name"]', "测试题材")
+                page.select_option("#binding", index=1)
+                page.click('[data-op="save"]')
+                page.click('[data-op="enter"]')
+                page.fill('[data-form="title"]', "本机测试")
+                page.fill('[data-form="count"]', "2")
+                page.click('[data-op="plan"]')
+                page.wait_for_selector('[data-op="confirm"]')
+                jobs = loom.call("state", {})["jobs"]
+                assert len(jobs) == 2 and all(
+                    j["state"] == "待确认" and not j["confirmed"] for j in jobs
+                )
+                assert all(j["plan"]["group"] == "测试题材" for j in jobs)
+                assert (
+                    jobs[0]["plan"]["summary"]["seeds"]
+                    != jobs[1]["plan"]["summary"]["seeds"]
+                )
+                page.click('[data-op="close"]')
+                assert not studio.tick()
+                browser.close()
+                print("GUI / Skill / SQLite 双候选确认边界通过")
+        finally:
+            service.should_exit = True
+            thread.join(timeout=5)
+
+
+if __name__ == "__main__":
+    check()

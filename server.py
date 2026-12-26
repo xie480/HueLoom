@@ -4,6 +4,8 @@ import io
 import re
 import json
 import os
+import shutil
+import socket
 import threading
 import uuid
 from pathlib import Path
@@ -15,10 +17,10 @@ from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
 
-from bridge import ROOT, scan, HOME, digest
+from bridge import ROOT, scan, HOME, digest, source
 from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
-from studio import db, decide, encode, get, init, prepare, record, save, transition, worker
+from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker
 from workflow import SEEDS, STUDIO, catalog
 
 PORT = 8177
@@ -222,10 +224,14 @@ def execute(op: str, data: dict):
         if op == "decide":
             # 每个决定独立落库，后续文件失败不会回滚已完成的删除记录。
             released = 0
+            before = shutil.disk_usage(WORKS).free if data["action"] == "删除" else None
             for ident in dict.fromkeys(data["ids"]):
                 with db() as c:
                     released += decide(c, ident, data["action"], data.get("info"))
-            return released
+            return dict(
+                bytes=released,
+                freeDelta=shutil.disk_usage(WORKS).free - before if before is not None else None,
+            )
         if op == "catalog":
             return catalog(data["name"])
         if op == "scan":
@@ -279,7 +285,19 @@ def media(kind: str, ident: str, thumb: bool = False):
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "web", html=True))
 
 if __name__ == "__main__":
-    init()
-    threading.Thread(target=listen, daemon=True).start()
-    threading.Thread(target=worker, daemon=True).start()
-    uvicorn.run(app, host="127.0.0.1", port=PORT, access_log=False)
+    # 先独占回环端口，再启动唯一执行器。映射变更时仍允许用户打开页面重扫。
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", PORT))
+        mapping_file = HOME / "mapping.json"
+        current = (
+            mapping_file.exists()
+            and source("Anima").exists()
+            and (
+                json.loads(mapping_file.read_text(encoding="utf8"))["Anima"]["version"]
+                == digest(source("Anima"))
+            )
+        )
+        init(import_combos=current)
+        threading.Thread(target=listen, daemon=True).start()
+        threading.Thread(target=worker, daemon=True).start()
+        uvicorn.Server(uvicorn.Config(app, access_log=False)).run(sockets=[listener])
