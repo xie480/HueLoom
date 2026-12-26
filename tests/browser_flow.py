@@ -46,6 +46,19 @@ def check():
                 page.goto(loom.BASE)
                 page.wait_for_selector("[data-card-id]")
                 assert page.locator("[data-lora-section]").count() == 3
+                # Desktop: both specialist rails align to the top of the style gallery.
+                page.set_viewport_size({"width":1920,"height":1080})
+                sections = page.locator("[data-lora-section]")
+                first, second, third = [sections.nth(i).bounding_box() for i in range(3)]
+                assert abs(first["y"] - second["y"]) < 2
+                assert abs(first["y"] - third["y"]) < 2
+                assert first["width"] > second["width"]
+                assert abs(second["width"] - third["width"]) < 2
+                for i in (1, 2):
+                    group = sections.nth(i)
+                    assert abs(group.locator(".card").first.bounding_box()["width"] - group.bounding_box()["width"]) < 2
+                page.set_viewport_size({"width":1280,"height":850})
+
                 assert page.locator("[data-card-id] .ref-strip").first.locator("a").count() >= 2
                 page.locator("#preset + .select-trigger").click()
                 page.locator("#preset-menu [role=option]").nth(1).click()
