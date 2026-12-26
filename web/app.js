@@ -309,8 +309,10 @@ function category(c) {
 }
 // Only the Anima refinement rail is hidden; the source configuration stays intact.
 function visibleCards() {
+  // Group placement stays fixed; node ID only determines order inside each group.
+  const rank = c => spec.name === 'Anima' && c.group === '画风辅助' ? 1 : 0
   return spec.cards.filter(c => spec.name !== 'Anima' || !c.refine)
-    .sort((a,b)=>a.id.localeCompare(b.id,'en',{numeric:true}))
+    .sort((a,b)=>rank(a)-rank(b)||a.id.localeCompare(b.id,'en',{numeric:true}))
 }
 function cards() {
   const groups = [...new Set(visibleCards().map(category))]

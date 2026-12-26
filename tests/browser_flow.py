@@ -51,6 +51,8 @@ def check():
                 assert page.evaluate("getComputedStyle(document.querySelector('#previewStage'), '::-webkit-scrollbar-thumb').backgroundColor") == "rgb(128, 118, 106)"
 
                 assert page.locator("[data-lora-section]").count() == 2
+                assert page.locator("[data-lora-section]").nth(0).get_attribute("data-lora-section") == "画风 LoRA"
+                assert page.locator("[data-lora-section]").nth(1).get_attribute("data-lora-section") == "画风辅助 LoRA"
                 for rail in page.locator("[data-lora-section]").all():
                     ids = [int(card.get_attribute("data-card-id")) for card in rail.locator("[data-card-id]").all()]
                     assert ids == sorted(ids)
