@@ -78,10 +78,15 @@ def port_owners():
     """Identify any listening PID on 8188; refuse ambiguous or unrelated listeners."""
     result = subprocess.run(
         ["netstat.exe", "-ano", "-p", "tcp"], capture_output=True,
-        text=True, timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True,
+        timeout=8, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), check=True,
     )
+    # The launcher enables PYTHONUTF8, but localized netstat emits OEM/ANSI
+    # bytes. Only ASCII TCP addresses, states and PIDs are used here.
+    if not result.stdout or not result.stdout.strip():
+        raise ValueError("Unable to verify the owners of port 8188")
+    output = result.stdout.decode("ascii", errors="replace")
     return {
-        int(fields[-1]) for line in result.stdout.splitlines()
+        int(fields[-1]) for line in output.splitlines()
         if len(fields := line.split()) >= 5 and fields[0] == "TCP"
         and fields[1].endswith(":8188") and fields[-2] == "LISTENING"
     }

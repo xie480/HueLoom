@@ -80,6 +80,25 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(command,[str(exe),"-s",str(root/"main.py"),"--windows-standalone-build","--disable-auto-launch","--output-directory",str(output)])
             kill.assert_not_called()
 
+    def test_port_owner_probe_localized_windows_output(self):
+        """UTF-8 mode must not misdecode Windows netstat output or skip safety checks."""
+        from subprocess import CompletedProcess
+
+        data = "\u6d3b\u52a8\u8fde\u63a5\r\n".encode("gbk") + (
+            b"  TCP  127.0.0.1:8188  0.0.0.0:0  LISTENING  456\r\n"
+            b"  TCP  127.0.0.1:8177  0.0.0.0:0  LISTENING  789\r\n"
+            b"  TCP  127.0.0.1:8188  127.0.0.1:9000  ESTABLISHED  456\r\n"
+        )
+        with patch.object(comfy_connection.subprocess, "run", return_value=CompletedProcess([],0,data,b"")) as run:
+            self.assertEqual(comfy_connection.port_owners(),{456})
+            self.assertNotIn("text",run.call_args.kwargs)
+            run.return_value=CompletedProcess([],0,b"",b"")
+            with self.assertRaises(ValueError):
+                comfy_connection.port_owners()
+            run.return_value=CompletedProcess([],0,None,b"")
+            with self.assertRaises(ValueError):
+                comfy_connection.port_owners()
+
     def test_comfy_recovery_blocks_active_job(self):
         """Recovery cannot interrupt confirmed HueLoom work."""
         headers={"X-HueLoom":"local"}

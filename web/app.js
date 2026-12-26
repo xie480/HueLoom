@@ -21,6 +21,7 @@ let state,
   timer
 let loadedCombo = null
 let assetLists = { sources: [], loras: [] }
+let assetsReady = false, assetsLoading = false
 const aliasSetting = 'LoRA 节点命名'
 const workbenchWatchKey = 'hueloom-current-batch'
 let watchedJobs = (sessionStorage.getItem(workbenchWatchKey) || '').split(',').filter(Boolean)
@@ -290,11 +291,34 @@ function paintComfy(status) {
   const labels={connected:'已连接',starting:'启动中',unresponsive:'接口无响应',offline:'已断开',unknown:'检测失败'}
   $('comfyConnection').innerHTML=`<span class="connection-badge" data-connection-state="${esc(status.state)}" title="${esc(status.checked || '')}">ComfyUI · ${esc(labels[status.state] || '检测中')}${status.version?' '+esc(status.version):''}</span>${btn('checkComfy','重新检测','','quiet')}${status.can_restart?btn('recoverComfy','启动 / 重启','','quiet'):''}`
 }
+// LoRA/reference lists are unavailable during a cold start. Retry once the
+// connection is healthy, without exposing transport errors as startup toasts.
+async function refreshAssets() {
+  if (assetsReady || assetsLoading || comfyStatus?.state !== 'connected') return
+  assetsLoading = true
+  try {
+    const lists = await api('assets')
+    if (comfyStatus?.state === 'connected') {
+      assetLists = {sources: lists.images, loras: lists.loras}
+      assetsReady = true
+    }
+  } catch {
+    // The next health poll retries; manually entered reference paths still work.
+  } finally {assetsLoading = false}
+}
 async function refreshComfy() {
   if(comfyChecking) return
   comfyChecking=true
-  try {paintComfy(await api('comfy-status'))}
-  catch(error) {paintComfy({state:'unknown',can_restart:false})}
+  try {
+    const status = await api('comfy-status')
+    if (status.state !== 'connected') assetsReady = false
+    paintComfy(status)
+    if (status.state === 'connected') refreshAssets()
+  }
+  catch(error) {
+    assetsReady = false
+    paintComfy({state:'unknown',can_restart:false})
+  }
   finally {comfyChecking=false}
 }
 // 刷新本机索引，不覆盖编辑中的配置。
@@ -1541,11 +1565,6 @@ async function start() {
   document.addEventListener('click', onClick)
   await sync()
   refreshComfy()
-  api('assets')
-    .then((lists) => {
-      assetLists = {sources: lists.images, loras: lists.loras}
-    })
-    .catch((e) => note(e.message))
   const preset = latest('setting').find((x) => x.data.name === '默认组合')
   const drafts = readDrafts()
   if (Object.hasOwn(seeds,drafts.active) && drafts[drafts.active]) await load(drafts.active)
