@@ -127,6 +127,8 @@ pwsh -File .\install.ps1
 pwsh -File .\启动绘序.ps1
 ```
 
+Windows 用户可直接双击 `启动绘序.bat`，不需要修改 `.ps1` 文件关联或系统执行策略。
+
 打开 **[本机工作台 · 127.0.0.1:8177](http://127.0.0.1:8177/)**。
 
 启动绘序默认自动启动未运行的 ComfyUI（添加 `--disable-auto-launch`），只打开绘序页面，不弹出 ComfyUI 网页。已运行的进程直接复用；若只想启动绘序，使用 `-NoComfy`。
