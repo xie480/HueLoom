@@ -45,18 +45,14 @@ def check():
                 page.route("**/media/**", lambda route: route.abort())
                 page.goto(loom.BASE)
                 page.wait_for_selector("[data-card-id]")
-                assert page.locator("[data-lora-section]").count() == 3
-                # Desktop: both specialist rails align to the top of the style gallery.
+                assert page.locator("[data-lora-section]").count() == 2
+                # Desktop: the auxiliary rail aligns to the top of the style gallery.
                 page.set_viewport_size({"width":1920,"height":1080})
                 sections = page.locator("[data-lora-section]")
-                first, second, third = [sections.nth(i).bounding_box() for i in range(3)]
+                first, second = [sections.nth(i).bounding_box() for i in range(2)]
                 assert abs(first["y"] - second["y"]) < 2
-                assert abs(first["y"] - third["y"]) < 2
                 assert first["width"] > second["width"]
-                assert abs(second["width"] - third["width"]) < 2
-                for i in (1, 2):
-                    group = sections.nth(i)
-                    assert abs(group.locator(".card").first.bounding_box()["width"] - group.bounding_box()["width"]) < 2
+                assert abs(sections.nth(1).locator(".card").first.bounding_box()["width"] - second["width"]) < 2
                 page.set_viewport_size({"width":1280,"height":850})
 
                 assert page.locator("[data-card-id] .ref-strip").first.locator("a").count() >= 2
@@ -96,11 +92,11 @@ def check():
                 page.locator("#workflow + .select-trigger").click()
                 page.locator("#workflow-menu [role=option]").nth(1).click()
                 page.wait_for_selector('[data-lora-section]')
-                expect(page.locator("[data-lora-section]")).to_have_count(2)
+                expect(page.locator('[data-workflow="Krea2"] [data-lora-section]')).to_have_count(2)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
                 page.locator("#workflow + .select-trigger").click()
                 page.locator("#workflow-menu [role=option]").first.click()
-                expect(page.locator("[data-lora-section]")).to_have_count(3)
+                expect(page.locator('[data-workflow="Anima"] [data-lora-section]')).to_have_count(2)
                 page.set_viewport_size({"width":1280,"height":850})
                 page.locator("nav button").nth(1).click()
                 page.locator('[data-op="new"][data-key="topic"]').click()

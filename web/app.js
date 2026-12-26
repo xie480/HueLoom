@@ -307,10 +307,14 @@ function refsFor(c, file) {
 function category(c) {
   return spec.name==='Anima' ? c.refine?'精修 LoRA':c.group==='画风辅助'?'画风辅助 LoRA':'画风 LoRA' : c.group+' LoRA'
 }
+// Only the Anima refinement rail is hidden; the source configuration stays intact.
+function visibleCards() {
+  return spec.cards.filter(c => spec.name !== 'Anima' || !c.refine)
+}
 function cards() {
-  const groups = [...new Set(spec.cards.map(category))]
+  const groups = [...new Set(visibleCards().map(category))]
   return groups.map(group => {
-    const list = spec.cards.filter(c => category(c) === group)
+    const list = visibleCards().filter(c => category(c) === group)
     const enabled = list.filter(c => values[keys(c)[0]]).length
     return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small></header><div class="grid">${list.map(c => {
       const [on,file,w,t] = keys(c)
@@ -398,8 +402,8 @@ function desk() {
   ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
   <div class="bar"><h2>LoRA 卡片</h2>${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
-  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...[...new Set(spec.cards.map(category))].map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
-  <div class="lora-groups">${cards()}</div></section>
+  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...[...new Set(visibleCards().map(category))].map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
+  <div class="lora-groups" data-workflow="${esc(spec.name)}">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>${presetGallery}
   <label>画幅${select('aspect', [
     ['', '自定义'],

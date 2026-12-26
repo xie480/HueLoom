@@ -555,43 +555,28 @@ dialog[open] {animation:sheet-in .24s cubic-bezier(.2,0,0,1);}
   .select-menu,.asset-menu,dialog[open] {animation:none;}
 }
 
-/* Anima: flexible style gallery, one card-wide auxiliary and refine rails. */
+
+/* Anima: flexible style gallery and a single card-wide auxiliary rail. */
 .split > section:has(> .lora-groups) {
   container: lora-workbench / inline-size;
 }
-.lora-groups:has(> .lora-section:nth-child(3)) {
+.lora-groups[data-workflow="Anima"] {
   --lora-card-width: 220px;
   gap: 16px;
   align-items: start;
 }
-.lora-groups:has(> .lora-section:nth-child(3)) > .lora-section:first-child .grid {
+.lora-groups[data-workflow="Anima"] > .lora-section:first-child .grid {
   grid-template-columns: repeat(auto-fill, minmax(min(100%, var(--lora-card-width)), 1fr));
 }
-.lora-groups:has(> .lora-section:nth-child(3)) > .lora-section:not(:first-child) {
-  width: 100%;
-  max-width: var(--lora-card-width);
-}
-.lora-groups:has(> .lora-section:nth-child(3)) > .lora-section:not(:first-child) .grid {
+.lora-groups[data-workflow="Anima"] > .lora-section:not(:first-child) .grid {
   grid-template-columns: minmax(0, 1fr);
 }
 @container lora-workbench (min-width: 468px) {
-  .lora-groups:has(> .lora-section:nth-child(3)):not(:has(> [hidden])) {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .lora-groups[data-workflow="Anima"]:not(:has(> [hidden])) {
+    grid-template-columns: minmax(0, 1fr) var(--lora-card-width);
   }
-  .lora-groups:has(> .lora-section:nth-child(3)):not(:has(> [hidden])) > .lora-section:first-child {
-    grid-column: 1 / -1;
-  }
-}
-@container lora-workbench (min-width: 700px) {
-  .lora-groups:has(> .lora-section:nth-child(3)):not(:has(> [hidden])) {
-    grid-template-columns: minmax(0, 1fr) repeat(2, var(--lora-card-width));
-  }
-  .lora-groups:has(> .lora-section:nth-child(3)):not(:has(> [hidden])) > .lora-section:first-child {
-    grid-column: auto;
-  }
-}
-@container lora-workbench (max-width: 467px) {
-  .lora-groups:has(> .lora-section:nth-child(3)) > .lora-section:not(:first-child) {
-    max-width: none;
+  .lora-groups[data-workflow="Anima"] > .lora-section:not(:first-child) {
+    width: 100%;
+    max-width: var(--lora-card-width);
   }
 }
