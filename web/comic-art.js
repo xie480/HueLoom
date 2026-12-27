@@ -122,6 +122,14 @@ const marks = {
   爪印: 'M22 74Q50 15 78 74 Q86 99 50 86 Q14 99 22 74Z M15 35V43 M38 15V26 M62 15V26 M85 35V43',
   蝴蝶结: 'M50 50 Q2 -18 8 52 Q1 118 50 50 Q98 118 92 52 Q98 -18 50 50Z',
 }
+// 返回绘制器实际使用的填充和描线参数，避免显示无效控件。
+export function shapeControls(layer) {
+  if (layer.group === '情绪')
+    return { fill: marks[layer.name]?.includes('Z'), line: true }
+  const solid = ['集中线', '放射光', '网点', '阴影', '闪光', '纸屑', '雪点', '花瓣', '边缘暗角']
+  return { fill: false, line: layer.group !== '特效' || !solid.includes(layer.name) }
+}
+
 for (const name of Object.keys(marks))
   library.push(
     preset('情绪', name, {

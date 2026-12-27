@@ -91,3 +91,24 @@ class ComicExportTest(unittest.TestCase):
         self.path.write_bytes(b"changed")
         self.assertEqual(self.send("replace", True).status_code, 400)
         self.assertEqual(self.path.read_bytes(), b"changed")
+
+    def test_bad_frame(self):
+        """拒绝错误格式、损坏图片及意外缩放，不触碰原图。"""
+        self.seed("png")
+        for fmt, size in [("JPEG", (32, 20)), ("PNG", (16, 10))]:
+            data = io.BytesIO()
+            Image.new("RGB", size, "red").save(data, fmt)
+            self.raw = data.getvalue()
+            self.assertEqual(self.send("replace", True).status_code, 400)
+        self.raw = b"broken"
+        self.assertEqual(self.send("replace", True).status_code, 400)
+        self.assertEqual(studio.digest(self.path), self.expected)
+
+    def test_manifest_collision(self):
+        """导出不能覆盖任务目录内的同名临时文件。"""
+        self.seed("png")
+        pending = self.manifest.with_suffix(".tmp")
+        pending.write_bytes(b"pending")
+        self.assertEqual(self.send("replace", True).status_code, 400)
+        self.assertEqual(pending.read_bytes(), b"pending")
+        self.assertEqual(studio.digest(self.path), self.expected)

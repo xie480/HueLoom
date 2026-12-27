@@ -1,4 +1,4 @@
-import { library, groups, fonts, effects, draw, preset, thumbnail, sample } from './comic-art.js'
+import { library, groups, fonts, effects, draw, preset, thumbnail, sample, shapeControls } from './comic-art.js'
 import { openBook, save, read, prepare, png, uid } from './comic-store.js'
 // 按编辑器控件 ID 取得 DOM 节点。
 const $ = (id) => document.getElementById(id)
@@ -693,9 +693,10 @@ function inspect() {
       })
     }
     if (!l.asset && (!('text' in l) || ['气泡', '旁白'].includes(l.group))) {
-      if (l.group === '情绪') field(l, 'fill', '填充', 'color')
-      field(l, 'stroke', '线色', 'color')
-      field(l, 'line', '线宽', 'number', 0, 512)
+      const controls = shapeControls(l)
+      if (controls.fill) field(l, 'fill', '填充', 'color')
+      field(l, 'stroke', controls.line ? '线色' : '颜色', 'color')
+      if (controls.line) field(l, 'line', '线宽', 'number', 0, 512)
     }
     if (l.count && !['取景框', '漫画边框', '边缘暗角'].includes(l.name))
       field(l, 'count', '密度', 'number', 2, 90)

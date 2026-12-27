@@ -14,6 +14,8 @@ from PIL import Image, ImageOps
 import studio
 from delivery import asset
 
+MAX_SIDE = 8192
+MAX_PIXELS = 16_000_000
 MAX_BYTES = 80 * 1024 * 1024
 FORMATS = {".png": "PNG", ".jpg": "JPEG", ".jpeg": "JPEG", ".webp": "WEBP"}
 
@@ -22,12 +24,12 @@ def encode_frame(raw, source, target):
     """校验合成 PNG 与原图的显示尺寸，将单帧按原格式编码至临时文件。"""
     fmt = FORMATS.get(source.suffix.lower())
     with Image.open(source) as original, Image.open(io.BytesIO(raw)) as image:
-        if image.format != "PNG" or original.format != fmt or getattr(original, "is_animated", False):
+        if (image.format != "PNG" or original.format != fmt
+                or image.is_animated or getattr(original, "is_animated", False)):
             raise ValueError("只支持格式匹配的静态 PNG、JPEG、WebP")
-        if max(image.size) > 8192 or image.width * image.height > 16_000_000:
-            raise ValueError("分镜尺寸超过限制")
-        if max(original.size) > 8192 or original.width * original.height > 16_000_000:
-            raise ValueError("原图尺寸超过限制")
+        for frame in (image, original):
+            if max(frame.size) > MAX_SIDE or frame.width * frame.height > MAX_PIXELS:
+                raise ValueError("分镜尺寸超过限制")
         if image.size != ImageOps.exif_transpose(original).size:
             raise ValueError("分镜与原图尺寸不同")
         image.load()
@@ -55,6 +57,10 @@ def save_frame(ident, expected, mode, confirmed, raw):
             key = ident if replace else uuid.uuid4().hex
             dest = source.with_stem(key)
             manifest = studio.manifest_file(row["job"], source.parent)
+            # 既有清单写入器使用固定临时名，不能覆盖残留或他人同名文件。
+            pending = manifest.with_suffix(".tmp")
+            if pending.exists() or pending.is_symlink():
+                raise ValueError("目录内已有待处理的任务清单，请先检查")
             scratch = Path(files.enter_context(TemporaryDirectory(dir=source.parent)))
             staged = scratch / "frame"
             encode_frame(raw, source, staged)
@@ -89,6 +95,7 @@ def save_frame(ident, expected, mode, confirmed, raw):
                 rollback.callback(saved.replace, manifest)
             else:
                 rollback.callback(manifest.unlink, missing_ok=True)
+            rollback.callback(pending.unlink, missing_ok=True)
             studio.manifest(c, row["job"])
         rollback.pop_all()
     return dict(id=key, hash=digest, name=dest.name)
