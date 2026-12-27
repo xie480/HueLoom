@@ -24,6 +24,8 @@ from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch
 from workflow import SEEDS, STUDIO, catalog
 import discovery
+import comic_export
+from starlette.concurrency import run_in_threadpool
 from comfy_connection import health as comfy_health, recover as comfy_recover
 
 PORT = 8177
@@ -318,6 +320,31 @@ def execute(op: str, data: dict):
             return command(c, op, data)
     except (ValueError, KeyError, TypeError, OSError, StopIteration, requests.RequestException, subprocess.SubprocessError) as exc:
         return JSONResponse({"error": str(exc) or "缺少必要字段"}, status_code=400)
+
+
+@app.get("/comic/gallery")
+def comic_gallery():
+    """仅返回分镜选择所需的作品标识、标题和状态。"""
+    with db() as c:
+        return [dict(r) for r in c.execute("""
+            select a.id, a.status, json_extract(j.plan,'$.title') title
+            from art a join jobs j on j.id=a.job
+            where a.status<>'已删除' order by a.rowid desc
+        """)]
+
+
+@app.post("/comic/save/{ident}")
+async def comic_save(request: Request, ident: str, expected: str, mode: str, confirmed: bool = False):
+    """限量接收合成 PNG，在线程池校验并保存，拒绝客户端路径。"""
+    raw = bytearray()
+    async for chunk in request.stream():
+        if len(raw) + len(chunk) > comic_export.MAX_BYTES:
+            return JSONResponse({"error": "合成图过大"}, 413)
+        raw.extend(chunk)
+    try:
+        return await run_in_threadpool(comic_export.save_frame, ident, expected, mode, confirmed, raw)
+    except (OSError, ValueError, Image.DecompressionBombError) as exc:
+        return JSONResponse({"error": str(exc)}, 400)
 
 
 @app.get("/media/{kind}/{ident}")
