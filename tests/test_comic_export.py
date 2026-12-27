@@ -112,3 +112,28 @@ class ComicExportTest(unittest.TestCase):
         self.assertEqual(self.send("replace", True).status_code, 400)
         self.assertEqual(pending.read_bytes(), b"pending")
         self.assertEqual(studio.digest(self.path), self.expected)
+
+    def test_unmanaged_and_linked_files(self):
+        """即使摘要相同，也不得写入目录外的文件或共享硬链接。"""
+        self.seed("png")
+        original = self.path
+        alias = original.with_name("shared.png")
+        alias.hardlink_to(original)
+        self.assertEqual(self.send("replace", True).status_code, 400)
+        self.assertEqual(studio.digest(alias), self.expected)
+        with patch.object(delivery, "WORKS", original.parent / "other"):
+            self.assertEqual(self.send("copy").status_code, 400)
+            self.assertEqual(self.send("replace", True).status_code, 400)
+        self.assertEqual(studio.digest(original), self.expected)
+
+    def test_deleted_and_missing_job(self):
+        """已删除作品及失去任务归属的记录都不能重新写入。"""
+        self.seed("png")
+        with studio.db() as c:
+            c.execute("update art set status='已删除'")
+        self.assertEqual(self.send("replace", True).status_code, 400)
+        with studio.db() as c:
+            c.execute("update art set status='保留'")
+            c.execute("delete from jobs")
+        self.assertEqual(self.send("replace", True).status_code, 400)
+        self.assertEqual(studio.digest(self.path), self.expected)

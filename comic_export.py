@@ -50,6 +50,8 @@ def save_frame(ident, expected, mode, confirmed, raw):
     with ExitStack() as files, ExitStack() as rollback:
         with studio.db() as c:
             row, source = asset(c, ident)
+            if not c.execute("select 1 from jobs where id=?", (row["job"],)).fetchone():
+                raise ValueError("作品关联任务不存在，无法更新清单")
             if source.is_symlink() or source.stat().st_nlink != 1:
                 raise ValueError("拒绝写入链接文件")
             if expected != row["hash"] or studio.digest(source) != expected:

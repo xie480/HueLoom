@@ -1308,8 +1308,12 @@ async function saveSingle(mode) {
     const pngBlob = await renderPNG(current)
     if (handle) {
       let blob = pngBlob
-      if (replace) {
-        const file = await handle.getFile()
+      const file = await handle.getFile()
+      if (!replace) {
+        // 系统选择器允许点选已有文件，另存不能绕过图库确认和记录更新。
+        if (file.size) throw Error('另存请选择新文件名，未写入已有文件')
+        if (!/\.png$/i.test(file.name)) throw Error('另存文件名必须以 .png 结尾')
+      } else {
         const version = current.external ?? await fileVersion(await read(current.id))
         if (file.name !== current.name || file.size !== version.size ||
             await fingerprint(file) !== version.hash)

@@ -439,6 +439,10 @@ def exercise_gallery(browser, work, original, second):
     el("#export").click()
     el("#content").get_by_text("另存为 PNG…").click()
     expect(el("#notice")).to_contain_text("已保存到 copy.png")
+    # 再次选中已有文件时，另存路径不得默默覆盖。
+    el("#export").click()
+    el("#content").get_by_text("另存为 PNG…").click()
+    expect(el("#notice")).to_contain_text("未写入已有文件")
     el("#export").click()
     page.once("dialog", lambda dialog: dialog.accept())
     el("#content .danger").click()
