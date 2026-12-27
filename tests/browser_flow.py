@@ -79,6 +79,15 @@ def check():
                 assert "references/discovery-task.md" in exploration
                 assert "3–5" in exploration and "0 候选" in exploration
                 assert "不得生成或发布" in exploration and "追加并核验运行报告" in exploration
+                assert "Dots 自有云端浏览器" in exploration and "不调用 Codex、Windows" in exploration
+                assert "截图核验剧情和文案" in exploration
+                page.click('[data-op="cloud"]')
+                page.once("dialog", lambda dialog: dialog.accept("08:15"))
+                page.click('[data-op="time"]')
+                page.wait_for_function("window.__hueloomClipboard.includes('08:15')")
+                schedule_request = page.evaluate("window.__hueloomClipboard")
+                assert "Dots 自有任务" in schedule_request and "不启动 Codex 或本机浏览器" in schedule_request
+                page.keyboard.press("Escape")
                 page.click('[data-op="page"][data-key="0"]')
                 page.wait_for_selector("[data-card-id]")
                 card = page.locator("[data-card-id]").first

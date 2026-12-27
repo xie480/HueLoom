@@ -1318,21 +1318,21 @@ async function action(op, key) {
   }
   if (op === 'explore') {
     await navigator.clipboard.writeText(
-      '使用 hueloom Skill 立即按 references/discovery-task.md 完整执行题材探索：实际检索、评估 3–5 个候选（证据不足按实际数量），在 Page 追加并核验运行报告（即使 0 候选或阻塞），去重后仅同步有来源的候选提案至本机。不得生成或发布。',
+      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，评估 3–5 个候选（证据不足按实际数量），在 Page 追加并核验运行报告（即使 0 候选或阻塞）。不调用 Codex、Windows 或本机浏览器；本机同步由独立授权流程完成。不得生成或发布。',
     )
-    return note('已复制探索请求，粘贴到 Codex 执行')
+    return note('已复制探索请求，粘贴到 Dots 对话执行')
   }
   if (op === 'time') {
     const time = prompt('输入北京时间 HH:mm')
     if (!time) return
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw Error('请输入有效时间')
     await navigator.clipboard.writeText(
-      '将绘序云端每日题材探索改为北京时间 ' +
+      '请 Dots 将自己拥有的绘序云端每日题材探索任务改为北京时间 ' +
         time +
-        '，用 automations.update 修改原任务并核验。核验成功后用 hueloom save 保存 setting，名称为探索时间，time 字段为 ' +
+        '，用 automations.update 修改 Dots 自有任务并核验，不启动 Codex 或本机浏览器。仅在独立授权的本机同步时用 hueloom save 保存 setting，名称为探索时间，time 字段为 ' +
         time,
     )
-    return note('已复制调整指令，在 Codex 中确认执行')
+    return note('已复制调整指令，在 Dots 对话中确认执行')
   }
   if (op === 'cloud')
     return sheet(
@@ -1341,7 +1341,7 @@ async function action(op, key) {
           '07:00') +
         ' · 北京时间',
       btn('time', '修改探索时间') +
-        '<p>通过 hueloom Skill 同步云端记录，可对话修改时间或立即探索。</p><p>请在 Skill 中配置你自己的探索记录页面。</p>',
+        '<p>探索由 Dots 自有任务和云端浏览器执行，与本机生图独立；复制指令到 Dots 对话可修改时间或立即探索。</p><p>请在 Skill 中配置你自己的探索记录页面。</p>',
     )
   await sync()
   render()
