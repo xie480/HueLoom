@@ -974,7 +974,7 @@ window.onkeyup = window.onblur = () => {
 }
 
 // 按文件顺序导入，每次只解码一张。成功写入后再从库读取。
-async function importFiles(files, sticker = false, title) {
+async function importFiles(files, sticker = false, title, source) {
   const target = project
   for (const file of files) {
     try {
@@ -999,7 +999,7 @@ async function importFiles(files, sticker = false, title) {
       } else {
         change(
           () => {
-            project.frames.push({ id, name, w, h, thumb, layers: [] })
+            project.frames.push({ id, name, w, h, thumb, source, layers: [] })
             project.current = id
           },
           true,
@@ -1007,8 +1007,9 @@ async function importFiles(files, sticker = false, title) {
         )
       }
       await queue
-      if (failed) return
+      if (failed) throw Error("工程保存失败")
     } catch (error) {
+      if (source) throw error
       tell(error.message)
       return
     }
@@ -1032,10 +1033,96 @@ async function fromGallery() {
     !document.referrer.startsWith(location.origin + '/')
   )
     return tell('请从绘序图库选择作品')
+  await importArt(id, query.get('title') || id)
+}
+
+// 对实际导入的字节计算版本，避免列表刷新和下载之间的改动被忽略。
+async function fingerprint(blob) {
+  const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
+  return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
+}
+
+// 仅保存图库身份和版本，工程仍从 IndexedDB 读取独立副本。
+async function importArt(id, title) {
   const response = await fetch('/media/art/' + encodeURIComponent(id))
   if (!response.ok) throw Error('作品不可用，请检查图库状态')
-  await importFiles([await response.blob()], false, query.get('title') || id)
+  const blob = await response.blob()
+  await importFiles([blob], false, title, { id, hash: await fingerprint(blob) })
 }
+
+// 顺序由点击次序决定，取消后重新编号。成功项逐一移出，失败可继续。
+async function pickGallery() {
+  const content = panel('作品图库 · 按点击顺序追加分镜')
+  const grid = document.createElement('div')
+  grid.id = 'artPicker'
+  grid.textContent = '正在读取图库…'
+  content.append(grid)
+  const response = await fetch('/comic/gallery')
+  if (!grid.isConnected) return
+  if (!response.ok) {
+    grid.textContent = '图库读取失败，请重新打开'
+    return
+  }
+  const items = await response.json()
+  if (!grid.isConnected) return
+  grid.textContent = items.length ? '' : '暂无作品，可从本地导入'
+  const order = []
+  const status = document.createElement('small')
+  status.setAttribute('role', 'status')
+  content.append(status)
+  const submit = button(content, '导入分镜', async () => {
+    submit.disabled = grid.inert = true
+    const dialog = $('panel')
+    dialog.querySelector('.close').disabled = true
+    dialog.oncancel = (event) => event.preventDefault()
+    try {
+      while (order.length) {
+        const { id, title } = order[0]
+        await importArt(id, title || id)
+        order.shift()
+        update()
+      }
+      dialog.close()
+    } catch (error) {
+      status.textContent = error.message + ' · 已导入项已从选择中移除'
+    } finally {
+      dialog.oncancel = null
+      dialog.querySelector('.close').disabled = grid.inert = false
+      submit.disabled = !order.length
+    }
+  })
+  submit.className = 'primary'
+  // 同步选中角标、无障碍状态和分镜顺序。
+  function update() {
+    for (const [i, tile] of Array.from(grid.children).entries()) {
+      const number = order.indexOf(items[i]) + 1
+      tile.setAttribute('aria-pressed', String(!!number))
+      tile.lastChild.textContent = number || ''
+    }
+    submit.disabled = grid.inert || !order.length
+    status.textContent = order.length
+      ? order.map((a, i) => (i + 1) + ' · ' + (a.title || a.id)).join(' → ')
+      : '点击图片选择，再次点击取消'
+  }
+  for (const item of items) {
+    const tile = button(grid, item.title || item.id, () => {
+      const index = order.indexOf(item)
+      if (index < 0) order.push(item)
+      else order.splice(index, 1)
+      update()
+    })
+    tile.title = item.id + ' · ' + item.status
+    const image = new Image()
+    image.loading = 'lazy'
+    image.alt = ''
+    image.src = '/media/art/' + encodeURIComponent(item.id) + '?thumb=true'
+    tile.prepend(image)
+    tile.append(document.createElement('span'))
+  }
+  update()
+}
+$('gallery').onclick = $('pickGallery').onclick = pickGallery
+
 // 逐层解码原始副本，导出不复用低分辨率视口，也不保留整批画布。
 async function renderPNG(f) {
   const out = document.createElement('canvas')
@@ -1081,9 +1168,7 @@ async function output(batch) {
       const name = String(i + start).padStart(3, '0') + '.png'
       if (dir) {
         const file = await dir.getFileHandle(name, { create: true })
-        const stream = await file.createWritable()
-        await stream.write(blob)
-        await stream.close()
+        await writeFile(file, blob)
       } else {
         const link = document.createElement('a')
         link.href = URL.createObjectURL(blob)
@@ -1105,7 +1190,103 @@ async function output(batch) {
   }
 }
 $('batch').onclick = () => output(true)
-$('export').onclick = () => output(false)
+// 从用户明确选取的文件句柄写入，关闭流时才提交替换。
+async function writeFile(handle, blob) {
+  const stream = await handle.createWritable()
+  await stream.write(blob)
+  await stream.close()
+}
+
+// 系统文件保存仅使用用户授权的句柄；覆盖时重新核对导入文件。
+async function saveSingle(mode) {
+  if (busy) return
+  const current = clone(frame)
+  const replace = mode === 'replace'
+  if (replace && !confirm('确认覆盖原图「' + current.name + '」？此操作无法通过工程撤销。')) return
+  $('panel').close()
+  busy = true
+  try {
+    const source = current.source
+    let handle
+    if (mode === 'file') {
+      handle = await window.showSaveFilePicker({
+        suggestedName: '漫画-' + current.id + '.png',
+        types: [{ description: 'PNG 图片', accept: { 'image/png': ['.png'] } }],
+        excludeAcceptAllOption: true,
+      })
+    } else if (!source) {
+      handle = (await window.showOpenFilePicker())[0]
+    }
+    await queue
+    await document.fonts.ready
+    const pngBlob = await renderPNG(current)
+    if (handle) {
+      let blob = pngBlob
+      if (replace) {
+        const file = await handle.getFile()
+        const original = await read(current.id)
+        if (file.name !== current.name || file.size !== original.size ||
+            await fingerprint(file) !== await fingerprint(original))
+          throw Error('所选文件与导入原图不一致，已停止覆盖')
+        if (file.type !== 'image/png') {
+          const bitmap = await createImageBitmap(blob)
+          const out = new OffscreenCanvas(current.w, current.h)
+          out.getContext('2d').drawImage(bitmap, 0, 0)
+          bitmap.close()
+          blob = await out.convertToBlob({ type: file.type, quality: 0.96 })
+          if (blob.type !== file.type) throw Error('无法按原格式覆盖')
+        }
+      }
+      await writeFile(handle, blob)
+      tell('已保存到 ' + handle.name)
+      return
+    }
+    const params = new URLSearchParams({ expected: source.hash, mode, confirmed: replace })
+    const response = await fetch('/comic/save/' + encodeURIComponent(source.id) + '?' + params, {
+      method: 'POST', headers: { 'X-HueLoom': 'local' }, body: pngBlob,
+    })
+    const result = await response.json()
+    if (!response.ok) throw Error(result.error || '图库保存失败')
+    if (replace) {
+      // 文件写入不属于图层撤销历史，保持各快照版本一致。
+      for (const snapshot of [...book.projects, ...past, ...future]) {
+        const saved = snapshot.frames.find((f) => f.id === current.id)
+        if (saved) saved.source.hash = result.hash
+      }
+      persist()
+    }
+    const channel = new BroadcastChannel('hueloom-comic-art')
+    channel.postMessage(result.id)
+    channel.close()
+    tell((replace ? '已覆盖 ' : '已另存到图库 · ') + result.name)
+  } catch (error) {
+    if (error.name !== 'AbortError') tell(error.message)
+  } finally {
+    busy = false
+    refresh()
+  }
+}
+
+// 将图库写入和浏览器下载分开，避免静默改变目标。
+$('export').onclick = () => {
+  const content = panel('导出本张')
+  const hint = document.createElement('small')
+  hint.textContent = frame.source
+    ? frame.name + ' · ' + frame.source.id + ' · 另存到原目录，保留原格式'
+    : frame.name + ' · 覆盖时需重新选择导入原图'
+  content.append(hint)
+  if (frame.source)
+    button(content, '另存为图库新图', () => saveSingle('copy')).className = 'primary'
+  if (window.showSaveFilePicker)
+    button(content, '另存为 PNG…', () => saveSingle('file'))
+  button(content, '下载 PNG', () => {
+    $('panel').close()
+    output(false)
+  })
+  if (frame.source || window.showOpenFilePicker)
+    button(content, '覆盖原图…', () => saveSingle('replace')).className = 'danger'
+  else hint.textContent += ' · 此浏览器不支持系统文件授权，请使用桌面 Chrome 或 Edge'
+}
 window.onunhandledrejection = (e) => tell(e.reason.message)
 window.onhashchange = fromGallery
 book = (await openBook()) ?? {

@@ -150,6 +150,7 @@ def check():
                 expect(restored.locator("#frames button")).to_have_count(2)
                 with restored.expect_download() as final:
                     restored.locator("#export").click()
+                    restored.get_by_text("下载 PNG", exact=True).click()
                 final.value.save_as(work / "restart.png")
                 with Image.open(work / "restart.png") as restored_image:
                     assert restored_image.size == (900, 1200)
@@ -239,6 +240,7 @@ def exercise(page, work, second):
     el("#plus").click()
     with page.expect_download() as download:
         el("#export").click()
+        page.get_by_text("下载 PNG", exact=True).click()
     download.value.save_as(work / "export.png")
     # 以浏览器沙盒目录替代系统选择器，真实写入并读回两份 PNG。
     page.evaluate("window.showDirectoryPicker=()=>navigator.storage.getDirectory()")

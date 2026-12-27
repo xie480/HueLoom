@@ -728,7 +728,7 @@ function gallery(items = state.art, compact = false) {
     ${
       a.status === '已删除'
         ? '已清理'
-        : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
+        : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true&v=${esc(a.hash)}"></a>
     <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('comic', '漫画编辑', id)}${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
@@ -1041,7 +1041,7 @@ function render() {
       btn('保留', '保留所选') +
       btn('删除', '删除所选') +
       btn('new', '发布草稿', 'release') +
-      '</div><div class="grid">' +
+      '</div><div class="grid" id="artGrid">' +
       gallery() +
       '</div><h2>发布与复盘</h2>' +
       library(['release', 'feedback'])
@@ -1871,4 +1871,18 @@ function showCombo(r) {
     r.data.name,
     `<p>应用时启用全部成员。下方保留导入时的独立开关。</p><pre>${esc(JSON.stringify(r.data.cards, null, 2))}</pre>${sources.join('')}`,
   )
+}
+
+// 漫画标签页保存后只更新作品区域，保留筛选条件和正在填写的表单。
+const comicChanges = new BroadcastChannel('hueloom-comic-art')
+comicChanges.onmessage = async () => {
+  try {
+    await sync(true)
+    if ($('artGrid')) {
+      $('artGrid').innerHTML = gallery()
+      narrow()
+    }
+  } catch (error) {
+    note(error.message)
+  }
 }
