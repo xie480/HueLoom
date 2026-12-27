@@ -253,8 +253,9 @@ function bubble(c, l) {
     c.fillStyle = l.stroke
   }
   if (n === '贴纸' || n === '独白') {
-    c.shadowOffsetX = line * 2
-    c.shadowOffsetY = line * 2
+    const transform = c.getTransform()
+    c.shadowOffsetX = line * 2 * Math.hypot(transform.a, transform.b)
+    c.shadowOffsetY = c.shadowOffsetX
     c.shadowColor = l.stroke
   }
   if (line) c.stroke(p)
@@ -476,6 +477,8 @@ function lettering(c, l) {
       c.save()
       const center = offset + step / 2
       c.translate(v ? -cross : center, v ? center : cross)
+      // Canvas 不提供竖排替换字形，长音符和括号需沿行进方向旋转。
+      if (v && 'ー—…（）「」『』【】'.includes(ch)) c.rotate(Math.PI / 2)
       offset += step
       const t = (i + 0.5) / row.letters.length - 0.5
       if (e === '波浪') c.translate(0, Math.sin(i * 2) * s * 0.18)

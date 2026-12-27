@@ -1,5 +1,6 @@
 import { library, groups, fonts, effects, draw, preset } from './comic-art.js'
 import { openBook, save, read, prepare, png, uid } from './comic-store.js'
+// 按编辑器控件 ID 取得 DOM 节点。
 const $ = (id) => document.getElementById(id)
 const canvas = $('view'),
   ctx = canvas.getContext('2d')
@@ -391,7 +392,7 @@ $('pan').onclick = () => {
 new ResizeObserver(paint).observe(canvas)
 // 按原图短边等比放置素材，后续属性以原始像素计量。
 function makeLayer(item, p, target = frame) {
-  const k = item.group === '特效' ? 1 : Math.min(target.w, target.h) / 900
+  const k = Math.min(target.w, target.h) / 900
   const l = {
     ...item,
     id: uid(),
@@ -450,7 +451,7 @@ function catalog() {
     if (favorites && !book.stars.includes(key)) return
     if (
       query
-        ? ![item.group, item.name, item.text]
+        ? ![item.group, item.name, item.label, item.text]
             .join(' ')
             .toLowerCase()
             .includes(query)
@@ -460,7 +461,7 @@ function catalog() {
     count++
     const tile = document.createElement('div')
     tile.className = 'tile'
-    const add = button(tile, item.name, () => insert(item))
+    const add = button(tile, item.label || item.name, () => insert(item))
     add.draggable = true
     add.ondragstart = (e) =>
       e.dataTransfer.setData('application/x-hueloom', String(index))
@@ -488,7 +489,7 @@ function catalog() {
       catalog()
     })
     star.className = 'star'
-    star.title = '收藏 ' + item.name
+    star.title = '收藏 ' + (item.label || item.name)
     $('library').append(tile)
   })
   $('total').textContent = count + ' / ' + items.length
@@ -502,9 +503,9 @@ $('favorite').onclick = () => {
 canvas.ondragover = (e) => e.preventDefault()
 canvas.ondrop = (e) => {
   e.preventDefault()
-  const item = [...library, ...book.custom][
-    e.dataTransfer.getData('application/x-hueloom')
-  ]
+  const index = e.dataTransfer.getData('application/x-hueloom')
+  if (!/^\d+$/.test(index)) return
+  const item = [...library, ...book.custom][Number(index)]
   if (item?.group) insert(item, point(e))
 }
 
@@ -515,8 +516,10 @@ function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
   const input = document.createElement(
     type === 'textarea' ? 'textarea' : 'input',
   )
-  if (type === 'textarea') wrap.className = 'wide'
-  else input.type = type
+  if (type === 'textarea') {
+    wrap.className = 'wide'
+    input.maxLength = 2000
+  } else input.type = type
   input.setAttribute('aria-label', label)
   input.value = layer[key]
   if (type === 'number') {
@@ -555,6 +558,18 @@ function options(l, key, label, values) {
       () =>
         change(() => {
           l[key] = value
+          if (key === 'effect') {
+            if (value === '竖排') l.vertical = true
+            if (value === '手写') l.font = 'KaiTi'
+            if (['空心', '双描边', '描边'].includes(value)) {
+              const border = ['气泡', '旁白'].includes(l.group)
+                ? 'textLine'
+                : 'line'
+              l[border] = Math.max(l[border], l.size * 0.09)
+              if (border === 'textLine' && l.textStroke === l.fill)
+                l.textStroke = l.color
+            }
+          }
         }),
       l[key] === value,
     )
@@ -650,7 +665,7 @@ function renderLayers() {
   for (const l of [...(frame?.layers || [])].reverse()) {
     const row = document.createElement('div')
     row.className = 'layer' + (selection.includes(l.id) ? ' active' : '')
-    button(row, l.text || l.name, (e) => choose(l.id, e.shiftKey))
+    button(row, l.text || l.label || l.name, (e) => choose(l.id, e.shiftKey))
     button(
       row,
       l.hidden ? '显示' : '隐藏',
@@ -761,7 +776,8 @@ $('saveStyle').onclick = () => {
     ...l,
     custom: true,
     key: uid(),
-    name: name.slice(0, 12),
+    // name 用于查找原始几何路径，改名只影响展示。
+    label: name.slice(0, 12),
     hidden: false,
     locked: false,
   }
@@ -833,6 +849,29 @@ $('projects').onclick = () => {
     )
   }
 }
+// 按阅读顺序优先选择和已有文字框不相交的位置，空间不足时选重叠面积最小处。
+function placeDialogue(target, layer) {
+  const occupied = target.layers.filter((l) => !l.hidden && l.text)
+  let best = Infinity
+  for (const v of [0.2, 0.46, 0.72, 0.86]) {
+    for (const u of [0.72, 0.28, 0.5]) {
+      const x = target.w * u
+      const y = Math.min(target.h - layer.h / 2, target.h * v)
+      let area = 0
+      for (const other of occupied) {
+        const w = (layer.w + other.w) / 2 - Math.abs(other.x - x)
+        const h = (layer.h + other.h) / 2 - Math.abs(other.y - y)
+        area += Math.max(0, w) * Math.max(0, h)
+      }
+      if (area < best) {
+        layer.x = x
+        layer.y = y
+        best = area
+      }
+      if (!area) return
+    }
+  }
+}
 $('script').onclick = () => {
   const content = panel('小剧场剧本')
   const help = document.createElement('p')
@@ -859,7 +898,12 @@ $('script').onclick = () => {
           parts.length === 1 ? [i + 1, '椭圆', line] : parts
         const target = project.frames[Number(index) - 1]
         const item = library.find((l) => l.text && l.name === name)
-        if (!target || !item || !rest.join('')) {
+        if (
+          !target ||
+          !item ||
+          !rest.join('') ||
+          rest.join('|').length > 2000
+        ) {
           error.textContent = '第 ' + (i + 1) + ' 行请检查分镜号、素材名和台词'
           return
         }
@@ -867,18 +911,9 @@ $('script').onclick = () => {
       }
       if (!entries.length) return
       change(() => {
-        const counts = new Map()
         for (const { target, item, text } of entries) {
-          const n = counts.get(target) || 0
-          counts.set(target, n + 1)
-          const l = makeLayer(
-            { ...item, text },
-            {
-              x: target.w * (n % 2 ? 0.32 : 0.68),
-              y: target.h * (0.2 + (n % 4) * 0.19),
-            },
-            target,
-          )
+          const l = makeLayer({ ...item, text }, undefined, target)
+          placeDialogue(target, l)
           target.layers.push(l)
         }
       })

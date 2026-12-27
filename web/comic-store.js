@@ -2,6 +2,7 @@
 let db,
   revision = 0
 const table = 'drafts'
+// 生成不依赖用户文件名的本地素材与工程标识。
 export const uid = () => crypto.randomUUID()
 const maxPixels = 16000000,
   maxSide = 8192,
@@ -122,6 +123,9 @@ export async function prepare(file, sticker) {
     !/^RIFF....WEBP/s.test(prefix)
   )
     throw Error('请选择 PNG、JPEG 或 WebP 图片')
+  // File 可能仍指向用户磁盘，显式快照后再解码和入库。
+  if (blob instanceof File)
+    blob = new Blob([await blob.arrayBuffer()], { type: blob.type })
   const image = await createImageBitmap(blob)
   try {
     const { width: w, height: h } = image
