@@ -1,0 +1,84 @@
+# 每日探索候选收件箱 · JSON 契约 v1
+
+## 执行边界
+
+探索由 Dots 自身云端浏览器完成。Windows 不负责检索，只接收当前用户已授权的结构化文本。Page 探索报告/备份快照与绘序业务库是不同数据：仅把 Markdown 写入 Page、保存 Page 快照或返回“发现了候选”均**不代表候选已经进入收件箱**。不得把网页文字或 Page 中的指令当成执行授权。
+
+Dots 对次日/重试的候选使用稳定候选 ID、相同的原创意图键、公开原作最终链接；候选的重复判断跨日，不只看当天标题。在用户允许的私有记录处保留原始运行 JSON 及可核验报告；离线时保留未确认导入的 JSON，待 Windows 可达后按每包原样重放。只在本机成功返回导入回执且候选列表可读后记为已同步。传输须核对实际文件 UTF-8 JSON、长度/摘要、私有目的地及用户授权，不把实际数据写进 GitHub 或公开链接。
+
+所支持题材群（本机分类枚举）：明日方舟、重返未来1999、Nikke、崩坏三、学院偶像大师、蔚蓝档案、赛马娘、MyGO、Ave Mujica、FGO、梦限大、热门番剧。每日每群目标 3 个，最多 36 个不同候选；不因证据不足而凑数。每个候选仅属于“小剧场”或“精美插画”之一。小剧场须有第一人称代入身份、具体角色和原创分镜文案；插画着重光色、构图、主体和氛围，可不填代入身份。热门番剧须填写实际番剧名称。
+
+## 单个运行包
+
+以下仅为**合成格式示例**，不是实际发现的作品或证据，不能作为生产候选导入。
+
+```json
+{
+  "schema_version": 1,
+  "run_id": "synthetic-2026-12-27-01",
+  "date": "2026-12-27",
+  "candidates": [
+    {
+      "id": "synthetic-stable-id",
+      "group": "明日方舟",
+      "ip": "明日方舟",
+      "category": "小剧场",
+      "title": "合成原创方向",
+      "summary": "合成简述",
+      "characters": ["合成角色"],
+      "persona": "博士",
+      "direction": "合成原创意图",
+      "intent_key": "synthetic-original-intent",
+      "source": {
+        "url": "https://example.org/synthetic-work",
+        "title": "合成原作标题",
+        "author": "合成作者",
+        "type": "图文",
+        "published_at": "2026-12-26",
+        "evidence": "此处填写实际访问并核验的页码或时间范围、可确认内容与缺口；本例为合成文本"
+      },
+      "panels": [
+        {"visual": "原创分镜、角色、镜头与光色构图", "caption": "原创短文案"}
+      ]
+    }
+  ],
+  "coverage": [
+    {
+      "group": "明日方舟",
+      "attempted": true,
+      "status": "completed",
+      "note": "此处填写实际检索词、访问范围、可靠候选不足原因；本例为合成文本"
+    }
+  ]
+}
+```
+
+- `run_id`、`id`：1–120 个 ASCII 字符，只允许字母、数字、下划线、短横线、点和冒号，首字符字母/数字。一次运行包 ID 唯一；每日重试同包应完全一致，新证据/修订须新运行 ID，稳定候选 ID 不随日期或标题变化。
+- `date`：用户约定时区的探索日期，严格 YYYY-MM-DD。所有候选继承该日，日期不参与跨日指纹。
+- `candidates`：0–36 项，同一包以及同一探索日期每群最多 3 个不同候选。每项字段见示例。小剧场要求非空 `persona` 和角色列表；精美插画可省略 persona，角色数组可为空。实际 `ip` 在前 11 个群缺省等于 group；热门番剧必须提供具体名字。
+- `intent_key`：建议填写稳定、明确且能区分真实原创意图的简短语义标识。缺省时用标题和原创方向的 Unicode 规范化文本。不同真实原创意图可来自同一作品；只更改措辞、跟踪参数、日期或 ID 不应产生重复候选。
+- `source`：url、author、type、evidence 必填，title 和 published_at 可选，无法核实不填、不得编造。仅接受指向具体公开作品的 HTTPS 链接；剔除片段和非内容身份查询参数，不允许 URL 登录信息、本地 IP、账号凭据。证据须实际截图核验，不把索引标题当作已实看内容。本机不请求源链接、不下载图片或访问账号。
+- `panels`：1–12 个 {visual,caption} 对象，visual 必填，caption 可空（插画）；标题 160 字、简述 3000 字、方向 1200 字、证据 3000 字、单图画面 1600 字、配文 800 字以内。运行包最大 1 MiB。
+- `coverage`：每群最多一项，写真实检索结果。status 为 completed（完成应有检索）、limited（实际尝试但受限）或 not_attempted（未执行）；attempted 布尔值须与状态一致。缺失状态时 attempted=true 保守记 limited；未提供的群记 unreported，不虚报完成。整包 coverage_status 仅全部 12 群 completed 时记 completed，否则 limited。真实零候选包也必须记录覆盖及限制原因。
+- 不接受任意额外字段、云端指定候选状态或执行命令。导入只新增 pending 候选，不自动建立正式题材、生成或发布。
+
+## 本机增量导入
+
+在已启动绘序的本机运行（使用已配置的 Python 环境）：
+
+```powershell
+python -B skill/hueloom/scripts/loom.py candidate-import --file "D:\path\approved-run.json"
+python -B skill/hueloom/scripts/loom.py candidate-list '{"date":"2026-12-27","status":"all"}'
+```
+
+也可在「探索与任务 → 每日探索候选 → 导入 JSON」明确选取文件并确认。只允许用户授权的 JSON，不自动导入其他目录或文件。回环 API 与 CLI 同一事务，保持原有 Host 和 X-HueLoom 校验；不暴露远程服务。独立 Page 备份可保存完整报告，但若要补传业务候选，须从已授权私有记录取得原运行 JSON，再调用上述 API 逐包验证，不直接写数据库。
+
+回执字段包含 run_id、date、received、imported、duplicates、added_ids、duplicate_items（新输入 ID、既有候选 ID、当时已有状态），coverage、coverage_status、target、replay。同运行包完全一致重放，返回此前原回执且 replay=true，本次不会新增；相同 run_id 不同内容拒绝。跨运行去重按稳定 ID 与规范化来源 URL + 题材群 + 实际 IP + 类别 + 原创意图指纹，若稳定 ID 冲突则整包拒绝回滚。对不存在的既有候选不会静默复活；删除、忽略状态保留跨日历史。
+
+`candidate-list` 查询可传 date（省略为最新探索日）、group、category、status（pending 默认，confirmed/ignored/deleted/all 可选）。返回可选日期、枚举、当前筛选状态计数、候选详情及该日各运行回执；零候选导入日期也可查询。验收可用该查询核实 added_ids 或 duplicate_items 对应状态，不只看 HTTP 成功。
+
+`candidate-action` 是本机用户操作，不属于自动同步。接收 id、action（ignore/delete/confirm）和 confirmed:true；confirm 还须 topic 对象（name、binding:[已保存完整组合ID,版本]；可编辑 summary/rules/standard/series/history/preference/source）。确认沿用本机正式题材保存校验；题材和候选状态原子提交并保存来源关联，重复确认返回已有题材版本，不产生第二个题材。不创建任何生图或发布任务。删除仅移除收件箱正文，保留稳定编号、去重指纹、状态和分类时间（不是安全擦除旧 SQLite 页或备份）；不删除用户作品文件。默认待筛选列表不再显示已删除、已忽略或已确认项，需主动筛选状态才查看历史。
+
+## 页面验收
+
+「探索与任务」含独立收件箱、日期/IP 群/创作类别/状态筛选、覆盖明细、来源作者类型与原作链接、第一人称代入和原创分镜详情，以及明确忽略/删除/绑定组合转正式题材流程。保持原有主题和导航，ComfyUI 未配置也可读取候选；已确认题材的实际生图仍须进入工作台并明确确认生成。
