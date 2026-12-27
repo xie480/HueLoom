@@ -331,7 +331,7 @@ async function sync(light = false) {
   $('meter').textContent =
     `待验收 ${state.art.filter((a) => a.status === '待验收').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
   if (light && $('jobs')) $('jobs').innerHTML = jobs()
-  if (light) refreshWorkbenchResults()
+  if (light) {refreshWorkbenchResults(); if(selected===4) refreshCandidates()}
 }
 
 // 读取原图配置或固定的历史快照。
@@ -836,6 +836,181 @@ function refreshWorkbenchResults() {
   }
 }
 
+
+const candidateLabels = { pending: '待筛选', confirmed: '已转题材', ignored: '已忽略', deleted: '已删除', all: '全部状态' }
+const coverageLabels = { completed: '已完成', limited: '受限', not_attempted: '未检索', unreported: '未报告' }
+const candidateFilters = { date: '', group: '', category: '', status: 'pending' }
+let candidateData = null, candidateSequence = 0, candidateControlsKey = '', candidateViewKey = ''
+let candidateFlight = false
+function candidateFilterControls(data) {
+  const filters = [
+    ['date', '探索日期', [['', '最新探索日'], ...(data?.dates || []).map(x=>[x,x])]],
+    ['group', '题材群', [['', '全部题材群'], ...(data?.groups || []).map(x=>[x,x])]],
+    ['category', '创作类型', [['', '小剧场 / 精美插画'], ...(data?.categories || ['小剧场','精美插画']).map(x=>[x,x])]],
+    ['status', '筛选状态', Object.entries(candidateLabels)],
+  ]
+  return filters.map(([key,label,options])=>
+    '<div class="candidate-filter"><label for="candidate-'+key+'">'+label+'</label>'+
+    select('candidate-'+key,options,candidateFilters[key])+'</div>'
+  ).join('')
+}
+function candidateReceipt(data) {
+  if (!data?.runs?.length) return '<p class="sub">尚无已导入的结构化探索回执。</p>'
+  return data.runs.map((run, index)=>{
+    const completed = run.coverage.filter(x=>x.status==='completed').length
+    const attempted = run.coverage.filter(x=>x.attempted===true).length
+    return '<details class="candidate-receipt"><summary>'+ (index===0?'最近导入 · ':'历史导入 · ')+
+      esc(run.run_id)+' ·  '+attempted+'/12 群实际检索、'+completed+'/12 群完成 · '+run.received+'/'+run.target+
+      ' 候选 · 新增 '+run.imported+' · 去重 '+run.duplicates+'</summary>'+
+      '<ul class="candidate-coverage">'+run.coverage.map(c=>'<li><b>'+esc(c.group)+'</b><small>'+
+        esc(coverageLabels[c.status])+' · '+c.count+'/'+c.target+'</small><p>'+esc(c.note)+'</p></li>').join('')+
+      '</ul></details>'
+  }).join('')
+}
+function candidateCard(row) {
+  const c = row.data
+  const title = c.title || '已删除候选'
+  const metadata = [row.group,c.ip,row.category,row.date,c.title,c.summary,c.direction,c.persona,...(c.characters||[]),c.source?.author].join(' ').toLowerCase()
+  const controls = row.status === 'pending'
+    ? btn('candidateDetail','详情',row.id) + btn('candidateAccept','转为题材',row.id,'primary') +
+      btn('candidateIgnore','忽略',row.id,'quiet')+btn('candidateDelete','删除',row.id,'quiet')
+    : row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)
+  return '<article class="candidate-card" data-candidate-id="'+esc(row.id)+'" data-text="'+esc(metadata)+'">'+
+    '<div class="candidate-card-meta"><small>'+esc(row.date)+' · '+esc(row.group)+'</small><span class="candidate-state" data-candidate-status="'+esc(row.status)+'">'+esc(candidateLabels[row.status])+'</span></div>'+
+    '<h3>'+esc(title)+'</h3>'+
+    (c.summary ? '<p class="candidate-summary">'+esc(c.summary)+'</p>' : '<p class="sub">已移除候选正文，保留去重记录。</p>')+
+    (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
+    (c.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(c.direction)+'</p>':'')+
+    (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
+    '<div class="bar candidate-actions">'+controls+'</div></article>'
+}
+function candidateResults(data) {
+  if (!data) return '<p class="sub">正在读取本机候选收件箱…</p>'
+  if (!data.candidates.length) {
+    const text = data.runs.length ? '当前日期与筛选条件下没有 '+candidateLabels[candidateFilters.status]+' 候选。可切换日期或状态查看记录。'
+      : '尚未收到结构化探索包。Dots 离线补传或手动导入 JSON 后，才会显示候选；Page 报告本身不会自动入库。'
+    return '<div class="candidate-empty"><h3>暂无候选</h3><p>'+esc(text)+'</p></div>'
+  }
+  return data.categories.map(category=>{
+    const rows=data.candidates.filter(r=>r.category===category)
+    if(!rows.length) return ''
+    return '<section class="candidate-category"><header class="candidate-category-heading"><h3>'+esc(category)+'</h3><small>'+rows.length+' 项</small></header>'+
+      data.groups.map(group=>{
+        const groupRows=rows.filter(r=>r.group===group)
+        return groupRows.length?'<div class="candidate-group"><h4>'+esc(group)+' <small>'+groupRows.length+' 项</small></h4><div class="candidate-grid">'+groupRows.map(candidateCard).join('')+'</div></div>':''
+      }).join('')+'</section>'
+  }).join('')
+}
+function candidateSummary(data){
+  if(!data) return '<span class="sub">读取中</span>'
+  const c=data.counts
+  return '<strong>'+c.pending+'<small> 待筛选</small></strong><span>'+c.confirmed+' 已转题材</span><span>'+c.ignored+' 已忽略</span><span>'+c.deleted+' 已删除</span>'+
+    '<span class="candidate-date-label">'+esc(data.date || '尚无探索日')+'</span>'
+}
+function candidateWorkspace() {
+  candidateControlsKey = ''; candidateViewKey = ''
+  return '<section id="candidateInbox" class="candidate-inbox" aria-label="每日探索候选">'+
+    '<div class="bar candidate-inbox-title"><div><h2>每日探索候选</h2><p class="sub">12 个题材群 · 每群目标 3 项 · 只收集可靠来源，按实际数量交付</p></div>'+
+    btn('candidateRefresh','刷新收件箱')+btn('candidateFile','导入 JSON')+
+    '<input type="file" id="candidateFileInput" accept=".json,application/json" hidden></div>'+
+    '<div id="candidateControls" class="candidate-filters">'+candidateFilterControls(candidateData)+'</div>'+
+    '<div id="candidateSummary" class="candidate-summary-line" aria-live="polite">'+candidateSummary(candidateData)+'</div>'+
+    '<div id="candidateFeedback" class="candidate-feedback" role="status"></div>'+
+    '<div id="candidateReceipts">'+candidateReceipt(candidateData)+'</div>'+
+    '<div id="candidateContent">'+candidateResults(candidateData)+'</div></section>'
+}
+function drawCandidateData(data) {
+  const controls = JSON.stringify([data.dates,data.groups,data.categories])
+  if(controls!==candidateControlsKey) {
+    $('candidateControls').innerHTML=candidateFilterControls(data)
+    candidateControlsKey=controls
+  }
+  const view=JSON.stringify([data,candidateFilters])
+  if(view===candidateViewKey) return
+  $('candidateSummary').innerHTML=candidateSummary(data)
+  $('candidateReceipts').innerHTML=candidateReceipt(data)
+  $('candidateContent').innerHTML=candidateResults(data)
+  candidateViewKey=view
+  narrow()
+}
+async function refreshCandidates(force=false) {
+  if(selected!==4 || !$('candidateContent') || (candidateFlight&&!force)) return
+  const sequence=++candidateSequence
+  candidateFlight=true
+  if(force) $('candidateFeedback').textContent='正在读取本机收件箱…'
+  try {
+    const data=await api('candidate-list',{...candidateFilters})
+    if(sequence!==candidateSequence || selected!==4 || !$('candidateContent')) return
+    candidateData=data
+    drawCandidateData(data)
+    $('candidateFeedback').textContent=''
+  } catch(error) {
+    if(sequence===candidateSequence && selected===4 && $('candidateFeedback'))
+      $('candidateFeedback').textContent='收件箱读取失败：'+error.message
+  } finally {if(sequence===candidateSequence) candidateFlight=false}
+}
+function candidateRow(id) {
+  const row=candidateData?.candidates.find(item=>item.id===id)
+  if(!row || row.status==='deleted') throw Error('候选已变化，请刷新收件箱')
+  return row
+}
+function candidateLink(url) {
+  try {
+    const u=new URL(url)
+    if(u.protocol==='https:'&&!u.username&&!u.password)
+      return '<a href="'+esc(u.href)+'" target="_blank" rel="noopener noreferrer">打开原作品 ↗</a>'
+  }catch{}
+  return '<span class="sub">来源链接不可用</span>'
+}
+function showCandidate(id) {
+  const row=candidateRow(id), c=row.data
+  sheet(c.title,
+    '<p class="sub">'+esc(row.date)+' · '+esc(row.group)+' / '+esc(row.category)+' · '+esc(candidateLabels[row.status])+'</p>'+
+    '<div class="candidate-detail"><section><h3>来源与实际证据</h3><p>'+esc(c.source.title||'未填写原作标题')+' · '+esc(c.source.author)+' · '+esc(c.source.type)+' · '+esc(c.source.published_at||'发布时间未核实')+'</p>'+
+    candidateLink(c.source.url)+'<p class="candidate-body">'+esc(c.source.evidence)+'</p></section>'+
+    '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(c.direction)+'</p>'+
+    (c.persona?'<p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
+    '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
+    '<section><h3>分镜 / 画面建议与原创文案</h3><ol class="candidate-panels">'+c.panels.map(p=>'<li><p class="candidate-body">'+esc(p.visual)+'</p>'+
+      (p.caption?'<p class="candidate-caption">'+esc(p.caption)+'</p>':'')+'</li>').join('')+'</ol></section></div>'+
+    (row.topic?'<p class="sub">已转为题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>':'')+
+    (row.status==='pending'?'<div class="bar">'+btn('candidateAccept','转为题材',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':''),true)
+}
+function acceptCandidate(id){
+  const row=candidateRow(id)
+  if(row.status!=='pending') throw Error('候选已经处理')
+  const c=row.data
+  const panels=c.panels.map((p,i)=>String(i+1)+'. '+p.visual+(p.caption?'\n文案：'+p.caption:'')).join('\n')
+  const summary=[c.summary,'IP：'+(c.ip||row.group),'原创方向：'+c.direction,c.persona?'第一人称：'+c.persona:'',c.characters.length?'角色：'+c.characters.join('、'):'',panels].filter(Boolean).join('\n\n')
+  editor('topic',{data:{name:c.title,summary,series:row.group+' · '+row.category,rules:'保持原创，核对来源和角色设定；不自动生成或投稿。',source:c.source.url}},false)
+  editing.candidate=id
+  $('sheet').querySelector('h2').textContent='核对并转为正式题材'
+  const save=$('sheet').querySelector('[data-op="save"]')
+  save.textContent='确认转为题材'
+}
+async function decideCandidate(id, action){
+  const row=candidateRow(id)
+  if(row.status!=='pending') throw Error('候选已经处理')
+  const label=action==='ignore'?'忽略':'删除'
+  if(!confirm(label+'「'+row.data.title+'」？此候选不会在以后同步时重新出现。'+(action==='delete'?'只移除候选正文，不删除作品文件。':''))) return
+  await api('candidate-action',{id,action,confirmed:true})
+  if($('modal').open) $('modal').close()
+  await refreshCandidates(true)
+  note('已'+label+'候选')
+}
+async function importCandidateFile(file){
+  if(!file) return
+  if(file.size>1024*1024) throw Error('探索包不得超过 1 MB')
+  const payload=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
+  if(payload?.schema_version!==1 || !Array.isArray(payload?.candidates)) throw Error('请选择结构化探索 JSON（不是 Markdown 报告）')
+  if(!confirm('确认导入 '+String(payload.run_id)+' 的 '+payload.candidates.length+' 项候选？只写入待筛选收件箱，不创建题材或生图任务。'))return
+  const result=await api('candidate-import',payload)
+  candidateFilters.date=result.date
+  candidateControlsKey=""
+  await refreshCandidates(true)
+  note(result.replay?'此运行包已导入，本次无新增；原回执 '+result.imported+' 项':'导入 '+result.imported+' 项 · 去重 '+result.duplicates+' 项')
+}
+
 // 按页面组织操作，保留工作台内存状态。
 function render() {
   saveWorkbench()
@@ -847,7 +1022,7 @@ function render() {
     .join('') + '<button data-op="comic"><small>06</small>漫画编辑</button>'
   const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
   const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
-  if (selected === 0) $('main').innerHTML = desk()
+  if (selected === 0) $('main').innerHTML = spec ? desk() : '<div class="bar"><h1>生图工作台</h1>'+btn('scan','扫描兼容工作流','', 'primary')+'</div><p class="sub">尚未加载兼容工作流。可以先使用探索与任务和漫画编辑，不会自动启动或生成图片。</p>'
   if (selected === 1)
     $('main').innerHTML =
       head +
@@ -884,11 +1059,13 @@ function render() {
       btn('new', '新增提案', 'proposal') +
       btn('cloud', '云端探索') +
       btn('explore', '手动探索指令') +
-      '</div><div class="split"><section><h2>执行队列与历史</h2><div id="jobs">' +
+      '</div>' + candidateWorkspace() +
+      '<div class="split"><section><h2>执行队列与历史</h2><div id="jobs">' +
       jobs() +
-      '</div></section><section><h2>探索提案</h2>' +
+      '</div></section><section><h2>手动探索提案</h2>' +
       library(['proposal']) +
       '</section></div>'
+  if(selected===4) refreshCandidates(true)
 }
 
 // 按类型编辑业务字段，明确显示绑定版本和发布素材顺序。
@@ -1010,6 +1187,13 @@ async function persist() {
     if (data.state === '已发布' && !data.link.startsWith('https://'))
       throw Error('请先核实真实作品链接')
   }
+  if(editing.candidate){
+    await api('candidate-action',{id:editing.candidate,action:'confirm',confirmed:true,topic:data})
+    $('modal').close()
+    await sync()
+    render()
+    return note('已转为正式题材；没有创建生成或投稿任务')
+  }
   const saved = await api('save', editing)
   if (['full','lora'].includes(kind) && (selected === 0 || loadedCombo?.id === editing.key)) loadedCombo = {id:saved[0],rev:saved[1],kind,data}
   $('modal').close()
@@ -1058,6 +1242,11 @@ function narrow() {
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
   if (op === 'close') return $('modal').close()
+  if (op === 'candidateRefresh') return refreshCandidates(true)
+  if (op === 'candidateFile') return $('candidateFileInput').click()
+  if (op === 'candidateDetail') return showCandidate(key)
+  if (op === 'candidateAccept') return acceptCandidate(key)
+  if (op === 'candidateIgnore' || op === 'candidateDelete') return decideCandidate(key,op==='candidateIgnore'?'ignore':'delete')
   // 单独打开编辑器，保留工作台未提交的参数和当前批次。
   if (op === 'comic') {
     const art = state.art.find((item) => item.id === key)
@@ -1078,7 +1267,7 @@ async function action(op, key) {
   if (op === 'renameCard') return renameCard(key)
   if (op === 'saveAlias' || op === 'clearAlias') return saveAlias(key,op==='clearAlias')
   if (op === 'page') {
-    if (selected === 0) config()
+    if (selected === 0 && spec && fields) config()
     selected = Number(key)
     window.scrollTo(0, 0)
   }
@@ -1318,7 +1507,7 @@ async function action(op, key) {
   }
   if (op === 'explore') {
     await navigator.clipboard.writeText(
-      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，评估 3–5 个候选（证据不足按实际数量），在 Page 追加并核验运行报告（即使 0 候选或阻塞）。不调用 Codex、Windows 或本机浏览器；本机同步由独立授权流程完成。不得生成或发布。',
+      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，按已配置题材群逐群检索，每群目标 3 项（证据不足按实际数量），输出可验证的结构化候选 JSON 和覆盖回执，在 Page 追加并核验运行报告（即使 0 候选或阻塞）。不调用 Codex、Windows 或本机浏览器；本机同步由独立授权流程完成。不得生成或发布。',
     )
     return note('已复制探索请求，粘贴到 Dots 对话执行')
   }
@@ -1350,6 +1539,20 @@ async function action(op, key) {
 // 输入时只改内存，避免重新挂载造成焦点跳动。
 function onInput({ target: el }) {
   const d = el.dataset
+  if (el.id==='candidateFileInput') {
+    const file=el.files?.[0]
+    el.value=''
+    return importCandidateFile(file).catch(e=>note(e.message))
+  }
+  if (el.id?.startsWith('candidate-')) {
+    const key=el.id.slice('candidate-'.length)
+    if(Object.hasOwn(candidateFilters,key)){
+      candidateFilters[key]=el.value
+      candidateViewKey=''
+      $('candidateContent').innerHTML='<p class="sub">正在筛选…</p>'
+      return refreshCandidates(true)
+    }
+  }
   if (d.upload && el.files[0]) {
     fetch('/reference', {
       method: 'POST',
@@ -1620,9 +1823,15 @@ async function start() {
   refreshComfy()
   const preset = latest('setting').find((x) => x.data.name === '默认组合')
   const drafts = readDrafts()
-  if (Object.hasOwn(seeds,drafts.active) && drafts[drafts.active]) await load(drafts.active)
-  else if (preset) await apply(preset.data.binding.join('@'))
-  else await load('Anima')
+  try {
+    if (Object.hasOwn(seeds,drafts.active) && drafts[drafts.active]) await load(drafts.active)
+    else if (preset) await apply(preset.data.binding.join('@'))
+    else await load('Anima')
+  } catch(error) {
+    // 无兼容 ComfyUI 时仍可筛选研究候选，工作台保持无生成状态。
+    render()
+    note('未加载兼容工作流：'+error.message)
+  }
   setInterval(() => {
     if (!document.hidden) {
       sync(true).catch((e) => note(e.message))

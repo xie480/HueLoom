@@ -74,10 +74,10 @@ def check():
                 # Manual discovery must ask for the canonical auditable run, not a silent search.
                 page.click('[data-op="page"][data-key="4"]')
                 page.click('[data-op="explore"]')
-                page.wait_for_function("Boolean(window.__hueloomClipboard)")
+                expect(page.locator("#toast")).to_contain_text("已复制探索请求")
                 exploration = page.evaluate("window.__hueloomClipboard")
                 assert "references/discovery-task.md" in exploration
-                assert "3–5" in exploration and "0 候选" in exploration
+                assert "每群目标 3 项" in exploration and "0 候选" in exploration and "结构化候选 JSON" in exploration
                 assert "不得生成或发布" in exploration and "追加并核验运行报告" in exploration
                 assert "Dots 自有云端浏览器" in exploration and "不调用 Codex、Windows" in exploration
                 assert "截图核验剧情和文案" in exploration

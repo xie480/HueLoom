@@ -136,11 +136,14 @@ def normalized(value):
 
 def normalize_candidate(item):
     fields(item, ("id", "group", "category", "title", "summary", "characters", "direction", "source", "panels"),
-           ("persona", "intent_key"))
+           ("persona", "intent_key", "ip"))
     result = dict(id=ident(item["id"]), group=group(item["group"]), category=category(item["category"]),
                   title=text(item["title"], "原创标题", 160), summary=text(item["summary"], "原创简述", 3000),
                   direction=text(item["direction"], "原创方向", 1200),
                   persona=text(item.get("persona", ""), "代入身份", 160, empty=True))
+    result["ip"] = text(item.get("ip", result["group"]), "实际 IP", 160)
+    if result["group"] == "热门番剧" and result["ip"] == result["group"]:
+        raise ValueError("热门番剧候选必须提供实际番剧 IP")
     if result["category"] == "小剧场" and not result["persona"]:
         raise ValueError("小剧场必须标明用户的第一人称代入身份")
     chars = item["characters"]
@@ -150,10 +153,11 @@ def normalize_candidate(item):
     # 明确的语义键有助于云端在改标题后保持同一方向的身份；否则用标题和方向。
     if "intent_key" in item:
         result["intent_key"] = text(item["intent_key"], "原创意图稳定键", 160)
-    src = fields(item["source"], ("url", "author", "type", "evidence"), ("title",))
+    src = fields(item["source"], ("url", "author", "type", "evidence"), ("title", "published_at"))
     result["source"] = dict(url=public_url(src["url"]), author=text(src["author"], "来源作者", 160),
                             type=text(src["type"], "来源形式", 80), evidence=text(src["evidence"], "证据范围", 3000),
-                            title=text(src.get("title", ""), "原作标题", 200, empty=True))
+                            title=text(src.get("title", ""), "原作标题", 200, empty=True),
+                            published_at=text(src.get("published_at", ""), "原作发布时间", 80, empty=True))
     panels = item["panels"]
     if not isinstance(panels, list) or not 1 <= len(panels) <= 12:
         raise ValueError("需要 1–12 项分镜或画面描述")
@@ -170,7 +174,7 @@ def fingerprint(item):
     key = normalized(intent)
     if not key:
         raise ValueError("原创意图不能为空")
-    return digest([item["group"], item["category"], item["source"]["url"], key])
+    return digest([item["group"], item["ip"], item["category"], item["source"]["url"], key])
 
 
 def normalize_coverage(raw, candidates):
@@ -318,7 +322,7 @@ def act(c, data):
                 or type(binding[1]) is not int or binding[1] < 1):
             raise ValueError("请选择完整组合版本")
         item = json.loads(row["payload"])
-        topic_data = {key: text(raw.get(key, ""), key, 5000, empty=True)
+        topic_data = {key: text(raw.get(key, ""), key, 36000 if key == "summary" else 5000, empty=True)
                       for key in ("summary", "rules", "standard", "series", "history", "preference")}
         topic_data.update(name=safe_name(text(raw["name"], "题材名称", 160)), binding=binding,
                           source=item["source"]["url"], discovery_candidate_id=ident_value)

@@ -172,6 +172,20 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.db.execute("select count(*) from art").fetchone()[0], 0)
         self.assertEqual(self.db.execute("select count(*) from inbox").fetchone()[0], 0)
 
+    def test_all_groups_full_daily_target_and_concrete_anime(self):
+        coverage = [dict(group=g, attempted=True, status="completed", note="合成回执") for g in discovery.GROUPS]
+        items = []
+        for index, group in enumerate(discovery.GROUPS):
+            for slot in range(3):
+                item = candidate(f"group-{index}-{slot}", group=group, title=f"合成不同方向 {index}-{slot}")
+                if group == "热门番剧":
+                    item["ip"] = "合成番剧名称"
+                items.append(item)
+        self.assertEqual(self.imp(bundle(items, coverage=coverage))["imported"], 36)
+        self.assertEqual(self.listing()["counts"]["pending"], 36)
+        with self.assertRaises(ValueError):
+            self.imp(bundle([candidate("new-anime", group="热门番剧")], "missing-ip", "2026-12-28"))
+
     def test_filter_group_category_and_date(self):
         self.imp(bundle([candidate(), candidate("2", group="Nikke", category="精美插画")]))
         self.assertEqual(len(self.listing(group="Nikke", category="精美插画")["candidates"]), 1)
