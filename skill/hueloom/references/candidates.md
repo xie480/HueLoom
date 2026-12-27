@@ -82,3 +82,14 @@ python -B skill/hueloom/scripts/loom.py candidate-list '{"date":"2026-12-27","st
 ## 页面验收
 
 「探索与任务」含独立收件箱、日期/IP 群/创作类别/状态筛选、覆盖明细、来源作者类型与原作链接、第一人称代入和原创分镜详情，以及明确忽略/删除/绑定组合转正式题材流程。保持原有主题和导航，ComfyUI 未配置也可读取候选；已确认题材的实际生图仍须进入工作台并明确确认生成。
+
+## 无需启动服务的本地交接
+
+若绘序未启动，Windows 可以使用现有运行环境从仓库根目录直接调用：
+
+```powershell
+& "D:\AIStudio\HueLoom\runtime\Scripts\python.exe" -B candidate_sync.py --db "D:\AIStudio\HueLoom\studio.sqlite" import --file "D:\path\approved-run.json"
+& "D:\AIStudio\HueLoom\runtime\Scripts\python.exe" -B candidate_sync.py --db "D:\AIStudio\HueLoom\studio.sqlite" list --date 2026-12-27 --status all
+```
+
+按实际部署替换路径。必须明确指定用户授权且已初始化的绘序 SQLite 数据库；文件缺失或不是绘序数据库时直接失败，不创建替代数据库。不启动 server、worker 或 ComfyUI，不调用原有初始化，不修改其它业务表；事务和校验均复用候选收件箱。输出 JSON 结构与在线入口相同，退出码 0 表示成功，非 0 表示失败（保留原始运行包以重试）。list 可选 --group、--category、--date、--status。仅支持 import、list，不支持自动确认、删除或忽略；这些操作仍由用户通过原界面执行。首次 import/list 可以创建仅属于候选收件箱的表及索引。备份报告本身仍不是业务导入。
