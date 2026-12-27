@@ -23,6 +23,7 @@ from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch
 from workflow import SEEDS, STUDIO, catalog
+import discovery
 from comfy_connection import health as comfy_health, recover as comfy_recover
 
 PORT = 8177
@@ -178,6 +179,12 @@ def command(c, op, data):
         return save(c, **data)
     if op == "sync":
         return sync_cloud(c, data)
+    if op == "candidate-import":
+        return discovery.import_candidates(c, data)
+    if op == "candidate-list":
+        return discovery.list_candidates(c, data)
+    if op == "candidate-action":
+        return discovery.act(c, data)
     if op == "plan":
         return batch(c, data)
     if op == "generate":

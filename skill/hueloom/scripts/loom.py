@@ -27,7 +27,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "op",
-        choices="open sync state progress assets catalog scan record save plan task job upscale decide folder backup edited handoff check".split(),
+        choices="open sync candidate-import candidate-list candidate-action state progress assets catalog scan record save plan task job upscale decide folder backup edited handoff check".split(),
     )
     parser.add_argument("data", nargs="?", default="{}")
     parser.add_argument("--file", type=Path)

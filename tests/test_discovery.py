@@ -1,0 +1,201 @@
+"""候选导入、去重、删除墓碑和原子确认回归；全部使用合成数据和隔离库。"""
+import copy
+import os
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import discovery
+import server
+import studio
+
+
+def candidate(ident="candidate-01", group="明日方舟", category="小剧场", title="合成题材·雨后的约定",
+              url="https://example.org/works/01?utm_source=synthetic"):
+    return dict(id=ident, group=group, category=category, title=title, summary="合成测试简述",
+                characters=["测试角色"], persona="博士" if category == "小剧场" else "",
+                direction="合成原创意图",
+                source=dict(url=url, author="合成作者", type="图文", evidence="测试：1–2/2，非真实检索"),
+                panels=[dict(visual="雨后的测试画面，暖色室内光", caption="合成配文")])
+
+
+def bundle(items=(), run_id="test-run-1", date="2026-12-27", coverage=None):
+    return dict(schema_version=1, run_id=run_id, date=date, candidates=list(items),
+                coverage=[] if coverage is None else coverage)
+
+
+class DiscoveryTests(unittest.TestCase):
+    def setUp(self):
+        self.db = sqlite3.connect(":memory:")
+        self.db.row_factory = sqlite3.Row
+        self.addCleanup(self.db.close)
+        self.db.executescript("""
+        create table records(id text, rev integer, kind text, data text,
+            stamp text, primary key(id, rev));
+        create table jobs(id text primary key);
+        create table art(id text primary key);
+        create table inbox(id text primary key, result text, payload text);
+        """)
+        self.db.execute("insert into records values('combo',1,'full','{\"name\":\"Synthetic combo\"}','test')")
+        self.db.commit()
+
+    def run_tx(self, fn, data):
+        with self.db:
+            self.db.execute("begin immediate")
+            return fn(self.db, data)
+
+    def imp(self, payload):
+        return self.run_tx(discovery.import_candidates, payload)
+
+    def listing(self, **payload):
+        return self.run_tx(discovery.list_candidates, payload)
+
+    def action(self, **payload):
+        return self.run_tx(discovery.act, payload)
+
+    def test_exact_replay_and_run_conflict(self):
+        p = bundle([candidate()])
+        first = self.imp(p)
+        self.assertEqual((first["imported"], first["replay"]), (1, False))
+        replay = self.imp(dict(reversed(list(p.items()))))
+        self.assertTrue(replay["replay"])
+        self.assertEqual(replay["added_ids"], first["added_ids"])
+        changed = copy.deepcopy(p)
+        changed["candidates"][0]["summary"] = "不同"
+        with self.assertRaises(ValueError):
+            self.imp(changed)
+        self.assertEqual(self.listing()["counts"]["pending"], 1)
+        self.assertEqual(len(self.listing()["runs"]), 1)
+
+    def test_cross_day_source_normalization_and_distinct_intent(self):
+        one = candidate()
+        self.imp(bundle([one]))
+        duplicate = candidate("another-id", url="https://EXAMPLE.ORG/works/01/#tracking")
+        different = candidate("another-idea", title="合成题材·新的原创意图", url=duplicate["source"]["url"])
+        report = self.imp(bundle([duplicate, different], "test-run-2", "2026-12-28"))
+        self.assertEqual((report["imported"], report["duplicates"]), (1, 1))
+        self.assertEqual(report["duplicate_items"][0]["existing_id"], one["id"])
+        self.assertEqual(self.listing()["candidates"][0]["id"], different["id"])
+        self.assertEqual(self.listing(date="2026-12-27")["candidates"][0]["id"], one["id"])
+
+    def test_intent_key_survives_title_change(self):
+        one = dict(candidate(), intent_key="scene:rain-and-promise")
+        self.imp(bundle([one]))
+        other = dict(candidate("different-id", title="改名", url="https://example.org/works/01"), intent_key=one["intent_key"])
+        self.assertEqual(self.imp(bundle([other], "later", "2026-12-28"))["duplicates"], 1)
+
+    def test_delete_ignore_no_reappearance(self):
+        self.imp(bundle([candidate(), candidate("candidate-02", title="第二个方向")]))
+        for ident, action, status in [("candidate-01", "delete", "deleted"), ("candidate-02", "ignore", "ignored")]:
+            result = self.action(id=ident, action=action, confirmed=True)
+            self.assertEqual(result["status"], status)
+            self.assertEqual(self.action(id=ident, action=action, confirmed=True), result)
+        self.assertEqual(self.listing()["candidates"], [])
+        hidden = self.listing(status="all")["candidates"]
+        self.assertEqual([r["status"] for r in hidden], ["deleted", "ignored"])
+        self.assertEqual(hidden[0]["data"], {})
+        again = self.imp(bundle([candidate("new-id"), candidate("new-id-2", title="第二个方向")], "new-day", "2026-12-28"))
+        self.assertEqual((again["imported"], again["duplicates"]), (0, 2))
+        self.assertEqual({x["status"] for x in again["duplicate_items"]}, {"deleted", "ignored"})
+        self.assertEqual(self.listing()["candidates"], [])
+        with self.assertRaises(ValueError):
+            self.action(id="candidate-01", action="confirm", confirmed=True, topic=dict(name="不复活", binding=["combo", 1]))
+
+    def test_coverage_and_zero_candidates(self):
+        complete = [dict(group=g, attempted=True, status="completed", note="合成覆盖，无候选") for g in discovery.GROUPS]
+        receipt = self.imp(bundle([], coverage=complete))
+        self.assertEqual(receipt["coverage_status"], "completed")
+        self.assertEqual(receipt["received"], 0)
+        self.assertEqual(self.listing()["dates"], ["2026-12-27"])
+        partial = self.imp(bundle([], "limited", "2026-12-28", coverage=[
+            dict(group="明日方舟", attempted=True, status="limited", note="合成访问限制")]))
+        self.assertEqual(partial["coverage_status"], "limited")
+        self.assertEqual(len(partial["coverage"]), 12)
+        self.assertEqual(partial["coverage"][1]["status"], "unreported")
+
+    def test_atomic_failed_import(self):
+        self.imp(bundle([]))
+        invalid = candidate("bad", url="javascript:alert(1)")
+        with self.assertRaises(ValueError):
+            self.imp(bundle([candidate(), invalid], "bad-run"))
+        self.assertEqual(self.listing()["counts"]["pending"], 0)
+        self.assertEqual(len(self.listing()["runs"]), 1)
+        self.imp(bundle([candidate()], "good-run"))
+        # Reusing a stable id with other intent rolls back earlier writes in the same packet.
+        conflict = candidate(title="不一样的意图")
+        with self.assertRaises(ValueError):
+            self.imp(bundle([candidate("new-in-packet", title="前置合法"), conflict], "collision"))
+        self.assertEqual(self.listing()["counts"]["pending"], 1)
+
+    def test_caps_and_invalid_fields(self):
+        self.imp(bundle([]))
+        invalid = [
+            dict(candidate(), persona=""), dict(candidate(), token="secret"),
+            dict(candidate(), source=dict(url="https://user:pass@example.org/private", author="x", type="图文", evidence="x")),
+            dict(candidate(), source=dict(url="https://127.0.0.1/test", author="x", type="图文", evidence="x")),
+            dict(candidate(), group="未知"), dict(candidate(), panels=[]),
+        ]
+        for item in invalid:
+            with self.subTest(item=item.get("id")):
+                with self.assertRaises(ValueError):
+                    self.imp(bundle([item], "bad"))
+        items = [candidate("x"+str(i), title="不同"+str(i)) for i in range(4)]
+        with self.assertRaises(ValueError):
+            self.imp(bundle(items, "too-many"))
+        self.imp(bundle(items[:3], "first-three"))
+        with self.assertRaises(ValueError):
+            self.imp(bundle(items[3:], "too-many-later"))
+        self.assertEqual(self.listing()["counts"]["pending"], 3)
+
+    def test_confirm_requires_binding_and_user_approval(self):
+        self.imp(bundle([candidate()]))
+        topic = dict(name="合成正式题材", binding=["combo", 1], summary="用户核对后总结")
+        with self.assertRaises(ValueError):
+            self.action(id="candidate-01", action="confirm", confirmed=False, topic=topic)
+        with self.assertRaises(ValueError):
+            self.action(id="candidate-01", action="confirm", confirmed=True,
+                        topic=dict(topic, binding=["missing", 1]))
+        self.assertEqual(self.listing()["counts"]["pending"], 1)
+        self.assertEqual(self.db.execute("select count(*) from records where kind='topic'").fetchone()[0], 0)
+        result = self.action(id="candidate-01", action="confirm", confirmed=True, topic=topic)
+        self.assertEqual(result["status"], "confirmed")
+        saved = studio.record(self.db, *result["topic"])
+        self.assertEqual(saved["data"]["discovery_candidate_id"], "candidate-01")
+        self.assertEqual(saved["data"]["source"], "https://example.org/works/01")
+        self.assertEqual(self.action(id="candidate-01", action="confirm", confirmed=True, topic=topic), result)
+        self.assertEqual(self.db.execute("select count(*) from records where kind='topic'").fetchone()[0], 1)
+        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("select count(*) from art").fetchone()[0], 0)
+        self.assertEqual(self.db.execute("select count(*) from inbox").fetchone()[0], 0)
+
+    def test_filter_group_category_and_date(self):
+        self.imp(bundle([candidate(), candidate("2", group="Nikke", category="精美插画")]))
+        self.assertEqual(len(self.listing(group="Nikke", category="精美插画")["candidates"]), 1)
+        self.assertEqual(self.listing(group="明日方舟", category="精美插画")["candidates"], [])
+        self.assertEqual(self.listing(date="2000-01-01")["candidates"], [])
+
+    def test_real_loopback_api_isolated(self):
+        # Only a synthetic SQLite database inside the explicitly selected test root.
+        sandbox = Path(os.getenv("HUE_TEST_ROOT", r"D:\Codex\HueLoom	emp" if Path(r"D:\Codex").exists() else str(Path(tempfile.gettempdir()) / "HueLoom-test"))).resolve()
+        sandbox.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=sandbox) as folder:
+            root = Path(folder)
+            with (patch.object(studio,"HOME",root), patch.object(studio,"DATABASE",root/"synthetic.sqlite"),
+                  patch.object(studio,"WORKS",root/"works")):
+                studio.init(import_combos=False)
+                client = TestClient(server.app, base_url="http://"+server.HOST)
+                headers = {"X-HueLoom":"local"}
+                p = bundle([candidate()])
+                self.assertEqual(client.post("/api/candidate-import",json=p).status_code,403)
+                result = client.post("/api/candidate-import",json=p,headers=headers)
+                self.assertEqual(result.status_code,200,result.text)
+                self.assertEqual(result.json()["imported"],1)
+                self.assertEqual(client.post("/api/candidate-list",json={},headers=headers).json()["counts"]["pending"],1)
+                self.assertEqual(client.post("/api/candidate-action",json={"id":"candidate-01","action":"delete","confirmed":True},headers=headers).status_code,200)
+                self.assertTrue(client.post("/api/candidate-import",json=p,headers=headers).json()["replay"])
+                self.assertEqual(client.post("/api/candidate-list",json={},headers=headers).json()["candidates"],[])
+                self.assertEqual(client.post("/api/state",json={},headers=headers).json()["jobs"],[])
