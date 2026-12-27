@@ -1,4 +1,4 @@
-import { library, groups, fonts, effects, draw, preset } from './comic-art.js'
+import { library, groups, fonts, effects, draw, preset, thumbnail, sample } from './comic-art.js'
 import { openBook, save, read, prepare, png, uid } from './comic-store.js'
 // 按编辑器控件 ID 取得 DOM 节点。
 const $ = (id) => document.getElementById(id)
@@ -468,17 +468,9 @@ function catalog() {
     if (item.asset) {
       const img = new Image(54, 48)
       img.src = item.thumb
-      add.prepend(img, document.createElement('br'))
+      add.prepend(img)
     } else {
-      const icon = document.createElement('canvas')
-      icon.width = 168
-      icon.height = 150
-      const c = icon.getContext('2d')
-      const k = Math.min(136 / item.w, (item.tail ? 84 : 112) / item.h)
-      c.translate(84, item.tail ? 68 : 80)
-      c.scale(k, k)
-      draw(c, { ...item, x: 0, y: 0 })
-      add.prepend(icon)
+      add.prepend(thumbnail(item))
     }
     const marked = book.stars.includes(key)
     const star = button(tile, marked ? '★' : '☆', () => {
@@ -510,6 +502,18 @@ canvas.ondrop = (e) => {
 }
 
 // 属性输入实时预览，一次连续输入合并为一个撤销步骤。
+const sliderLimits = {
+  size: 240, gap: 48, textLine: 40, line: 48, opacity: 100, angle: 180,
+  count: 90, shadow: 60,
+}
+
+// 同步右栏所有已展开的试样，保持文本输入焦点和撤销粒度。
+function previewText() {
+  for (const canvas of $('props').querySelectorAll('canvas'))
+    canvas.redraw()
+}
+
+// 创建图层属性输入，常用值用滑块，精确值仍允许直接输入。
 function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
   const wrap = document.createElement('label')
   wrap.textContent = label
@@ -521,11 +525,27 @@ function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
     input.maxLength = 2000
   } else input.type = type
   input.setAttribute('aria-label', label)
-  input.value = layer[key]
+  input.value = key === 'shadow' ? layer.shadow ?? 15 : layer[key]
   if (type === 'number') {
     input.min = min
     input.max = max
     input.step = 'any'
+  }
+  let slider
+  if (key in sliderLimits) {
+    slider = document.createElement('input')
+    slider.type = 'range'
+    slider.min = key === 'angle' ? -180 : min
+    slider.max = sliderLimits[key]
+    slider.value = input.value
+    slider.setAttribute('aria-label', label + '滑块')
+    wrap.className = 'wide adjust'
+    wrap.append(slider)
+    slider.oninput = () => {
+      input.value = slider.value
+      input.oninput()
+    }
+    slider.onchange = () => input.onchange()
   }
   let started = false
   input.oninput = () => {
@@ -533,6 +553,8 @@ function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
     if (!started) record()
     started = true
     layer[key] = type === 'number' ? input.valueAsNumber : input.value
+    if (slider) slider.value = layer[key]
+    previewText()
     persist()
     paint()
     renderLayers()
@@ -544,38 +566,58 @@ function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
   wrap.append(input)
   $('props').append(wrap)
 }
-// 以紧凑按钮组替代原生下拉列表。
+// 选项试样和实际应用共用同一组字效联动规则。
+function applyStyle(l, key, value) {
+  l[key] = value
+  if (key !== 'effect') return
+  if (value === '竖排') l.vertical = true
+  if (value === '手写') l.font = 'KaiTi'
+  if (['空心', '双描边', '描边'].includes(value)) {
+    const border = ['气泡', '旁白'].includes(l.group) ? 'textLine' : 'line'
+    l[border] = Math.max(l[border], l.size * 0.09)
+    if (border === 'textLine' && l.textStroke === l.fill) l.textStroke = l.color
+  }
+}
+
+// 生成可折叠的字体、字重或效果选择器，仅在展开时绘制候选项。
 function options(l, key, label, values) {
   const section = document.createElement('details')
   const title = document.createElement('summary')
-  title.textContent = label + '　' + l[key]
+  const current = l[key] ?? (l.effect === '手写' ? 500 : 900)
+  title.textContent = label + '　' + current
   const row = document.createElement('div')
-  row.className = 'choices'
-  for (const value of values)
-    button(
-      row,
-      value,
-      () =>
-        change(() => {
-          l[key] = value
-          if (key === 'effect') {
-            if (value === '竖排') l.vertical = true
-            if (value === '手写') l.font = 'KaiTi'
-            if (['空心', '双描边', '描边'].includes(value)) {
-              const border = ['气泡', '旁白'].includes(l.group)
-                ? 'textLine'
-                : 'line'
-              l[border] = Math.max(l[border], l.size * 0.09)
-              if (border === 'textLine' && l.textStroke === l.fill)
-                l.textStroke = l.color
-            }
-          }
-        }),
-      l[key] === value,
-    )
+  row.className = 'choices samples'
+  for (const value of values) {
+    const option = button(row, String(value), () => change(() => applyStyle(l, key, value)), current === value)
+    const canvas = document.createElement('canvas')
+    canvas.redraw = () => {
+      if (!section.open) return
+      const example = { ...l }
+      applyStyle(example, key, value)
+      sample(canvas, example)
+    }
+    option.append(canvas)
+  }
+  section.ontoggle = previewText
   section.append(title, row)
   $('props').append(section)
 }
+
+// 将同组字段移入原生折叠控件，切换图层后默认收起。
+function advanced(label, build) {
+  const parent = $('props')
+  const start = parent.children.length
+  build()
+  const section = document.createElement('details')
+  const title = document.createElement('summary')
+  title.textContent = label
+  const fields = document.createElement('div')
+  fields.className = 'advanced'
+  fields.append(...Array.from(parent.children).slice(start))
+  section.append(title, fields)
+  parent.append(section)
+}
+
 // 选择单层时显示其适用参数，锁定层只允许解锁或切换可见性。
 function inspect() {
   const parent = $('props')
@@ -595,6 +637,12 @@ function inspect() {
   } else {
     if ('text' in l) {
       field(l, 'text', '台词', 'textarea')
+      const live = document.createElement('canvas')
+      live.className = 'wide specimen'
+      live.setAttribute('aria-label', '文字效果预览')
+      live.redraw = () => sample(live, l)
+      parent.append(live)
+      live.redraw()
       const row = document.createElement('div')
       row.className = 'wide choices'
       button(
@@ -622,22 +670,28 @@ function inspect() {
         )
       parent.append(row)
       field(l, 'size', '字号', 'number', 1, 2048)
-      field(l, 'gap', '字距', 'number', 0, 512)
-      field(l, 'color', '字色', 'color')
-      field(l, 'fill', '填充', 'color')
       options(l, 'font', '字体', fonts)
+      options(l, 'weight', '字重', [300, 400, 500, 700, 900])
       options(l, 'effect', '字效', effects)
-      if (['气泡', '旁白'].includes(l.group)) {
-        field(l, 'textLine', '字描边', 'number', 0, 256)
-        field(l, 'textStroke', '描边色', 'color')
+      field(l, 'color', '字色', 'color')
+      const boxed = ['气泡', '旁白'].includes(l.group)
+      if (boxed || l.effect === '渐变') field(l, 'fill', '填充', 'color')
+      if (['阴影', '发光'].includes(l.effect)) {
+        field(l, 'shadow', '模糊 %', 'number', 0, 60)
       }
+      advanced('字距与描边', () => {
+        field(l, 'gap', '字距', 'number', 0, 512)
+        field(l, boxed ? 'textLine' : 'line', '字描边', 'number', 0, 256)
+        field(l, boxed ? 'textStroke' : 'stroke', '描边色', 'color')
+      })
     }
-    if (!l.asset) {
-      if (l.group === '情绪' && !l.text) field(l, 'fill', '填充', 'color')
+    if (!l.asset && (!('text' in l) || ['气泡', '旁白'].includes(l.group))) {
+      if (l.group === '情绪') field(l, 'fill', '填充', 'color')
       field(l, 'stroke', '线色', 'color')
       field(l, 'line', '线宽', 'number', 0, 512)
     }
-    if (l.count) field(l, 'count', '密度', 'number', 2, 90)
+    if (l.count && !['取景框', '漫画边框', '边缘暗角'].includes(l.name))
+      field(l, 'count', '密度', 'number', 2, 90)
     if (l.group === '气泡') {
       const tail = button(parent, l.tail ? '隐藏尾巴' : '显示尾巴', () =>
         change(() => {
@@ -651,11 +705,13 @@ function inspect() {
       }
     }
     field(l, 'opacity', '透明度 %', 'number', 0, 100)
-    field(l, 'angle', '旋转 °')
-    field(l, 'w', '宽', 'number', 1)
-    field(l, 'h', '高', 'number', 1)
-    field(l, 'x', 'X')
-    field(l, 'y', 'Y')
+    advanced('位置、尺寸与旋转', () => {
+      field(l, 'angle', '旋转 °')
+      field(l, 'w', '宽', 'number', 1)
+      field(l, 'h', '高', 'number', 1)
+      field(l, 'x', 'X')
+      field(l, 'y', 'Y')
+    })
   }
   renderLayers()
 }

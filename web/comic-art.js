@@ -418,7 +418,8 @@ function lettering(c, l) {
   const width = (v ? l.h : l.w) * pad,
     height = (v ? l.w : l.h) * pad
   c.font =
-    (e === '手写' ? 'italic 500 ' : '900 ') +
+    (e === '手写' ? 'italic ' : '') +
+    (l.weight ?? (e === '手写' ? 500 : 900)) + ' ' +
     s +
     'px "' +
     l.font +
@@ -490,7 +491,7 @@ function lettering(c, l) {
       if (e === '发光' || e === '阴影') {
         c.shadowColor = e === '发光' ? color : '#35253199'
         const transform = c.getTransform()
-        c.shadowBlur = s * 0.15 * Math.hypot(transform.a, transform.b)
+        c.shadowBlur = s * ((l.shadow ?? 15) / 100) * Math.hypot(transform.a, transform.b)
         if (e === '阴影') c.shadowOffsetY = c.shadowBlur * 0.7
       }
       const border = boxed ? l.textLine : l.line
@@ -554,4 +555,58 @@ export function draw(c, l, bitmap) {
     lettering(c, l)
   }
   c.restore()
+}
+
+// 在留白缓冲区测量实际着色像素，涵盖偏心路径、气泡尾尖和旋转文字。
+// 只缩放预览副本，画布与导出继续使用原始坐标。
+export function thumbnail(item) {
+  const side = 456
+  const buffer = document.createElement('canvas')
+  buffer.width = buffer.height = side
+  const c = buffer.getContext('2d', { willReadFrequently: true })
+  const span = Math.max(item.w, item.h,
+    item.tail ? Math.abs(item.tx * item.w) : 0,
+    item.tail ? Math.abs(item.ty * item.h) : 0)
+  const scale = side * 0.4 / span
+  c.translate(side / 2, side / 2)
+  c.scale(scale, scale)
+  draw(c, { ...item, x: 0, y: 0 })
+  const pixels = c.getImageData(0, 0, side, side).data
+  let left = side, top = side, right = -1, bottom = -1
+  for (let i = 3; i < pixels.length; i += 4) {
+    if (!pixels[i]) continue
+    const pixel = i >> 2
+    const x = pixel % side
+    const y = Math.floor(pixel / side)
+    left = Math.min(x, left)
+    right = Math.max(x, right)
+    top = Math.min(y, top)
+    bottom = y
+  }
+  const icon = document.createElement('canvas')
+  icon.width = 180
+  icon.height = 128
+  if (right < 0) return icon
+  const width = right - left + 1
+  const height = bottom - top + 1
+  const inset = 10
+  const k = Math.min((icon.width - inset * 2) / width, (icon.height - inset * 2) / height)
+  icon.getContext('2d').drawImage(buffer, left, top, width, height,
+    (icon.width - width * k) / 2, (icon.height - height * k) / 2, width * k, height * k)
+  return icon
+}
+
+// 预览字体、字效和轮廓时复用实际排字器，缩短示例以适配窄栏。
+export function sample(canvas, layer) {
+  const c = canvas.getContext('2d')
+  canvas.width = 480
+  canvas.height = 120
+  c.translate(240, 60)
+  const k = 58 / layer.size
+  c.scale(k, k)
+  c.lineJoin = 'round'
+  lettering(c, {
+    ...layer, w: 440 / k, h: 108 / k, align: 'center',
+    text: Array.from(layer.text.trim() || '绘序 Aa').slice(0, 6).join(''),
+  })
 }

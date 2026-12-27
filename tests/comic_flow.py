@@ -171,12 +171,33 @@ def exercise(page, work, second):
     el("#frames button").last.click()
     expect(el("#dimensions")).to_have_text("900 × 1200")
     previews = set()
+    total = 0
     for group in ["气泡", "文字", "拟声", "情绪", "特效", "旁白"]:
         page.get_by_role("button", name=group, exact=True).click()
         urls = el("#library canvas").evaluate_all("nodes=>nodes.map(n=>n.toDataURL())")
         assert len(set(urls)) >= 10, group
         previews.update(urls)
+        total += len(urls)
+        # 所有非透明像素居中，收藏和标题保留独立空间。
+        assert el("#library canvas").evaluate_all("""nodes => nodes.every(canvas => {
+          const {width:w, height:h} = canvas
+          const data = canvas.getContext('2d').getImageData(0,0,w,h).data
+          let x0=w, x1=-1, y0=h, y1=-1
+          for(let i=3; i<data.length; i+=4) {
+            if(!data[i]) continue
+            const x=(i>>2)%w, y=Math.floor((i>>2)/w)
+            x0=Math.min(x0,x)
+            x1=Math.max(x1,x)
+            y0=Math.min(y0,y)
+            y1=y
+          }
+          const star=canvas.closest('.tile').querySelector('.star')
+          return x1>=0 && Math.min(x0,y0,w-x1-1,h-y1-1)>=7 &&
+            Math.abs(x0+x1+1-w)<=3 && Math.abs(y0+y1+1-h)<=3 &&
+            star.getBoundingClientRect().bottom <= canvas.getBoundingClientRect().top
+        })"""), group
     print("distinct previews", len(previews), flush=True)
+    assert total == 127
     assert len(previews) >= 100
     el("#search").fill("椭圆")
     expect(el(".tile")).to_have_count(1)
