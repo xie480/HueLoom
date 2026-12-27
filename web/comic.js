@@ -470,7 +470,9 @@ function catalog() {
       img.src = item.thumb
       add.prepend(img)
     } else {
-      add.prepend(thumbnail(item))
+      const icon = thumbnail(item)
+      if (item.group === '特效' && item.stroke === '#ffffff') icon.className = 'lightArt'
+      add.prepend(icon)
     }
     const marked = book.stars.includes(key)
     const star = button(tile, marked ? '★' : '☆', () => {
@@ -529,14 +531,15 @@ function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
   if (type === 'number') {
     input.min = min
     input.max = max
-    input.step = 'any'
+    input.step = key === 'count' ? '1' : 'any'
   }
   let slider
   if (key in sliderLimits) {
     slider = document.createElement('input')
     slider.type = 'range'
-    slider.min = key === 'angle' ? -180 : min
-    slider.max = sliderLimits[key]
+    slider.min = key === 'angle' ? Math.min(-180, layer.angle) : min
+    slider.max = Math.max(sliderLimits[key], input.valueAsNumber)
+    slider.step = key === 'count' ? 1 : 0.1
     slider.value = input.value
     slider.setAttribute('aria-label', label + '滑块')
     wrap.className = 'wide adjust'
@@ -553,7 +556,11 @@ function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
     if (!started) record()
     started = true
     layer[key] = type === 'number' ? input.valueAsNumber : input.value
-    if (slider) slider.value = layer[key]
+    if (slider) {
+      slider.min = Math.min(Number(slider.min), layer[key])
+      slider.max = Math.max(Number(slider.max), layer[key])
+      slider.value = layer[key]
+    }
     previewText()
     persist()
     paint()
@@ -1124,6 +1131,7 @@ async function pickGallery() {
   grid.textContent = items.length ? '' : '暂无作品，可从本地导入'
   const order = []
   const status = document.createElement('small')
+  status.id = 'frameOrder'
   status.setAttribute('role', 'status')
   content.append(status)
   const submit = button(content, '导入分镜', async () => {
@@ -1156,9 +1164,14 @@ async function pickGallery() {
       tile.lastChild.textContent = number || ''
     }
     submit.disabled = grid.inert || !order.length
-    status.textContent = order.length
-      ? order.map((a, i) => (i + 1) + ' · ' + (a.title || a.id)).join(' → ')
-      : '点击图片选择，再次点击取消'
+    status.textContent = order.length ? '分镜顺序' : '点击图片选择，再次点击取消'
+    for (const [i, item] of order.entries()) {
+      const image = item.preview.cloneNode()
+      image.alt = item.title || item.id
+      image.title = item.id
+      status.append(String(i + 1), image)
+    }
+    status.scrollLeft = status.scrollWidth
   }
   for (const item of items) {
     const tile = button(grid, item.title || item.id, () => {
@@ -1172,6 +1185,7 @@ async function pickGallery() {
     image.loading = 'lazy'
     image.alt = ''
     image.src = '/media/art/' + encodeURIComponent(item.id) + '?thumb=true'
+    item.preview = image
     tile.prepend(image)
     tile.append(document.createElement('span'))
   }
@@ -1253,12 +1267,27 @@ async function writeFile(handle, blob) {
   await stream.close()
 }
 
+// 独立记录外部文件的最近写入版本，不替换工程底图。
+async function fileVersion(blob) {
+  return { size: blob.size, hash: await fingerprint(blob) }
+}
+
+// 文件写入不属于图层撤销历史，保持各快照版本一致。
+function rememberVersion(id, change) {
+  for (const snapshot of [...book.projects, ...past, ...future]) {
+    const saved = snapshot.frames.find((f) => f.id === id)
+    if (saved) Object.assign(saved, change)
+  }
+  persist()
+}
+
 // 系统文件保存仅使用用户授权的句柄；覆盖时重新核对导入文件。
 async function saveSingle(mode) {
   if (busy) return
   const current = clone(frame)
   const replace = mode === 'replace'
-  if (replace && !confirm('确认覆盖原图「' + current.name + '」？此操作无法通过工程撤销。')) return
+  const target = current.source ? current.source.id : current.name
+  if (replace && !confirm('确认覆盖原图「' + target + '」？此操作无法通过工程撤销。')) return
   $('panel').close()
   busy = true
   try {
@@ -1280,9 +1309,9 @@ async function saveSingle(mode) {
       let blob = pngBlob
       if (replace) {
         const file = await handle.getFile()
-        const original = await read(current.id)
-        if (file.name !== current.name || file.size !== original.size ||
-            await fingerprint(file) !== await fingerprint(original))
+        const version = current.external ?? await fileVersion(await read(current.id))
+        if (file.name !== current.name || file.size !== version.size ||
+            await fingerprint(file) !== version.hash)
           throw Error('所选文件与导入原图不一致，已停止覆盖')
         if (file.type !== 'image/png') {
           const bitmap = await createImageBitmap(blob)
@@ -1294,6 +1323,7 @@ async function saveSingle(mode) {
         }
       }
       await writeFile(handle, blob)
+      if (replace) rememberVersion(current.id, { external: await fileVersion(blob) })
       tell('已保存到 ' + handle.name)
       return
     }
@@ -1303,14 +1333,7 @@ async function saveSingle(mode) {
     })
     const result = await response.json()
     if (!response.ok) throw Error(result.error || '图库保存失败')
-    if (replace) {
-      // 文件写入不属于图层撤销历史，保持各快照版本一致。
-      for (const snapshot of [...book.projects, ...past, ...future]) {
-        const saved = snapshot.frames.find((f) => f.id === current.id)
-        if (saved) saved.source.hash = result.hash
-      }
-      persist()
-    }
+    if (replace) rememberVersion(current.id, { source: { ...source, hash: result.hash } })
     const channel = new BroadcastChannel('hueloom-comic-art')
     channel.postMessage(result.id)
     channel.close()

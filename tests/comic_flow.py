@@ -70,18 +70,18 @@ def check():
         )
         c.execute(
             "insert into jobs values(?,?,?,?,?,?,?)",
-            ("demo", "完成", studio.encode(plan), "", "", "", studio.now()),
+            ("a" * 32, "完成", studio.encode(plan), "", "", "", studio.now()),
         )
         c.execute(
             "insert into art values(?,?,?,?,?,?,?,?)",
             (
                 "synthetic",
-                "demo",
+                "a" * 32,
                 str(original),
                 "保留",
                 original.stat().st_size,
                 "{}",
-                "test",
+                digest.hex(),
                 studio.now(),
             ),
         )
@@ -155,6 +155,8 @@ def check():
                 with Image.open(work / "restart.png") as restored_image:
                     assert restored_image.size == (900, 1200)
                     assert restored_image.getpixel((405, 555))[:3] == (255, 0, 0)
+            with engine.chromium.launch(channel="chrome") as browser:
+                exercise_gallery(browser, work, original, second)
             print("PASS", flush=True)
     finally:
         service.should_exit = True
@@ -332,6 +334,133 @@ def exercise(page, work, second):
     expect(el("#layers")).to_be_visible()
     expect(el(".layer").first).to_contain_text("ok.svg")
     assert page.evaluate("document.documentElement.scrollWidth<=innerWidth")
+
+
+def exercise_gallery(browser, work, original, second):
+    """从首页导航进入空工程，测试多选顺序、文字预览、文件授权和跨页刷新。"""
+    with studio.db() as c:
+        c.execute(
+            "insert into art values(?,?,?,?,?,?,?,?)",
+            ("landscape", "a" * 32, str(second), "保留", second.stat().st_size,
+             "{}", studio.digest(second), studio.now()),
+        )
+        studio.manifest(c, "a" * 32)
+    before = studio.digest(second)
+    context = browser.new_context(viewport={"width": 1366, "height": 850})
+    context.set_default_timeout(6500)
+    context.route("**/api/comfy*", lambda r: r.fulfill(json={"state": "offline"}))
+    home = context.new_page()
+    home.goto("http://" + server.HOST)
+    home.locator('#nav [data-key="2"]').click()
+    with context.expect_page() as opened:
+        home.locator('#nav [data-op="comic"]').click()
+    page = opened.value
+    el = page.locator
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error)))
+    el("#pickGallery").click()
+    tiles = el("#artPicker button")
+    expect(tiles).to_have_count(2)
+    tiles.first.click()
+    tiles.last.click()
+    tiles.first.click()
+    tiles.first.click()
+    expect(tiles.first.locator("span")).to_have_text("2")
+    expect(tiles.last.locator("span")).to_have_text("1")
+    el("#artPicker img").evaluate_all("images=>Promise.all(images.map(i=>i.decode()))")
+    expect(el("#frameOrder img")).to_have_count(2)
+    assert "synthetic" in el("#frameOrder img").first.get_attribute("src")
+    el("#frameOrder img").evaluate_all("images=>Promise.all(images.map(i=>i.decode()))")
+    page.screenshot(path=work / "picker.png")
+    el("#content .primary").click()
+    expect(el("#frames button")).to_have_count(2)
+    expect(el("#dimensions")).to_have_text("1200 × 800")
+    el("#frames button").first.click()
+    expect(el("#dimensions")).to_have_text("900 × 1200")
+    el("#frames button").last.click()
+    expect(el("#dimensions")).to_have_text("1200 × 800")
+    el(".tile button").first.click()
+    el("#props textarea").fill("夏天 Aa")
+    el("#props summary").filter(has_text="字体").click()
+    samples = el("#props details[open] canvas")
+    expect(samples).to_have_count(10)
+    expect(samples.first).to_have_attribute("width", "480")
+    assert len(set(samples.evaluate_all("nodes=>nodes.map(n=>n.toDataURL())"))) > 1
+    page.screenshot(path=work / "fonts.png")
+    el("#props").get_by_text("KaiTi", exact=True).click()
+    el("#props summary").filter(has_text="字重").click()
+    el("#props").get_by_text("400", exact=True).click()
+    el("#props summary").filter(has_text="字效").click()
+    el("#props").get_by_text("阴影", exact=True).click()
+    sample = el(".specimen")
+    previous = sample.evaluate("n=>n.toDataURL()")
+    page.get_by_label("模糊 %滑块").fill("38")
+    expect(page.get_by_label("模糊 %", exact=True)).to_have_value("38")
+    assert previous != sample.evaluate("n=>n.toDataURL()")
+    el("#props summary").filter(has_text="字距与描边").click()
+    page.get_by_label("字描边", exact=True).fill("5")
+    expect(page.get_by_label("字描边滑块")).to_have_value("5")
+    assert studio.digest(second) == before
+    el("#export").click()
+    el("#content .primary").click()
+    expect(el("#notice")).to_contain_text("已另存")
+    expect(home.locator("#artGrid .art-card")).to_have_count(3)
+    assert studio.digest(second) == before
+    el("#export").click()
+    page.once("dialog", lambda dialog: dialog.dismiss())
+    el("#content .danger").click()
+    expect(el("#panel")).to_be_visible()
+    assert studio.digest(second) == before
+    page.once("dialog", lambda dialog: dialog.accept())
+    el("#content .danger").click()
+    expect(el("#notice")).to_contain_text("已覆盖")
+    after = studio.digest(second)
+    assert after != before
+    expect(home.locator('img[src*="landscape"]')).to_have_attribute(
+        "src", "/media/art/landscape?thumb=true&v=" + after
+    )
+    page.get_by_role("button", name="特效", exact=True).click()
+    el(".tile button").first.click()
+    expect(el("#props textarea")).to_have_count(0)
+    expect(page.get_by_label("密度滑块")).to_be_visible()
+    el("#files").set_input_files(original)
+    expect(el("#frames button")).to_have_count(3)
+    el(".tile button").first.click()
+    # 仅替换系统选择器，写入浏览器隔离文件系统内的真实句柄。
+    page.evaluate("""async () => {
+      const dir = await navigator.storage.getDirectory()
+      window.showSaveFilePicker = () => dir.getFileHandle('copy.png', {create:true})
+      const handle = await dir.getFileHandle('synthetic.png', {create:true})
+      const stream = await handle.createWritable()
+      await stream.write(await (await fetch('/media/art/synthetic')).blob())
+      await stream.close()
+      window.showOpenFilePicker = async () => [handle]
+    }""")
+    el("#export").click()
+    el("#content").get_by_text("另存为 PNG…").click()
+    expect(el("#notice")).to_contain_text("已保存到 copy.png")
+    el("#export").click()
+    page.once("dialog", lambda dialog: dialog.accept())
+    el("#content .danger").click()
+    expect(el("#notice")).to_contain_text("已保存到 synthetic.png")
+    assert page.evaluate("""async () => {
+      const dir = await navigator.storage.getDirectory()
+      const sizes = []
+      for(const name of ['copy.png','synthetic.png']){
+        const file = await (await dir.getFileHandle(name)).getFile()
+        sizes.push(file.size)
+      }
+      return sizes[0] > 0 && sizes[0] === sizes[1]
+    }""")
+    page.set_viewport_size({"width": 390, "height": 844})
+    page.emulate_media(reduced_motion="reduce")
+    el("#gallery").click()
+    expect(tiles).to_have_count(3)
+    tiles.last.click()
+    el("#panel img").evaluate_all("images=>Promise.all(images.map(i=>i.decode()))")
+    page.screenshot(path=work / "picker-mobile.png")
+    assert el("#panel").evaluate("n=>n.scrollWidth<=n.clientWidth")
+    assert not errors, errors
 
 
 if __name__ == "__main__":

@@ -530,3 +530,21 @@
   width: 100%;
   font-variant-numeric: tabular-nums;
 }
+
+.tile .lightArt {
+  background: #776e61;
+}
+#frameOrder {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+  min-height: 44px;
+}
+#frameOrder img {
+  width: 46px;
+  height: 38px;
+  object-fit: contain;
+  background: #eee8dc;
+  flex: none;
+}
