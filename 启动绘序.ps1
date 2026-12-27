@@ -1,8 +1,8 @@
 ﻿param([switch]$NoBrowser, [switch]$NoComfy)
 $ErrorActionPreference = 'Stop'
-$runtime = 'D:\AIStudio\HueLoom\runtime\Scripts\python.exe'
-$env:PYTHONUTF8 = '1'
-$env:TEMP = $env:TMP = 'D:\Codex\HueLoom\temp'
+. "$PSScriptRoot\runtime-env.ps1"
+$runtime = Join-Path $env:HUE_HOME 'runtime\Scripts\python.exe'
+New-Item -ItemType Directory -Force $env:TEMP | Out-Null
 $address = 'http://127.0.0.1:8177/'
 if (!(Test-Path $runtime)) { throw '请先运行 install.ps1' }
 # 避免重复启动串行任务服务。

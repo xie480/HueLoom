@@ -11,14 +11,18 @@ HOME = Path(os.getenv("HUE_HOME", r"D:\AIStudio\HueLoom"))
 ROOT = Path(os.getenv("COMFY_ROOT", r"E:\AI\ComfyUI_windows_portable\ComfyUI"))
 URL = "http://127.0.0.1:8188"
 FILES = {
-    "Anima": "anima_AIO_comic_v1 (turbo) - LoRA Cards + Refine V2.json",
-    "Krea2": "Krea2_V2.2_Q4_8GB_Refine.json",
+    "Anima": os.getenv("HUE_ANIMA_WORKFLOW", "anima_AIO_comic_v1 (turbo) - LoRA Cards + Refine V2.json"),
+    "Krea2": os.getenv("HUE_KREA2_WORKFLOW", "Krea2_V2.2_Q4_8GB_Refine.json"),
 }
 
 
 def source(name):
     """按工作流名返回只读源文件路径。"""
-    return ROOT / "user/default/workflows" / FILES[name]
+    base = (ROOT / "user/default/workflows").resolve()
+    path = (base / FILES[name]).resolve()
+    if path.parent != base or path.suffix.lower() != ".json":
+        raise ValueError("Workflow must be a JSON filename in the configured workflows directory")
+    return path
 
 
 def digest(path):

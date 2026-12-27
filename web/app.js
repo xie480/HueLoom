@@ -1186,7 +1186,7 @@ async function action(op, key) {
     if (op === 'handoff' && r.data.video)
       return sheet(
         '视频发布确认',
-        '<p>请在本机项目终端核对并执行</p><pre>D:\\AIStudio\\HueLoom\\runtime\\Scripts\\python.exe publish.py ' +
+        '<p>请在本机项目终端核对并执行</p><pre>&amp; "$env:HUE_HOME\\runtime\\Scripts\\python.exe" publish.py ' +
           esc(r.id) +
           ' ' +
           r.rev +
@@ -1341,7 +1341,7 @@ async function action(op, key) {
           '07:00') +
         ' · 北京时间',
       btn('time', '修改探索时间') +
-        '<p>通过 hueloom Skill 同步云端记录，可对话修改时间或立即探索。</p><a target="_blank" href="https://chatgpt.com/space/page_fd18c95ea9b481919a791904a4771189">打开探索与离线任务记录</a>',
+        '<p>通过 hueloom Skill 同步云端记录，可对话修改时间或立即探索。</p><p>请在 Skill 中配置你自己的探索记录页面。</p>',
     )
   await sync()
   render()

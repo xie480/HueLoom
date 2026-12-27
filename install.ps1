@@ -1,8 +1,7 @@
-﻿$ErrorActionPreference = 'Stop'
-$base = 'D:\AIStudio\HueLoom'
-$env:TEMP = $env:TMP = 'D:\Codex\HueLoom\temp'
-$env:UV_CACHE_DIR = 'D:\Codex\HueLoom\cache'
-$env:PYTHONUTF8 = '1'
+﻿param([switch]$SkipScan)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot\runtime-env.ps1"
+$base = $env:HUE_HOME
 $py = "$base\runtime\Scripts\python.exe"
 New-Item -ItemType Directory -Force $env:TEMP,"$base\edits","$base\videos" | Out-Null
 if (!(Test-Path $py)) {
@@ -11,7 +10,11 @@ if (!(Test-Path $py)) {
 }
 uv pip install --python $py -r "$PSScriptRoot\requirements.txt"
 if ($LASTEXITCODE) { throw '安装本机依赖失败' }
-if (!(Test-Path "$base\mapping.json")) {
+if (!$SkipScan -and !(Test-Path "$base\mapping.json")) {
+    if (!(Test-Path (Join-Path $env:COMFY_ROOT 'main.py'))) {
+        Write-Warning 'ComfyUI is not configured. Set COMFY_ROOT and rerun install.ps1, or use -SkipScan for the standalone comic editor.'
+        return
+    }
     & $py -B "$PSScriptRoot\bridge.py"
     if ($LASTEXITCODE) { throw '工作流扫描失败' }
 }

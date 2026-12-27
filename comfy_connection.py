@@ -95,7 +95,9 @@ def port_owners():
 def output_directory():
     """Preserve the configured or last observed output directory, never change it silently."""
     value = os.getenv("HUE_COMFY_OUTPUT_DIR")
-    path = Path(value) if value else OBSERVED_OUTPUT or Path(r"D:\Codex\ComicStudio\output")
+    legacy = Path(r"D:\Codex\ComicStudio\output")
+    default = legacy if legacy.is_dir() else ROOT / "output"
+    path = Path(value) if value else OBSERVED_OUTPUT or default
     if not path.is_absolute() or not path.is_dir():
         raise ValueError("\u8bf7\u6838\u5bf9 HUE_COMFY_OUTPUT_DIR \u6216\u539f ComfyUI \u8f93\u51fa\u76ee\u5f55")
     return path

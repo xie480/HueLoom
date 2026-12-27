@@ -84,7 +84,7 @@ flowchart LR
 - 每张候选图都需要用户作出保留或删除的决定，未验收结果不会被自动清理。删除作品时同步移除图库条目和对应元数据，不保留已删除图片的空卡片。
 - 支持原图对比、独立放大、查看生成参数、固定种子复试及评分备注。
 - 通过 Skill 对明确选定的保留作品发起 Image2 编辑，例如添加气泡、台词或调整画面，编辑结果作为新版本登记，不覆盖原图。
-- 作品默认保存在 `D:\AIStudio\Works\题材\YYYY-MM-DD-标题\`，本机图片不自动上传到聊天。
+- 作品默认保存在 `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`，本机图片不自动上传到聊天。
 
 #### 漫画编辑 · 小剧场排字
 
@@ -132,6 +132,22 @@ flowchart LR
 
 项目复用已有生图资产，不会自动下载模型或替换工作流。HueLoom 的 Python 运行环境独立于 ComfyUI。
 
+> **首次公开发行是技术预览版。** Anima/Krea 2 的适配依赖特定节点布局，本项目不附带这些工作流、模型、LoRA 或自定义节点，不保证任意工作流可用。请自行获取有合法使用权限的兼容工作流和依赖。首次配置后必须通过扫描、目录及卡片核验再生成，节点布局不匹配时不要强制提交。
+
+首次安装可以在 PowerShell 中设置路径（示例请替换为本机合法安装位置）：
+
+```powershell
+$env:COMFY_ROOT = 'C:\AI\ComfyUI_windows_portable\ComfyUI'
+$env:HUE_HOME = Join-Path $env:LOCALAPPDATA 'HueLoom'
+$env:HUE_WORKS = Join-Path $env:HUE_HOME 'works'
+$env:HUE_SCRATCH = Join-Path $env:HUE_HOME 'scratch'
+```
+
+可选变量：`HUE_ANIMA_WORKFLOW`、`HUE_KREA2_WORKFLOW` 为 `COMFY_ROOT/user/default/workflows` 内实际兼容 JSON 文件名；`HUE_SAU` 为独立安装的投稿工具目录。保留同一组环境变量启动和运行命令。现有安装路径存在时兼容原默认值，否则启动脚本默认使用 `%LOCALAPPDATA%\HueLoom`。需要双击 BAT 时，请先在 Windows 环境变量中设置自定义路径并重新打开终端；不会自动改变系统环境变量。
+
+仅需要独立漫画编辑器时可运行 `pwsh -File .\install.ps1 -SkipScan`，然后 `pwsh -File .\启动绘序.ps1 -NoComfy`，在 `http://127.0.0.1:8177/comic.html` 打开，无需 ComfyUI。未配置兼容工作流时，生图功能不可用。
+
+
 ### 1. 安装本机工作台
 
 在项目根目录打开 PowerShell：
@@ -157,7 +173,7 @@ Windows 用户可直接双击 `启动绘序.bat`，不需要修改 `.ps1` 文件
 pwsh -File .\install-skills.ps1
 ```
 
-首次安装 Skill 前需准备发布插件依赖，详见下方「平台依赖」。脚本不会覆盖同名的已有 Skill。
+投稿插件为可选依赖，详见下方「平台依赖」。脚本不会覆盖同名的已有 Skill；未安装投稿工具仍可安装绘序 Skill。
 
 安装后在新会话中使用 `$hueloom`，即可通过自然语言管理绘序。例如：
 
@@ -276,6 +292,10 @@ $py = 'D:\AIStudio\HueLoom\runtime\Scripts\python.exe'
 - 投稿超时：先核实平台作品列表及审核记录，禁止盲目重发。
 
 </details>
+
+## 许可证
+
+项目原创代码及文档采用 MIT（[LICENSE](LICENSE)）；外部依赖、工作流、模型、第三方作品与项目标识不因此获得额外授权。详见 [第三方声明](THIRD_PARTY_NOTICES.md)。
 
 ---
 

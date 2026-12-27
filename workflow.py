@@ -13,7 +13,10 @@ import requests
 from bridge import HOME, ROOT, URL, digest, source
 
 sys.path.append(str(ROOT / "custom_nodes/ComfyUI-EasyUseAnima"))
-from easyuse_anima.prompt.advanced import _build_advanced_prompts
+def _build_advanced_prompts(*args):
+    # Only the Anima path requires the user-installed custom node.
+    from easyuse_anima.prompt.advanced import _build_advanced_prompts as build
+    return build(*args)
 
 # 键来自 checkpoint_cards.js，值是展开子图后的实际 API 输入。
 PROFILE = {
