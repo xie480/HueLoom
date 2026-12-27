@@ -194,7 +194,7 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_real_loopback_api_isolated(self):
         # Only a synthetic SQLite database inside the explicitly selected test root.
-        sandbox = Path(os.getenv("HUE_TEST_ROOT", r"D:\Codex\HueLoom	emp" if Path(r"D:\Codex").exists() else str(Path(tempfile.gettempdir()) / "HueLoom-test"))).resolve()
+        sandbox = Path(os.getenv("HUE_TEST_ROOT", str(Path("D:/Codex/HueLoom/temp") if Path("D:/Codex").exists() else Path(tempfile.gettempdir()) / "HueLoom-test"))).resolve()
         sandbox.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=sandbox) as folder:
             root = Path(folder)
