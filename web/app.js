@@ -730,7 +730,7 @@ function gallery(items = state.art, compact = false) {
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true"></a>
     <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
-    ${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
+    ${btn('comic', '漫画编辑', id)}${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
       })
@@ -844,7 +844,7 @@ function render() {
       (p, i) =>
         `<button data-op="page" data-key="${i}" class="${selected === i ? 'active' : ''}"><small>0${i + 1}</small>${p}</button>`,
     )
-    .join('')
+    .join('') + '<button data-op="comic"><small>06</small>漫画编辑</button>'
   const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
   const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
   if (selected === 0) $('main').innerHTML = desk()
@@ -1058,6 +1058,13 @@ function narrow() {
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
   if (op === 'close') return $('modal').close()
+  // 单独打开编辑器，保留工作台未提交的参数和当前批次。
+  if (op === 'comic') {
+    const art = state.art.find((item) => item.id === key)
+    const plan = art && state.jobs.find((job) => job.id === art.job)?.plan
+    const query = art ? new URLSearchParams({ art: key, title: plan?.title || '自由创作' }) : ''
+    return window.open('/comic.html#' + query, 'HueLoomComic')
+  }
   if (op === 'checkComfy') return refreshComfy()
   if (op === 'recoverComfy') {
     if (!comfyStatus?.can_restart) return refreshComfy()

@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>漫画编辑 · 绘序</title>
+    <link rel="icon" href="/favicon.svg" />
+    <link rel="stylesheet" href="/style.css" />
+    <link rel="stylesheet" href="/comic.css" />
+    <script type="module" src="/comic.js"></script>
+  </head>
+  <body class="comic">
+    <div class="tools">
+      <a href="/" id="back" title="返回绘序"
+        ><img src="/favicon.svg" width="32" alt="" /><strong>HueLoom</strong>
+        绘序</a
+      >
+      <b>漫画编辑</b>
+      <button id="projects">工程 ▾</button>
+      <input id="title" aria-label="工程名" maxlength="64" />
+      <small id="saved" role="status">正在读取</small>
+      <button id="undo" title="Ctrl Z">↶ 撤销</button
+      ><button id="redo" title="Ctrl Y">↷ 重做</button>
+      <button id="import">＋ 导入分镜</button
+      ><button id="export">导出本张</button
+      ><button id="batch" class="primary">批量 PNG</button>
+    </div>
+    <div class="workspace">
+      <aside id="left">
+        <div class="row">
+          <b>素材库</b><small id="total"></small
+          ><button id="favorite">☆ 收藏</button
+          ><button id="sticker">＋ 贴图</button>
+        </div>
+        <input
+          type="search"
+          id="search"
+          placeholder="搜索气泡、拟声词、特效…"
+          aria-label="搜索全部素材"
+        />
+        <div id="tabs"></div>
+        <div id="library"></div>
+      </aside>
+      <div id="desk">
+        <div class="row controls">
+          <button id="showLeft" class="mobile">素材</button>
+          <button id="pan" title="按住空格或鼠标中键平移">平移</button>
+          <button id="minus">−</button><small id="zoom"></small
+          ><button id="plus">＋</button><button id="fit">适应</button>
+          <button id="script">剧本</button>
+          <button id="showRight" class="mobile">属性</button>
+        </div>
+        <div id="stage">
+          <canvas id="view" aria-label="漫画分镜画布"></canvas>
+          <div id="empty">
+            <span>绘 序　/　小 剧 场</span>
+            <h1>从第一张分镜开始</h1>
+            <p>选择本地图片，或从作品图库进入漫画编辑</p>
+            <button id="begin" class="primary">＋ 导入分镜</button>
+            <p>PNG · JPEG · WebP　支持多选</p>
+          </div>
+        </div>
+        <div class="row film">
+          <button id="earlier" title="分镜前移">←</button>
+          <div id="frames"></div>
+          <button id="later" title="分镜后移">→</button
+          ><button id="remove" title="移出当前工程，保留原文件">移出</button>
+        </div>
+      </div>
+      <aside id="right">
+        <div class="row">
+          <b>图层属性</b><small id="dimensions"></small
+          ><button id="saveStyle">☆ 存样式</button>
+        </div>
+        <div id="props"></div>
+        <div class="row">
+          <b>图层</b><button id="up">上移</button><button id="down">下移</button
+          ><button id="copy">复制</button><button id="delete">删除</button>
+        </div>
+        <div id="layers"></div>
+        <p class="hint">
+          Shift 多选 · 空格平移 · 滚轮缩放<br />拖四角缩放，上方圆点旋转，蓝点调尾巴
+        </p>
+      </aside>
+    </div>
+    <input
+      type="file"
+      id="files"
+      multiple
+      hidden
+      accept="image/png,image/jpeg,image/webp"
+    />
+    <input type="file" id="assets" multiple hidden accept="image/png,.svg" />
+    <dialog id="panel">
+      <form method="dialog">
+        <button class="close" aria-label="关闭">×</button>
+      </form>
+      <div id="content"></div>
+    </dialog>
+    <output role="alert" id="notice" hidden></output>
+  </body>
+</html>

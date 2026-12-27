@@ -72,7 +72,7 @@ for (const effect of effects)
       vertical: effect === '竖排',
       color: red,
       stroke: effect === '空心' ? ink : '#ffffff',
-      line: 8,
+      line: effect === '描边' ? 18 : 8,
       font: effect === '手写' ? 'KaiTi' : fonts[0],
     }),
   )
@@ -486,7 +486,8 @@ function lettering(c, l) {
       if (e === '夸张') c.scale(1, 1.45 - Math.abs(t))
       if (e === '发光' || e === '阴影') {
         c.shadowColor = e === '发光' ? color : '#35253199'
-        c.shadowBlur = s * 0.15 * c.getTransform().a
+        const transform = c.getTransform()
+        c.shadowBlur = s * 0.15 * Math.hypot(transform.a, transform.b)
         if (e === '阴影') c.shadowOffsetY = c.shadowBlur * 0.7
       }
       const border = boxed ? l.textLine : l.line

@@ -42,6 +42,8 @@ async def local(request: Request, call_next):
     response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        # 漫画编辑器仅用本地 Blob 解码过滤后的 SVG，用 data URL 展示分镜缩略图。
+        + ("; img-src 'self' blob: data:" if request.url.path == "/comic.html" else "")
     )
     return response
 

@@ -1,0 +1,1086 @@
+import { library, groups, fonts, effects, draw, preset } from './comic-art.js'
+import { openBook, save, read, prepare, png, uid } from './comic-store.js'
+const $ = (id) => document.getElementById(id)
+const canvas = $('view'),
+  ctx = canvas.getContext('2d')
+const historyLimit = 50,
+  margin = 24
+let book,
+  project,
+  frame,
+  selection = [],
+  category = groups[0],
+  favorites = false
+let zoom = 1,
+  dx = 0,
+  dy = 0,
+  drag,
+  space = false,
+  pan = false,
+  toastTimer
+let pending = 0,
+  queue = Promise.resolve(),
+  failed = false,
+  loading = 0,
+  busy = false
+const past = [],
+  future = [],
+  images = new Map()
+const clone = structuredClone
+// 创建独立剧本与分镜序列。
+function blank() {
+  return { name: '未命名小剧场', script: '', frames: [], current: null }
+}
+// 显示可读反馈，保存失败另在顶部常驻。
+function tell(message) {
+  $('notice').textContent = message
+  $('notice').hidden = false
+  clearTimeout(toastTimer)
+  toastTimer = setTimeout(() => ($('notice').hidden = true), 4200)
+}
+// 串行提交快照，阻止关闭时静默丢失未写入的图片。
+function persist(blobs = []) {
+  if (failed) return
+  pending++
+  $('saved').textContent = '保存中…'
+  const snapshot = clone(book)
+  queue = queue
+    .then(async () => {
+      if (!failed) await save(snapshot, blobs)
+    })
+    .catch((error) => {
+      failed = true
+      tell(error.message)
+    })
+    .finally(() => {
+      pending--
+      $('saved').textContent = failed
+        ? '保存失败，请勿关闭'
+        : pending
+          ? '保存中…'
+          : '✓ 已保存'
+    })
+  return queue
+}
+window.onbeforeunload = (e) => {
+  if (pending || failed || drag?.changed) {
+    e.preventDefault()
+    e.returnValue = true
+  }
+}
+// 生成文本按钮，用户内容统一经 textContent 写入。
+function button(parent, text, action, active = false) {
+  const el = document.createElement('button')
+  el.textContent = text
+  el.classList.toggle('chosen', active)
+  el.onclick = action
+  parent.append(el)
+  return el
+}
+// 返回当前选中图层，编辑时跳过锁定层。
+function selected() {
+  return frame?.layers.filter((l) => selection.includes(l.id)) ?? []
+}
+function editable() {
+  return selected().filter((l) => !l.locked)
+}
+// 只记录工程结构，位图始终由内部 ID 引用。
+function record(before = clone(project)) {
+  past.push(before)
+  if (past.length > historyLimit) past.shift()
+  future.length = 0
+}
+// 提交一次可撤销编辑，必要时重新加载底图。
+function change(action, reload = false, blobs = []) {
+  record()
+  action()
+  persist(blobs)
+  if (reload) activate()
+  else refresh()
+}
+// 用历史快照替换当前工程，不改动收藏和其他工程。
+function travel(from, to) {
+  if (!from.length) return
+  to.push(clone(project))
+  project = book.projects[book.active] = from.pop()
+  persist()
+  const restored = project.frames.find((f) => f.id === project.current)
+  if (
+    restored &&
+    restored.id === frame?.id &&
+    restored.layers.every((l) => !l.asset || images.has(l.asset))
+  ) {
+    frame = restored
+    selection = selection.filter((id) => frame.layers.some((l) => l.id === id))
+    $('title').value = project.name
+    refresh()
+    return
+  }
+  activate()
+}
+// 仅解码当前分镜的素材，切换后释放旧位图。
+async function activate() {
+  const ticket = ++loading
+  frame = project.frames.find((f) => f.id === project.current)
+  selection = []
+  drag = null
+  zoom = 1
+  dx = dy = 0
+  for (const bitmap of images.values()) bitmap.close()
+  images.clear()
+  $('title').value = project.name
+  refresh()
+  if (!frame) return
+  const keys = new Set([
+    frame.id,
+    ...frame.layers.map((l) => l.asset).filter(Boolean),
+  ])
+  await queue
+  for (const id of keys) {
+    if (ticket !== loading) return
+    const bitmap = await createImageBitmap(await read(id))
+    if (ticket !== loading) {
+      bitmap.close()
+      return
+    }
+    images.set(id, bitmap)
+    paint()
+  }
+}
+// 映射原图到当前 CSS 视口，设备像素比仅用于预览清晰度。
+function viewport() {
+  const w = canvas.clientWidth,
+    h = canvas.clientHeight
+  const k = frame
+    ? Math.max(
+        0.001,
+        Math.min((w - 2 * margin) / frame.w, (h - 2 * margin) / frame.h),
+      ) * zoom
+    : 1
+  return {
+    w,
+    h,
+    k,
+    x: w / 2 + dx - ((frame?.w || 0) * k) / 2,
+    y: h / 2 + dy - ((frame?.h || 0) * k) / 2,
+  }
+}
+// 计算四角、旋转手柄与尾巴的原图位置。
+function handles(l, k) {
+  const t = (l.angle * Math.PI) / 180
+  const points = [
+    [-0.5, -0.5],
+    [0.5, -0.5],
+    [0.5, 0.5],
+    [-0.5, 0.5],
+    [0, -0.5 - 25 / k / l.h],
+  ]
+  if (l.tail) points.push([l.tx, l.ty])
+  return points.map(([a, b]) => ({
+    x: l.x + a * l.w * Math.cos(t) - b * l.h * Math.sin(t),
+    y: l.y + a * l.w * Math.sin(t) + b * l.h * Math.cos(t),
+  }))
+}
+// 重绘分镜和操作控件，选框不进入 PNG。
+function paint() {
+  const { w, h, k, x, y } = viewport()
+  const ratio = Math.min(devicePixelRatio, 2)
+  if (
+    canvas.width !== Math.round(w * ratio) ||
+    canvas.height !== Math.round(h * ratio)
+  ) {
+    canvas.width = Math.round(w * ratio)
+    canvas.height = Math.round(h * ratio)
+  }
+  ctx.setTransform(ratio, 0, 0, ratio, 0, 0)
+  ctx.clearRect(0, 0, w, h)
+  $('zoom').textContent = Math.round(zoom * 100) + '%'
+  if (!frame || !images.has(frame.id)) return
+  ctx.translate(x, y)
+  ctx.scale(k, k)
+  ctx.save()
+  ctx.beginPath()
+  ctx.rect(0, 0, frame.w, frame.h)
+  ctx.clip()
+  ctx.drawImage(images.get(frame.id), 0, 0)
+  for (const l of frame.layers) draw(ctx, l, images.get(l.asset))
+  ctx.restore()
+  ctx.lineWidth = 1.5 / k
+  ctx.strokeStyle = '#b52919'
+  for (const l of selected()) {
+    if (l.hidden) continue
+    const pts = handles(l, k)
+    ctx.beginPath()
+    for (const p of pts.slice(0, 4)) ctx.lineTo(p.x, p.y)
+    ctx.closePath()
+    ctx.stroke()
+    if (l.locked || selection.length !== 1) continue
+    for (const [i, p] of pts.entries()) {
+      ctx.fillStyle = i === 5 ? '#1678bc' : '#fffdf8'
+      ctx.beginPath()
+      ctx.arc(p.x, p.y, (i === 5 ? 7 : 5) / k, 0, Math.PI * 2)
+      ctx.fill()
+      ctx.stroke()
+    }
+  }
+  if (drag?.guides) {
+    ctx.strokeStyle = '#25b3c5'
+    ctx.beginPath()
+    for (const [axis, value] of drag.guides) {
+      if (axis === 'x') {
+        ctx.moveTo(value, 0)
+        ctx.lineTo(value, frame.h)
+      } else {
+        ctx.moveTo(0, value)
+        ctx.lineTo(frame.w, value)
+      }
+    }
+    ctx.stroke()
+  }
+}
+// 画布指针转原图坐标。
+function point(e) {
+  const { x, y, k } = viewport(),
+    box = canvas.getBoundingClientRect()
+  return { x: (e.clientX - box.left - x) / k, y: (e.clientY - box.top - y) / k }
+}
+// 逆旋转到图层局部坐标，用于命中检测与尾部定位。
+function local(l, p) {
+  const t = (l.angle * Math.PI) / 180,
+    x = p.x - l.x,
+    y = p.y - l.y
+  return {
+    x: x * Math.cos(t) + y * Math.sin(t),
+    y: y * Math.cos(t) - x * Math.sin(t),
+  }
+}
+// Shift 切换多选，普通点击保留已选组以便整体拖动。
+function choose(id, multi, keep = false) {
+  if (multi)
+    selection = selection.includes(id)
+      ? selection.filter((x) => x !== id)
+      : [...selection, id]
+  else if (!keep || !selection.includes(id)) selection = id ? [id] : []
+  inspect()
+  paint()
+}
+canvas.onpointerdown = (e) => {
+  if (!frame || drag || e.button === 2) return
+  canvas.setPointerCapture(e.pointerId)
+  const p = point(e),
+    k = viewport().k
+  if (space || pan || e.button === 1) {
+    drag = { pan: true, x: e.clientX - dx, y: e.clientY - dy }
+    return
+  }
+  const one = editable()[0]
+  let handle =
+    selection.length === 1 && one && !one.hidden
+      ? handles(one, k).findIndex(
+          (q) => Math.hypot(q.x - p.x, q.y - p.y) * k < 11,
+        )
+      : -1
+  if (handle < 0) {
+    const hit = frame.layers.findLast((l) => {
+      const q = local(l, p)
+      return (
+        !l.hidden &&
+        !l.locked &&
+        Math.abs(q.x) <= l.w / 2 &&
+        Math.abs(q.y) <= l.h / 2
+      )
+    })
+    choose(hit?.id, e.shiftKey && !!hit, true)
+  }
+  if (editable().length)
+    drag = { p, handle, old: clone(editable()), before: clone(project) }
+}
+// 在邻层中心、画布中心或边界对齐，按 Alt 暂停吸附。
+function align(l, axis) {
+  const size = axis === 'x' ? frame.w : frame.h
+  const half = (axis === 'x' ? l.w : l.h) / 2
+  const targets = [
+    size / 2,
+    half,
+    size - half,
+    ...frame.layers
+      .filter((a) => !a.hidden && !selection.includes(a.id))
+      .map((a) => a[axis]),
+  ]
+  const target = targets.find((t) => Math.abs(t - l[axis]) * viewport().k < 5)
+  if (target === undefined) return 0
+  drag.guides.push([
+    axis,
+    target === half ? 0 : target === size - half ? size : target,
+  ])
+  return target - l[axis]
+}
+canvas.onpointermove = (e) => {
+  if (!drag) return
+  if (drag.pan) {
+    dx = e.clientX - drag.x
+    dy = e.clientY - drag.y
+    paint()
+    return
+  }
+  const p = point(e),
+    { handle, old } = drag,
+    l = editable()[0],
+    o = old[0]
+  if (!l) return
+  drag.changed = true
+  drag.guides = []
+  const q = local(o, p)
+  if (handle === 5) {
+    l.tx = q.x / l.w
+    l.ty = q.y / l.h
+  } else if (handle === 4)
+    l.angle = Math.round(
+      (Math.atan2(p.y - l.y, p.x - l.x) * 180) / Math.PI + 90,
+    )
+  else if (handle >= 0) {
+    l.w = Math.max(8, Math.abs(q.x) * 2)
+    l.h = e.shiftKey ? (l.w * o.h) / o.w : Math.max(8, Math.abs(q.y) * 2)
+  } else {
+    const mx = p.x - drag.p.x,
+      my = p.y - drag.p.y
+    l.x = o.x + mx
+    l.y = o.y + my
+    const sx = e.altKey ? 0 : align(l, 'x'),
+      sy = e.altKey ? 0 : align(l, 'y')
+    editable().forEach((layer, i) => {
+      layer.x = old[i].x + mx + sx
+      layer.y = old[i].y + my + sy
+    })
+  }
+  paint()
+}
+// 整次拖动只生成一条撤销记录。
+canvas.onlostpointercapture = () => {
+  if (drag?.changed) {
+    record(drag.before)
+    persist()
+    inspect()
+  }
+  drag = null
+  paint()
+}
+// 围绕鼠标所在点缩放。
+function scaleBy(factor, e) {
+  const { w, h } = viewport(),
+    prev = zoom
+  zoom = Math.max(0.1, Math.min(8, zoom * factor))
+  dx += (dx + w / 2 - (e?.offsetX ?? w / 2)) * (zoom / prev - 1)
+  dy += (dy + h / 2 - (e?.offsetY ?? h / 2)) * (zoom / prev - 1)
+  paint()
+}
+canvas.onwheel = (e) => {
+  e.preventDefault()
+  scaleBy(e.deltaY < 0 ? 1.15 : 1 / 1.15, e)
+}
+$('plus').onclick = () => scaleBy(1.25)
+$('minus').onclick = () => scaleBy(0.8)
+$('fit').onclick = () => {
+  zoom = 1
+  dx = dy = 0
+  paint()
+}
+$('pan').onclick = () => {
+  $('pan').classList.toggle('chosen', (pan = !pan))
+}
+new ResizeObserver(paint).observe(canvas)
+// 按原图短边等比放置素材，后续属性以原始像素计量。
+function makeLayer(item, p, target = frame) {
+  const k = item.group === '特效' ? 1 : Math.min(target.w, target.h) / 900
+  const l = {
+    ...item,
+    id: uid(),
+    x: p?.x ?? target.w / 2,
+    y: p?.y ?? target.h / 2,
+  }
+  for (const key of ['w', 'h', 'line', 'size', 'gap', 'textLine'])
+    l[key] = Math.round(l[key] * k * 10) / 10
+  if (item.group === '特效' && !item.custom) {
+    l.w = target.w
+    l.h = target.h
+  }
+  return l
+}
+// 插入可编辑副本，位图素材首次使用时单独解码。
+async function insert(item, p) {
+  if (!frame) return tell('请先导入分镜')
+  const layer = makeLayer(item, p)
+  if (item.asset && !images.has(item.asset)) {
+    const ticket = loading
+    const image = await createImageBitmap(await read(item.asset))
+    if (ticket !== loading) {
+      image.close()
+      return
+    }
+    images.set(item.asset, image)
+  }
+  change(() => {
+    frame.layers.push(layer)
+    selection = [layer.id]
+  })
+  $('left').classList.remove('open')
+}
+// 渲染可搜索的真实缩略图，拖放数据只传内部索引。
+function catalog() {
+  const items = [...library, ...book.custom]
+  const query = $('search').value.trim().toLowerCase()
+  $('tabs').replaceChildren()
+  for (const group of [...groups, '自定'])
+    button(
+      $('tabs'),
+      group,
+      () => {
+        category = group
+        favorites = false
+        $('search').value = ''
+        catalog()
+      },
+      !query && !favorites && category === group,
+    )
+  $('favorite').classList.toggle('chosen', favorites)
+  $('library').replaceChildren()
+  let count = 0
+  items.forEach((item, index) => {
+    const key = item.key || item.group + item.name
+    if (favorites && !book.stars.includes(key)) return
+    if (
+      query
+        ? ![item.group, item.name, item.text]
+            .join(' ')
+            .toLowerCase()
+            .includes(query)
+        : !favorites && (item.custom ? '自定' : item.group) !== category
+    )
+      return
+    count++
+    const tile = document.createElement('div')
+    tile.className = 'tile'
+    const add = button(tile, item.name, () => insert(item))
+    add.draggable = true
+    add.ondragstart = (e) =>
+      e.dataTransfer.setData('application/x-hueloom', String(index))
+    if (item.asset) {
+      const img = new Image(54, 48)
+      img.src = item.thumb
+      add.prepend(img, document.createElement('br'))
+    } else {
+      const icon = document.createElement('canvas')
+      icon.width = 168
+      icon.height = 150
+      const c = icon.getContext('2d')
+      const k = Math.min(136 / item.w, (item.tail ? 84 : 112) / item.h)
+      c.translate(84, item.tail ? 68 : 80)
+      c.scale(k, k)
+      draw(c, { ...item, x: 0, y: 0 })
+      add.prepend(icon)
+    }
+    const marked = book.stars.includes(key)
+    const star = button(tile, marked ? '★' : '☆', () => {
+      book.stars = marked
+        ? book.stars.filter((x) => x !== key)
+        : [...book.stars, key]
+      persist()
+      catalog()
+    })
+    star.className = 'star'
+    star.title = '收藏 ' + item.name
+    $('library').append(tile)
+  })
+  $('total').textContent = count + ' / ' + items.length
+  if (!count) $('library').innerHTML = '<p>没有匹配的素材</p>'
+}
+$('search').oninput = catalog
+$('favorite').onclick = () => {
+  favorites = !favorites
+  catalog()
+}
+canvas.ondragover = (e) => e.preventDefault()
+canvas.ondrop = (e) => {
+  e.preventDefault()
+  const item = [...library, ...book.custom][
+    e.dataTransfer.getData('application/x-hueloom')
+  ]
+  if (item?.group) insert(item, point(e))
+}
+
+// 属性输入实时预览，一次连续输入合并为一个撤销步骤。
+function field(layer, key, label, type = 'number', min = -99999, max = 99999) {
+  const wrap = document.createElement('label')
+  wrap.textContent = label
+  const input = document.createElement(
+    type === 'textarea' ? 'textarea' : 'input',
+  )
+  if (type === 'textarea') wrap.className = 'wide'
+  else input.type = type
+  input.setAttribute('aria-label', label)
+  input.value = layer[key]
+  if (type === 'number') {
+    input.min = min
+    input.max = max
+    input.step = 'any'
+  }
+  let started = false
+  input.oninput = () => {
+    if (type === 'number' && (!input.value || !input.validity.valid)) return
+    if (!started) record()
+    started = true
+    layer[key] = type === 'number' ? input.valueAsNumber : input.value
+    persist()
+    paint()
+    renderLayers()
+  }
+  input.onchange = () => {
+    input.value = layer[key]
+    started = false
+  }
+  wrap.append(input)
+  $('props').append(wrap)
+}
+// 以紧凑按钮组替代原生下拉列表。
+function options(l, key, label, values) {
+  const section = document.createElement('details')
+  const title = document.createElement('summary')
+  title.textContent = label + '　' + l[key]
+  const row = document.createElement('div')
+  row.className = 'choices'
+  for (const value of values)
+    button(
+      row,
+      value,
+      () =>
+        change(() => {
+          l[key] = value
+        }),
+      l[key] === value,
+    )
+  section.append(title, row)
+  $('props').append(section)
+}
+// 选择单层时显示其适用参数，锁定层只允许解锁或切换可见性。
+function inspect() {
+  const parent = $('props')
+  parent.replaceChildren()
+  const l = selected()[0]
+  $('saveStyle').disabled = !l || selection.length !== 1 || !!l.asset
+  for (const id of ['up', 'down', 'copy', 'delete'])
+    $(id).disabled = !editable().length
+  if (selection.length !== 1 || !l || l.locked) {
+    const hint = document.createElement('p')
+    hint.textContent = l?.locked
+      ? '此层已锁定'
+      : selection.length
+        ? '已选择 ' + selection.length + ' 层'
+        : '选择素材，或点选画布中的图层'
+    parent.append(hint)
+  } else {
+    if ('text' in l) {
+      field(l, 'text', '台词', 'textarea')
+      const row = document.createElement('div')
+      row.className = 'wide choices'
+      button(
+        row,
+        l.vertical ? '竖排' : '横排',
+        () =>
+          change(() => {
+            l.vertical = !l.vertical
+          }),
+        l.vertical,
+      )
+      for (const [key, name] of Object.entries({
+        left: '左',
+        center: '中',
+        right: '右',
+      }))
+        button(
+          row,
+          name,
+          () =>
+            change(() => {
+              l.align = key
+            }),
+          l.align === key,
+        )
+      parent.append(row)
+      field(l, 'size', '字号', 'number', 1, 2048)
+      field(l, 'gap', '字距', 'number', 0, 512)
+      field(l, 'color', '字色', 'color')
+      field(l, 'fill', '填充', 'color')
+      options(l, 'font', '字体', fonts)
+      options(l, 'effect', '字效', effects)
+      if (['气泡', '旁白'].includes(l.group)) {
+        field(l, 'textLine', '字描边', 'number', 0, 256)
+        field(l, 'textStroke', '描边色', 'color')
+      }
+    }
+    if (!l.asset) {
+      if (l.group === '情绪' && !l.text) field(l, 'fill', '填充', 'color')
+      field(l, 'stroke', '线色', 'color')
+      field(l, 'line', '线宽', 'number', 0, 512)
+    }
+    if (l.count) field(l, 'count', '密度', 'number', 2, 90)
+    if (l.group === '气泡') {
+      const tail = button(parent, l.tail ? '隐藏尾巴' : '显示尾巴', () =>
+        change(() => {
+          l.tail = !l.tail
+        }),
+      )
+      tail.className = 'wide'
+      if (l.tail) {
+        field(l, 'tx', '尾 X')
+        field(l, 'ty', '尾 Y')
+      }
+    }
+    field(l, 'opacity', '透明度 %', 'number', 0, 100)
+    field(l, 'angle', '旋转 °')
+    field(l, 'w', '宽', 'number', 1)
+    field(l, 'h', '高', 'number', 1)
+    field(l, 'x', 'X')
+    field(l, 'y', 'Y')
+  }
+  renderLayers()
+}
+// 图层面板倒序排列，原图不参与排序、删除和选择。
+function renderLayers() {
+  $('layers').replaceChildren()
+  for (const l of [...(frame?.layers || [])].reverse()) {
+    const row = document.createElement('div')
+    row.className = 'layer' + (selection.includes(l.id) ? ' active' : '')
+    button(row, l.text || l.name, (e) => choose(l.id, e.shiftKey))
+    button(
+      row,
+      l.hidden ? '显示' : '隐藏',
+      () =>
+        change(() => {
+          l.hidden = !l.hidden
+        }),
+      l.hidden,
+    )
+    button(
+      row,
+      l.locked ? '解锁' : '锁定',
+      () =>
+        change(() => {
+          l.locked = !l.locked
+        }),
+      l.locked,
+    )
+    $('layers').append(row)
+  }
+  if (frame) {
+    const base = document.createElement('small')
+    base.textContent = '原图 · ' + frame.name
+    $('layers').append(base)
+  }
+  $('undo').disabled = !past.length
+  $('redo').disabled = !future.length
+}
+// 刷新结构变化，拖动过程中仅绘制画布。
+function refresh() {
+  $('empty').hidden = !!frame
+  $('dimensions').textContent = frame ? frame.w + ' × ' + frame.h : ''
+  $('frames').replaceChildren()
+  project.frames.forEach((f, i) => {
+    const el = button(
+      $('frames'),
+      '',
+      () => {
+        project.current = f.id
+        persist()
+        activate()
+      },
+      f === frame,
+    )
+    el.title = f.name
+    const img = new Image()
+    img.src = f.thumb
+    img.alt = f.name
+    const number = document.createElement('span')
+    number.textContent = i + 1
+    el.append(img, number)
+  })
+  $('frames')
+    .querySelector('.chosen')
+    ?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+  $('earlier').disabled = !frame || frame === project.frames[0]
+  $('later').disabled = !frame || frame === project.frames.at(-1)
+  for (const id of ['remove', 'batch', 'export'])
+    $(id).disabled = !frame || busy
+  inspect()
+  paint()
+}
+// 所选图层整体上移或下移一层，保持组内顺序。
+function reorder(step) {
+  const set = new Set(editable())
+  if (!set.size) return
+  change(() => {
+    const list = frame.layers
+    for (const l of step > 0 ? [...list].reverse() : [...list]) {
+      const i = list.indexOf(l)
+      if (set.has(l) && list[i + step] && !set.has(list[i + step])) {
+        list.splice(i, 1)
+        list.splice(i + step, 0, l)
+      }
+    }
+  })
+}
+$('up').onclick = () => reorder(1)
+$('down').onclick = () => reorder(-1)
+$('delete').onclick = () => {
+  const set = new Set(editable())
+  if (set.size)
+    change(() => {
+      frame.layers = frame.layers.filter((l) => !set.has(l))
+      selection = []
+    })
+}
+$('copy').onclick = () => {
+  const copies = editable().map((l) => ({
+    ...l,
+    id: uid(),
+    x: l.x + 20,
+    y: l.y + 20,
+  }))
+  if (copies.length)
+    change(() => {
+      frame.layers.push(...copies)
+      selection = copies.map((l) => l.id)
+    })
+}
+$('undo').onclick = () => travel(past, future)
+$('redo').onclick = () => travel(future, past)
+$('saveStyle').onclick = () => {
+  const l = selected()[0]
+  const name = prompt('保存为自定素材', l.name)
+  if (!name) return
+  const item = {
+    ...l,
+    custom: true,
+    key: uid(),
+    name: name.slice(0, 12),
+    hidden: false,
+    locked: false,
+  }
+  for (const key of ['w', 'h', 'size', 'line', 'gap', 'textLine'])
+    item[key] *= 900 / Math.min(frame.w, frame.h)
+  book.custom.push(item)
+  persist()
+  showCustom()
+}
+// 让新保存的自定素材可见。
+function showCustom() {
+  category = '自定'
+  favorites = false
+  $('search').value = ''
+  catalog()
+}
+// 分镜重排不改变编辑层引用。
+function moveFrame(step) {
+  change(() => {
+    const i = project.frames.indexOf(frame)
+    project.frames.splice(i, 1)
+    project.frames.splice(i + step, 0, frame)
+  })
+}
+$('earlier').onclick = () => moveFrame(-1)
+$('later').onclick = () => moveFrame(1)
+$('remove').onclick = () =>
+  change(() => {
+    const i = project.frames.indexOf(frame)
+    project.frames.splice(i, 1)
+    project.current = project.frames[Math.min(i, project.frames.length - 1)]?.id
+  }, true)
+$('title').onchange = () =>
+  change(() => {
+    project.name = $('title').value
+  })
+// 打开应用内部对话框。
+function panel(title) {
+  const content = $('content')
+  const h = document.createElement('b')
+  h.textContent = title
+  content.replaceChildren(h)
+  $('panel').showModal()
+  return content
+}
+$('projects').onclick = () => {
+  const content = panel('本机工程')
+  const name = document.createElement('input')
+  name.value = project.name
+  name.onchange = () => {
+    $('title').value = name.value
+    $('title').onchange()
+  }
+  content.append(name)
+  for (const [i, p] of [...book.projects, null].entries()) {
+    button(
+      content,
+      p ? p.name + ' · ' + p.frames.length + ' 张' : '＋ 新建工程',
+      () => {
+        if (!p) book.projects.push(blank())
+        book.active = i
+        project = book.projects[i]
+        past.length = future.length = 0
+        persist()
+        activate()
+        $('panel').close()
+      },
+      p === project,
+    )
+  }
+}
+$('script').onclick = () => {
+  const content = panel('小剧场剧本')
+  const help = document.createElement('p')
+  help.textContent =
+    '每行写「分镜号 | 素材名 | 台词」，例如 1 | 云朵 | 下雨了！也可写 2 | 旁白 | 次日。普通文本按行分镜。分配会追加可编辑图层。'
+  const input = document.createElement('textarea')
+  input.value = project.script
+  input.oninput = () => {
+    project.script = input.value
+    persist()
+  }
+  content.append(help, input)
+  const error = document.createElement('p')
+  content.append(error)
+  button(
+    content,
+    '分配到分镜',
+    () => {
+      const entries = []
+      for (const [i, line] of input.value.split('\n').entries()) {
+        if (!line.trim()) continue
+        const parts = line.split('|').map((s) => s.trim())
+        const [index, name, ...rest] =
+          parts.length === 1 ? [i + 1, '椭圆', line] : parts
+        const target = project.frames[Number(index) - 1]
+        const item = library.find((l) => l.text && l.name === name)
+        if (!target || !item || !rest.join('')) {
+          error.textContent = '第 ' + (i + 1) + ' 行请检查分镜号、素材名和台词'
+          return
+        }
+        entries.push({ target, item, text: rest.join('|') })
+      }
+      if (!entries.length) return
+      change(() => {
+        const counts = new Map()
+        for (const { target, item, text } of entries) {
+          const n = counts.get(target) || 0
+          counts.set(target, n + 1)
+          const l = makeLayer(
+            { ...item, text },
+            {
+              x: target.w * (n % 2 ? 0.32 : 0.68),
+              y: target.h * (0.2 + (n % 4) * 0.19),
+            },
+            target,
+          )
+          target.layers.push(l)
+        }
+      })
+      $('panel').close()
+    },
+    true,
+  )
+}
+for (const [trigger, id, other] of [
+  ['showLeft', 'left', 'right'],
+  ['showRight', 'right', 'left'],
+])
+  $(trigger).onclick = () => {
+    $(other).classList.remove('open')
+    $(id).classList.toggle('open')
+  }
+window.onkeydown = (e) => {
+  if (e.target.matches('input,textarea') || $('panel').open || drag) return
+  const cmd = e.ctrlKey || e.metaKey,
+    key = e.key.toLowerCase()
+  if (key === ' ') {
+    space = true
+    e.preventDefault()
+    return
+  }
+  const op = cmd
+    ? { z: e.shiftKey ? 'redo' : 'undo', y: 'redo', d: 'copy', s: 'export' }[
+        key
+      ]
+    : { delete: 'delete', backspace: 'delete', '[': 'down', ']': 'up' }[key]
+  if (op) {
+    e.preventDefault()
+    $(op).click()
+  }
+  if (key === 'escape') {
+    choose(null, false)
+    $('left').classList.remove('open')
+    $('right').classList.remove('open')
+  }
+  const dir = {
+    arrowup: [0, -1],
+    arrowdown: [0, 1],
+    arrowleft: [-1, 0],
+    arrowright: [1, 0],
+  }[key]
+  if (dir && editable().length) {
+    e.preventDefault()
+    change(() => {
+      for (const l of editable()) {
+        l.x += dir[0] * (e.shiftKey ? 10 : 1)
+        l.y += dir[1] * (e.shiftKey ? 10 : 1)
+      }
+    })
+  }
+}
+window.onkeyup = window.onblur = () => {
+  space = false
+}
+
+// 按文件顺序导入，每次只解码一张。成功写入后再从库读取。
+async function importFiles(files, sticker = false, title) {
+  const target = project
+  for (const file of files) {
+    try {
+      const { blob, w, h, thumb } = await prepare(file, sticker)
+      if (target !== project) throw Error('工程已切换，请重新导入')
+      const id = uid(),
+        name = title || file.name
+      if (sticker) {
+        const k = 260 / Math.max(w, h)
+        book.custom.push(
+          preset('自定', name.slice(0, 9), {
+            custom: true,
+            key: id,
+            asset: id,
+            thumb,
+            w: w * k,
+            h: h * k,
+          }),
+        )
+        persist([[id, blob]])
+        showCustom()
+      } else {
+        change(
+          () => {
+            project.frames.push({ id, name, w, h, thumb, layers: [] })
+            project.current = id
+          },
+          true,
+          [[id, blob]],
+        )
+      }
+      await queue
+      if (failed) return
+    } catch (error) {
+      tell(error.message)
+      return
+    }
+  }
+}
+$('begin').onclick = $('import').onclick = () => $('files').click()
+$('sticker').onclick = () => $('assets').click()
+for (const id of ['files', 'assets'])
+  $(id).onchange = (e) => {
+    importFiles([...e.target.files], id === 'assets')
+    e.target.value = ''
+  }
+// 只允许工作台传入受管作品 ID，不从任意 URL 取图。
+async function fromGallery() {
+  const query = new URLSearchParams(location.hash.slice(1)),
+    id = query.get('art')
+  if (!id) return
+  history.replaceState(null, '', location.pathname)
+  if (
+    !/^[\w:-]+$/.test(id) ||
+    !document.referrer.startsWith(location.origin + '/')
+  )
+    return tell('请从绘序图库选择作品')
+  const response = await fetch('/media/art/' + encodeURIComponent(id))
+  if (!response.ok) throw Error('作品不可用，请检查图库状态')
+  await importFiles([await response.blob()], false, query.get('title') || id)
+}
+// 逐层解码原始副本，导出不复用低分辨率视口，也不保留整批画布。
+async function renderPNG(f) {
+  const out = document.createElement('canvas')
+  out.width = f.w
+  out.height = f.h
+  const c = out.getContext('2d')
+  const image = await createImageBitmap(await read(f.id))
+  c.drawImage(image, 0, 0)
+  image.close()
+  for (const l of f.layers) {
+    if (l.hidden) continue
+    const sticker = l.asset
+      ? await createImageBitmap(await read(l.asset))
+      : null
+    draw(c, l, sticker)
+    sticker?.close()
+  }
+  const blob = await png(out)
+  out.width = out.height = 1
+  return blob
+}
+// 批量输出使用新建随机子目录，不接收用户输入的文件路径。
+async function output(batch) {
+  if (busy || !frame) return
+  busy = true
+  const frames = clone(batch ? project.frames : [frame])
+  const start = batch ? 1 : project.frames.indexOf(frame) + 1
+  const run = 'HueLoom-' + uid()
+  try {
+    const root =
+      batch && window.showDirectoryPicker
+        ? await window.showDirectoryPicker({ mode: 'readwrite' })
+        : null
+    const dir = root
+      ? await root.getDirectoryHandle(run, { create: true })
+      : null
+    refresh()
+    await queue
+    await document.fonts.ready
+    for (const [i, f] of frames.entries()) {
+      tell('正在导出 ' + (i + 1) + ' / ' + frames.length)
+      const blob = await renderPNG(f)
+      const name = String(i + start).padStart(3, '0') + '.png'
+      if (dir) {
+        const file = await dir.getFileHandle(name, { create: true })
+        const stream = await file.createWritable()
+        await stream.write(blob)
+        await stream.close()
+      } else {
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = run + '-' + name
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 60000)
+      }
+    }
+    tell(
+      dir
+        ? '已导出 ' + frames.length + ' 张到 ' + run
+        : '已请求浏览器下载，请检查下载列表和多文件权限',
+    )
+  } catch (error) {
+    if (error.name !== 'AbortError') tell(error.message)
+  } finally {
+    busy = false
+    refresh()
+  }
+}
+$('batch').onclick = () => output(true)
+$('export').onclick = () => output(false)
+window.onunhandledrejection = (e) => tell(e.reason.message)
+window.onhashchange = fromGallery
+book = (await openBook()) ?? {
+  active: 0,
+  projects: [blank()],
+  custom: [],
+  stars: [],
+}
+project = book.projects[book.active]
+$('saved').textContent = '✓ 已保存'
+catalog()
+await activate()
+await fromGallery()
