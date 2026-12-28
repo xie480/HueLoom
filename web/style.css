@@ -911,3 +911,44 @@ a[data-image-preview] { cursor: zoom-in; }
   .candidate-coverage {grid-template-columns:1fr;}
 }
 @media(prefers-reduced-motion:reduce) {.candidate-inbox button {transition:none;}}
+
+
+/* 绘序的确认、提示与输入窗：沿用纸色、朱砂和现有对话框的焦点机制。 */
+#hue-dialog {
+  width: min(480px, 92vw);
+  max-height: 86dvh;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 18px 60px #29201842, 0 2px 12px #29201817;
+}
+#hue-dialog::backdrop { background: #221b156a; }
+.hue-dialog-form { padding: 24px; }
+.hue-dialog-heading { display: flex; align-items: center; gap: 12px; margin-bottom: 18px; }
+.hue-dialog-brand { display: block; color: var(--muted); font-size: 10px; letter-spacing: 1.4px; margin-bottom: 3px; }
+#hue-dialog-title { font-size: 21px; line-height: 1.35; overflow-wrap: anywhere; }
+.hue-dialog-icon {
+  display: grid; place-items: center;
+  width: 42px; height: 42px; flex: none;
+  background: #eee5d6; color: var(--muted);
+  border: 1px solid var(--line); border-radius: 11px;
+  font: 700 23px Georgia, serif;
+}
+#hue-dialog[data-tone="danger"] .hue-dialog-icon { background: #f5e1d6; color: var(--red); border-color: #d7a28f; }
+#hue-dialog-message {
+  color: var(--ink); line-height: 1.75; font-size: 14px;
+  white-space: pre-wrap; overflow-wrap: anywhere;
+  max-height: 40dvh; overflow-y: auto; padding-right: 4px;
+}
+#hue-dialog-input-row { display: block; margin-top: 16px; color: var(--muted); }
+#hue-dialog-input { margin-top: 6px; min-height: 40px; color: var(--ink); }
+.hue-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
+#hue-dialog .hue-dialog-actions button { min-width: 90px; padding: 9px 16px; min-height: 40px; }
+#hue-dialog[data-tone="danger"] #hue-dialog-confirm { background: var(--red); border-color: var(--red); }
+#hue-dialog[data-tone="danger"] #hue-dialog-confirm:hover { background: #832517; }
+@media (max-width: 480px) {
+  .hue-dialog-form { padding: 20px; }
+  #hue-dialog .hue-dialog-actions button { flex: 1; }
+}

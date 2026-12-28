@@ -64,8 +64,12 @@ def check():
                 page.goto(loom.BASE)
                 expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","offline")
                 assert not asset_requests
-                page.once("dialog",lambda dialog:dialog.accept())
                 page.click('[data-op="recoverComfy"]')
+                expect(page.locator("#hue-dialog")).to_be_visible()
+                page.locator("#hue-dialog-cancel").click()
+                expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","offline")
+                page.click('[data-op="recoverComfy"]')
+                page.locator("#hue-dialog-confirm").click()
                 expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","starting")
                 connection.update(state="connected",version="0.test",can_restart=False)
                 page.click('[data-op="checkComfy"]')
@@ -82,8 +86,10 @@ def check():
                 assert "Dots 自有云端浏览器" in exploration and "不调用 Codex、Windows" in exploration
                 assert "截图核验剧情和文案" in exploration
                 page.click('[data-op="cloud"]')
-                page.once("dialog", lambda dialog: dialog.accept("08:15"))
                 page.click('[data-op="time"]')
+                page.locator("#hue-dialog-input").fill("08:15")
+                page.locator("#hue-dialog-confirm").click()
+                page.locator("#hue-dialog-confirm").click()
                 page.wait_for_function("window.__hueloomClipboard.includes('08:15')")
                 schedule_request = page.evaluate("window.__hueloomClipboard")
                 assert "Dots 自有任务" in schedule_request and "不启动 Codex 或本机浏览器" in schedule_request

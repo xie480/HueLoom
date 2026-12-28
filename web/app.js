@@ -120,7 +120,7 @@ async function api(op, data = {}) {
 
 // 将错误和结果送到当前可见层。
 function note(message) {
-  if ($('modal').open) return alert(message)
+  if ($('modal').open) return HueDialog.alert(message)
   $('toast').textContent = message
   $('toast').hidden = false
   clearTimeout(timer)
@@ -992,7 +992,7 @@ async function decideCandidate(id, action){
   const row=candidateRow(id)
   if(row.status!=='pending') throw Error('候选已经处理')
   const label=action==='ignore'?'忽略':'删除'
-  if(!confirm(label+'「'+row.data.title+'」？此候选不会在以后同步时重新出现。'+(action==='delete'?'只移除候选正文，不删除作品文件。':''))) return
+  if(!await HueDialog.confirm(label+'「'+row.data.title+'」？此候选不会在以后同步时重新出现。'+(action==='delete'?'只移除候选正文，不删除作品文件。':''), {title:label+'候选', confirmLabel:label, danger:action==='delete'})) return
   await api('candidate-action',{id,action,confirmed:true})
   if($('modal').open) $('modal').close()
   await refreshCandidates(true)
@@ -1003,7 +1003,7 @@ async function importCandidateFile(file){
   if(file.size>1024*1024) throw Error('探索包不得超过 1 MB')
   const payload=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
   if(payload?.schema_version!==1 || !Array.isArray(payload?.candidates)) throw Error('请选择结构化探索 JSON（不是 Markdown 报告）')
-  if(!confirm('确认导入 '+String(payload.run_id)+' 的 '+payload.candidates.length+' 项候选？只写入待筛选收件箱，不创建题材或生图任务。'))return
+  if(!await HueDialog.confirm('确认导入 '+String(payload.run_id)+' 的 '+payload.candidates.length+' 项候选？只写入待筛选收件箱，不创建题材或生图任务。', {title:'导入探索候选', confirmLabel:'导入'}))return
   const result=await api('candidate-import',payload)
   candidateFilters.date=result.date
   candidateControlsKey=""
@@ -1257,7 +1257,7 @@ async function action(op, key) {
   if (op === 'checkComfy') return refreshComfy()
   if (op === 'recoverComfy') {
     if (!comfyStatus?.can_restart) return refreshComfy()
-    if (!confirm('ComfyUI 已断开或无响应。确认启动/重启已识别的本机 ComfyUI？若有其他工作流正在生成，请先等待完成。绘序有运行或排队任务时不会重启。')) return
+    if (!await HueDialog.confirm('ComfyUI 已断开或无响应。确认启动/重启已识别的本机 ComfyUI？若有其他工作流正在生成，请先等待完成。绘序有运行或排队任务时不会重启。', {title:'恢复 ComfyUI 连接', confirmLabel:'确认恢复', danger:true})) return
     const status=await api('comfy-recover',{confirmed:true})
     paintComfy(status)
     return
@@ -1272,7 +1272,7 @@ async function action(op, key) {
     window.scrollTo(0, 0)
   }
   if (op === 'scan') {
-    if (!confirm('重扫后将重新读取源文件，未保存的工作台修改会被替换。')) return
+    if (!await HueDialog.confirm('重扫后将重新读取源文件，未保存的工作台修改会被替换。', {title:'重新扫描工作流', confirmLabel:'重新扫描', danger:true})) return
     note('正在重新展开工作流…')
     await api('scan')
     await sync()
@@ -1286,8 +1286,8 @@ async function action(op, key) {
   if (op === 'image2') {
     const a = state.art.find((x) => x.id === key)
     if (!['保留', '成片'].includes(a.status)) throw Error('请先保留该图片')
-    const instruction = prompt(
-      '输入编辑要求。复制指令后，在 Codex 中明确授权本次 Image2 编辑。',
+    const instruction = await HueDialog.prompt(
+      '输入编辑要求。复制指令后，在 Codex 中明确授权本次 Image2 编辑。', {title:'Image2 编辑要求',confirmLabel:'复制指令'},
     )
     if (!instruction) return
     const message =
@@ -1352,7 +1352,7 @@ async function action(op, key) {
     if (op === 'edit' || op === 'copy') return editor(r.kind, r, op === 'copy')
     if (
       op === 'archive' &&
-      confirm('归档 ' + r.data.name + '？历史版本仍可查询。')
+      await HueDialog.confirm('归档 ' + r.data.name + '？历史版本仍可查询。', {title:'归档记录',confirmLabel:'归档'})
     )
       await api('save', {
         kind: r.kind,
@@ -1362,7 +1362,7 @@ async function action(op, key) {
       })
     if (
       op === 'default' &&
-      confirm('指定 ' + r.data.name + ' v' + r.rev + ' 为全局默认？')
+      await HueDialog.confirm('指定 ' + r.data.name + ' v' + r.rev + ' 为全局默认？', {title:'设为全局默认',confirmLabel:'设为默认'})
     ) {
       const last = latest('setting').find((x) => x.data.name === '默认组合')
       await api('save', {
@@ -1383,9 +1383,10 @@ async function action(op, key) {
       )
     if (
       op === 'handoff' &&
-      confirm(
+      await HueDialog.confirm(
         '核对平台和内容后前往创作中心，投稿仍需手动确认。\n' +
           JSON.stringify(r.data, null, 2),
+        {title:'核对发布资料',confirmLabel:'继续'},
       )
     ) {
       const pack = await api('handoff', { key: r.id, rev: r.rev })
@@ -1456,9 +1457,10 @@ async function action(op, key) {
     }
     if (
       op === '删除' &&
-      !confirm(
+      !await HueDialog.confirm(
         '永久删除下列受管文件？\n' +
           ids.map((id) => state.art.find((a) => a.id === id).path).join('\n'),
+        {title:'永久删除作品',confirmLabel:'永久删除',danger:true},
       )
     )
       return
@@ -1471,7 +1473,7 @@ async function action(op, key) {
         note: '备注',
         failure: '失败原因',
       })) {
-        info[k] = prompt(label, initial[k] || '')
+        info[k] = await HueDialog.prompt(label, {title:label,value:initial[k] || ''})
         if (info[k] === null) return
       }
     }
@@ -1512,7 +1514,7 @@ async function action(op, key) {
     return note('已复制探索请求，粘贴到 Dots 对话执行')
   }
   if (op === 'time') {
-    const time = prompt('输入北京时间 HH:mm')
+    const time = await HueDialog.prompt('输入北京时间 HH:mm', {title:'修改探索时间',confirmLabel:'复制指令'})
     if (!time) return
     if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) throw Error('请输入有效时间')
     await navigator.clipboard.writeText(

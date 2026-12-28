@@ -832,9 +832,9 @@ $('copy').onclick = () => {
 }
 $('undo').onclick = () => travel(past, future)
 $('redo').onclick = () => travel(future, past)
-$('saveStyle').onclick = () => {
+$('saveStyle').onclick = async () => {
   const l = selected()[0]
-  const name = prompt('保存为自定素材', l.name)
+  const name = await HueDialog.prompt('为自定素材命名', {title:'保存为自定素材',value:l.name,confirmLabel:'保存'})
   if (!name) return
   const item = {
     ...l,
@@ -995,7 +995,7 @@ for (const [trigger, id, other] of [
     $(id).classList.toggle('open')
   }
 window.onkeydown = (e) => {
-  if (e.target.matches('input,textarea') || $('panel').open || drag) return
+  if (e.target.matches('input,textarea') || $('panel').open || HueDialog.isOpen() || drag) return
   const cmd = e.ctrlKey || e.metaKey,
     key = e.key.toLowerCase()
   if (key === ' ') {
@@ -1288,7 +1288,7 @@ async function saveSingle(mode) {
   const current = clone(frame)
   const replace = mode === 'replace'
   const target = current.source ? current.source.id : current.name
-  if (replace && !confirm('确认覆盖原图「' + target + '」？此操作无法通过工程撤销。')) return
+  if (replace && !await HueDialog.confirm('确认覆盖原图「' + target + '」？此操作无法通过工程撤销。', {title:'覆盖原图',confirmLabel:'确认覆盖',danger:true})) return
   $('panel').close()
   busy = true
   try {

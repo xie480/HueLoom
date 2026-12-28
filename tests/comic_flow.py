@@ -230,8 +230,9 @@ def exercise(page, work, second):
     el(".layer button").first.click()
     expect(el("#saved")).to_have_text("✓ 已保存")
     page.screenshot(path=work / "desktop.png")
-    page.once("dialog", lambda dialog: dialog.accept("常用对白"))
     el("#saveStyle").click()
+    el("#hue-dialog-input").fill("常用对白")
+    el("#hue-dialog-confirm").click()
     expect(el(".tile")).to_contain_text("常用对白")
     el(".tile button").first.drag_to(el("#view"))
     expect(el(".layer")).to_have_count(2)
@@ -358,6 +359,7 @@ def exercise_gallery(browser, work, original, second):
     el = page.locator
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
+    expect(el("#saved")).to_have_text("✓ 已保存")
     el("#pickGallery").click()
     tiles = el("#artPicker button")
     expect(tiles).to_have_count(2)
@@ -407,12 +409,13 @@ def exercise_gallery(browser, work, original, second):
     expect(home.locator("#artGrid .art-card")).to_have_count(3)
     assert studio.digest(second) == before
     el("#export").click()
-    page.once("dialog", lambda dialog: dialog.dismiss())
     el("#content .danger").click()
+    expect(el("#hue-dialog-cancel")).to_be_focused()
+    el("#hue-dialog-cancel").click()
     expect(el("#panel")).to_be_visible()
     assert studio.digest(second) == before
-    page.once("dialog", lambda dialog: dialog.accept())
     el("#content .danger").click()
+    el("#hue-dialog-confirm").click()
     expect(el("#notice")).to_contain_text("已覆盖")
     after = studio.digest(second)
     assert after != before
@@ -444,8 +447,8 @@ def exercise_gallery(browser, work, original, second):
     el("#content").get_by_text("另存为 PNG…").click()
     expect(el("#notice")).to_contain_text("未写入已有文件")
     el("#export").click()
-    page.once("dialog", lambda dialog: dialog.accept())
     el("#content .danger").click()
+    el("#hue-dialog-confirm").click()
     expect(el("#notice")).to_contain_text("已保存到 synthetic.png")
     assert page.evaluate("""async () => {
       const dir = await navigator.storage.getDirectory()
