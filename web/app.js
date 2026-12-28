@@ -40,6 +40,28 @@ const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
 let draftStorageWarning = false
 
+function positiveForClipboard(prompt) {
+  // Only discard @-prefixed tags (including weighted variants).
+  // Split at top-level delimiters so commas inside weighted tags stay intact.
+  const parts = []
+  let start = 0, depth = 0, escaped = false
+  for (let i = 0; i < prompt.length; i++) {
+    const ch = prompt[i]
+    if (escaped) { escaped = false; continue }
+    if (ch === '\\') { escaped = true; continue }
+    if (ch === '(') depth++
+    else if (ch === ')' && depth > 0) depth--
+    else if (!depth && (ch === ',' || ch === '\n')) {
+      parts.push(prompt.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(prompt.slice(start))
+  const isTrigger = (tag) => /^\s*(?:\(\s*)*@/.test(tag)
+  if (!parts.some(isTrigger)) return prompt
+  return parts.filter(tag => !isTrigger(tag)).map(tag => tag.trim()).filter(Boolean).join(', ')
+}
+
 // Synchronous local storage keeps the final edit even on immediate reload.
 function readDrafts() {
   try {
@@ -1285,7 +1307,7 @@ async function action(op, key) {
   if (['resetField','off','detach'].includes(op)) saveWorkbench()
   if (op === 'copyPositive') {
     const result = await api('positive-prompt', { id: key })
-    await navigator.clipboard.writeText(result.positive)
+    await navigator.clipboard.writeText(positiveForClipboard(result.positive))
     return note('已复制正向提示词')
   }
   if (op === 'image2') {

@@ -1,6 +1,7 @@
 """用独立本机端口和临时数据库验证 GUI 到 Skill 的读写链，不启动执行器。"""
 
 import sys
+import json
 import tempfile
 import threading
 import time
@@ -317,13 +318,24 @@ def check():
                 expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible(timeout=10000)
                 expect(page.locator("#workspaceArt [data-op=保留]")).to_be_visible()
                 expect(page.locator("#workspaceArt [data-op=成片]")).to_have_count(0)
+                # A historical raw prompt retains @ tags; only the clipboard is filtered.
+                raw_positive = r"@artist, 1girl, (@weighted \(name\):0.3), (blue hair:1.2), @other, detail eyes, text@example.com, (red, blue:1.1)"
+                with studio.db() as c:
+                    original = json.loads(c.execute("select plan from jobs where id=?", (job_id,)).fetchone()[0])
+                    plan = dict(original, summary=dict(original["summary"], positive=raw_positive))
+                    c.execute("update jobs set plan=? where id=?", (studio.encode(plan),job_id))
                 page.locator('#workspaceArt [data-op="copyPositive"]').click()
-                page.wait_for_function("(expected) => window.__hueloomClipboard === expected", arg=free[0]["plan"]["summary"]["positive"])
+                page.wait_for_function("(expected) => window.__hueloomClipboard === expected", arg="1girl, (blue hair:1.2), detail eyes, text@example.com, (red, blue:1.1)")
+                assert loom.call("positive-prompt", {"id":"browser-test-art"})["positive"] == raw_positive
+                with studio.db() as c:
+                    c.execute("update jobs set plan=? where id=?", (studio.encode(original),job_id))
 
                 # Pending work has a keep action; both retained status variants do not.
                 with studio.db() as c:
                     for ident,status in (("browser-retained","\u4fdd\u7559"),("browser-final","\u6210\u7247")):
                         c.execute("insert into art values(?,?,?,?,?,?,?,?)",(ident,job_id,str(Path(work)/(ident+".png")),status,123,"{}","synthetic",studio.now()))
+                # Fixture inserts do not emit a workbench event; sync the test page explicitly.
+                page.evaluate("() => sync(true)")
                 expect(page.locator("#workspaceArt .art-card")).to_have_count(3,timeout=10000)
                 expect(page.locator("#workspaceArt [data-op=\u4fdd\u7559]")).to_have_count(1)
                 expect(page.locator("#workspaceArt [data-art]")).to_have_count(0)
