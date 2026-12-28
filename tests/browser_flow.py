@@ -11,6 +11,7 @@ from playwright.sync_api import sync_playwright, expect
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 import studio
 import server
+import delivery
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "skill/hueloom/scripts"))
 import loom
@@ -21,6 +22,7 @@ def check():
     folder = Path(r"D:\Codex\HueLoom\temp")
     with tempfile.TemporaryDirectory(dir=folder) as work:
         studio.DATABASE = Path(work) / "ui.sqlite"
+        studio.WORKS = delivery.WORKS = Path(work)
         studio.init()
         server.HOST = "127.0.0.1:18177"
         loom.BASE = "http://" + server.HOST
@@ -310,11 +312,14 @@ def check():
                 expect(page.locator("#workspaceProgress progress")).to_have_attribute("max","8")
                 with studio.db() as c:
                     c.execute("update jobs set state=? where id=?",("完成",job_id))
-                    c.execute("insert into art values(?,?,?,?,?,?,?,?)",("browser-test-art",job_id,str(Path(work)/"synthetic-result.png"),"待验收",123,"{}","synthetic",studio.now()))
+                    c.execute("insert into art values(?,?,?,?,?,?,?,?)",("browser-test-art",job_id,str(Path(work)/"browser-test-art.png"),"待验收",123,"{}","synthetic",studio.now()))
                 server.STEPS.pop(remote,None)
                 expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible(timeout=10000)
                 expect(page.locator("#workspaceArt [data-op=保留]")).to_be_visible()
                 expect(page.locator("#workspaceArt [data-op=成片]")).to_have_count(0)
+                page.locator('#workspaceArt [data-op="copyPositive"]').click()
+                page.wait_for_function("(expected) => window.__hueloomClipboard === expected", arg=free[0]["plan"]["summary"]["positive"])
+
                 # Pending work has a keep action; both retained status variants do not.
                 with studio.db() as c:
                     for ident,status in (("browser-retained","\u4fdd\u7559"),("browser-final","\u6210\u7247")):

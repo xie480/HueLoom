@@ -319,6 +319,9 @@ class StudioTests(unittest.TestCase):
             row = self.fixture(c)
             self.assertFalse(Path(json.loads(row["info"])["source"]).exists())
             path = Path(row["path"])
+            self.assertEqual(path.parent.name, "images")
+            self.assertTrue((path.parent.parent / "metadata" / (row["job"]+".json")).is_file())
+            self.assertFalse((path.parent / (row["job"]+".json")).exists())
             link = self.root / "shared.png"
             link.hardlink_to(path)
             with self.assertRaises(ValueError):
@@ -328,7 +331,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(studio.decide(c, row["id"], "删除"), row["size"])
             self.assertFalse(path.exists())
             self.assertIsNone(c.execute("select * from art where id=?", (row["id"],)).fetchone())
-            self.assertFalse((path.parent / (row["job"]+".json")).exists())
+            self.assertFalse((path.parent.parent / "metadata" / (row["job"]+".json")).exists())
             self.assertIsNotNone(c.execute("select * from jobs where id=?", (row["job"],)).fetchone())
         self.assertEqual(self.client.get("/media/art/" + row["id"]).status_code, 404)
 
@@ -351,11 +354,11 @@ class StudioTests(unittest.TestCase):
             self.assertTrue(sibling.is_file())
             self.assertIsNone(c.execute("select * from art where id=?",(first["id"],)).fetchone())
             self.assertEqual(c.execute("select count(*) from art where job=?",(key,)).fetchone()[0],1)
-            meta=json.loads((path.parent/(key+".json")).read_text(encoding="utf8"))
+            meta=json.loads((path.parent.parent / "metadata" / (key+".json")).read_text(encoding="utf8"))
             self.assertEqual([item["id"] for item in meta["files"]],[sibling_id])
             studio.decide(c,sibling_id,"删除")
             self.assertFalse(sibling.exists())
-            self.assertFalse((path.parent/(key+".json")).exists())
+            self.assertFalse((path.parent.parent / "metadata" / (key+".json")).exists())
             self.assertEqual(c.execute("select count(*) from art where job=?",(key,)).fetchone()[0],0)
 
     def test_release(self):
@@ -440,3 +443,19 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 studio.decide(c, row["id"], "删除")
             self.assertTrue(path.exists())
+
+    def test_frozen_positive_prompt(self):
+        """原图、已删除原图的独立放大均复制冻结正向词，不拿当前工作台值。"""
+        with studio.db() as c:
+            row = self.fixture(c)
+            plan = json.loads(c.execute("select plan from jobs where id=?", (row["job"],)).fetchone()[0])
+            expected = plan["summary"]["positive"]
+            self.assertEqual(server.command(c,"positive-prompt",{"id":row["id"]})["positive"],expected)
+            upscale_job = "b"*32
+            c.execute("insert into jobs values(?,?,?,?,?,?,?)",
+                      (upscale_job,"完成",studio.encode({"upscale":True,"origin":row["id"],"summary":{}}),"","","",studio.now()))
+            self.assertEqual(server.frozen_positive(c,upscale_job),expected)
+            studio.decide(c,row["id"],"删除")
+            self.assertEqual(server.frozen_positive(c,upscale_job),expected)
+            with self.assertRaises(ValueError):
+                server.frozen_positive(c,"z"*32)

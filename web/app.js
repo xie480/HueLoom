@@ -732,7 +732,7 @@ function gallery(items = state.art, compact = false) {
     <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('comic', '漫画编辑', id)}${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
-    <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
+    <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('copyPositive', '复制正向提示词', id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
       })
       .join('') || '还没有作品'
   )
@@ -1283,6 +1283,11 @@ async function action(op, key) {
   if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
   if (op === 'detach') topic = null
   if (['resetField','off','detach'].includes(op)) saveWorkbench()
+  if (op === 'copyPositive') {
+    const result = await api('positive-prompt', { id: key })
+    await navigator.clipboard.writeText(result.positive)
+    return note('已复制正向提示词')
+  }
   if (op === 'image2') {
     const a = state.art.find((x) => x.id === key)
     if (!['保留', '成片'].includes(a.status)) throw Error('请先保留该图片')

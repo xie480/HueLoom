@@ -34,9 +34,15 @@ class ComicExportTest(unittest.TestCase):
         Image.new("RGB", (32, 20), "red").save(data, "PNG")
         self.raw = data.getvalue()
 
-    def seed(self, ext):
+    def seed(self, ext, split=False):
         """按后缀创建受管原图，记录导入版本。"""
-        self.path = studio.WORKS / (ext + "." + ext)
+        folder = studio.WORKS
+        if split:
+            album = folder / "group" / "album"
+            folder = album / "images"
+            folder.mkdir(parents=True)
+            self.manifest = album / "metadata" / (self.job + ".json")
+        self.path = folder / (ext + "." + ext)
         Image.new("RGB", (32, 20), "blue").save(self.path)
         self.expected = studio.digest(self.path)
         with studio.db() as c:
@@ -137,3 +143,14 @@ class ComicExportTest(unittest.TestCase):
             c.execute("delete from jobs")
         self.assertEqual(self.send("replace", True).status_code, 400)
         self.assertEqual(studio.digest(self.path), self.expected)
+
+    def test_split_layout_copy_replace(self):
+        """分目录后另存、覆盖、清单仍正确，不在 images 写 JSON。"""
+        self.seed("png", split=True)
+        result = self.send("copy")
+        self.assertEqual(result.status_code, 200, result.text)
+        self.assertEqual(self.send("replace", True).status_code, 200)
+        data = json.loads(self.manifest.read_text("utf8"))
+        self.assertEqual(len(data["files"]), 2)
+        self.assertTrue(all(Path(r["path"]).parent == self.path.parent for r in data["files"]))
+        self.assertFalse(list(self.path.parent.glob("*.json")))

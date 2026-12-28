@@ -138,6 +138,38 @@ def batch(c, data):
     return result
 
 
+def frozen_positive(c, job_id):
+    """读取生成时冻结的正向提示词；放大作品沿用原图，不重新编译当前配置。"""
+    visited = set()
+    while job_id and job_id not in visited:
+        visited.add(job_id)
+        row = c.execute("select plan from jobs where id=?", (job_id,)).fetchone()
+        if not row:
+            break
+        plan = json.loads(row[0])
+        summary = plan.get("summary") or {}
+        if not plan.get("upscale"):
+            positive = summary.get("positive")
+            if isinstance(positive, str):
+                return positive
+            break
+        positive = summary.get("source_positive")
+        if isinstance(positive, str):
+            return positive
+        origin = plan.get("origin")
+        if not isinstance(origin, str):
+            break
+        parent = c.execute("select job from art where id=?", (origin,)).fetchone()
+        # 原图已删除时，归档编号仍明确指向已保存的原任务。
+        if parent:
+            job_id = parent[0]
+        elif re.fullmatch(r"[a-f0-9]{32}-[0-9]+-[0-9]+", origin):
+            job_id = origin.split("-", 1)[0]
+        else:
+            break
+    raise ValueError("该作品没有可追溯的正向提示词")
+
+
 def upscale(c, ident):
     """复用原插件四节点独立放大流程，仅加载用户指定的归档源图。"""
     row, path = asset(c, ident)
@@ -149,6 +181,11 @@ def upscale(c, ident):
     model = config["values"]["2124/model_name"]
     plan["upscale"] = True
     plan["summary"] = dict(model=model, source=str(path), operation="独立放大")
+    try:
+        plan["summary"]["source_positive"] = frozen_positive(c, row["job"])
+    except ValueError:
+        # 历史放大图可能已无法追溯，放大不依赖文本提示词。
+        pass
     plan["graph"] = {
         "900101": dict(
             class_type="LoadImage", inputs=dict(image=f"HueLoom/{key}/input{path.suffix} [output]")
@@ -208,6 +245,9 @@ def command(c, op, data):
         return cancel_batch(c,data["batch"])
     if op == "upscale":
         return upscale(c, data["id"])
+    if op == "positive-prompt":
+        row, _ = asset(c, data["id"])
+        return {"positive": frozen_positive(c, row["job"])}
     if op == "job":
         row = c.execute("select plan from jobs where id=?", (data["id"],)).fetchone()
         return json.loads(row[0])

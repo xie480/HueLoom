@@ -13,6 +13,7 @@ from pathlib import Path
 import requests
 
 from bridge import HOME, URL, digest, source
+from art_layout import IMAGE_DIR, METADATA_DIR, child_directory, metadata_directory
 from monitor import CLIENT
 from workflow import SAVERS, check_assets, compile_plan, imports
 
@@ -192,7 +193,7 @@ def manifest_file(key, folder):
     folder = Path(folder).resolve()
     if not folder.is_relative_to(WORKS.resolve()) or not re.fullmatch(r"[a-f0-9]{32}", key):
         raise ValueError("Invalid managed manifest path")
-    dest = folder / (key + ".json")
+    dest = metadata_directory(WORKS, folder) / (key + ".json")
     if dest.is_symlink():
         raise ValueError("Manifest is a symbolic link")
     if dest.exists():
@@ -208,7 +209,11 @@ def manifest(c, key, empty_folder=None):
         "select * from art where job=? and status<>?", (key, "已删除")
     )]
     if files:
-        dest = manifest_file(key, Path(files[0]["path"]).parent)
+        image_folder = Path(files[0]["path"]).parent
+        if any(Path(item["path"]).parent != image_folder for item in files):
+            raise ValueError("同一任务的作品目录不一致")
+        dest = manifest_file(key, image_folder)
+        dest.parent.mkdir(exist_ok=True)
         temp = dest.with_suffix(".tmp")
         if temp.is_symlink():
             raise ValueError("Manifest temporary path is a symbolic link")
@@ -254,7 +259,22 @@ def archive(c, key, plan, history, output):
     if not folder.resolve().is_relative_to(WORKS.resolve()):
         raise ValueError("作品目录越界")
     folder.mkdir(parents=True, exist_ok=True)
+    # 旧任务重试沿用原目录；新任务使用独立图片和元数据子目录。
     savers = ["900104"] if plan.get("upscale") else SAVERS[plan["config"]["name"]]
+    image_folder = child_directory(folder, IMAGE_DIR)
+    metadata_folder = child_directory(folder, METADATA_DIR)
+    existing = {Path(row["path"]).parent.resolve() for row in c.execute(
+        "select path from art where job=?", (key,)
+    )}
+    flat = any((folder / (f"{key}-{saver}-{index}" + Path(ref["filename"]).suffix)).exists()
+               for saver in savers for index, ref in enumerate(history["outputs"][saver]["images"]))
+    if existing - {folder.resolve(), image_folder.resolve()} or len(existing) > 1:
+        raise ValueError("任务归档目录冲突")
+    if folder.resolve() in existing or (not existing and flat):
+        image_folder = folder
+    else:
+        image_folder.mkdir(exist_ok=True)
+        metadata_folder.mkdir(exist_ok=True)
     for saver in savers:
         refs = history["outputs"][saver]["images"]
         if not refs:
@@ -264,7 +284,7 @@ def archive(c, key, plan, history, output):
             if ref["type"] != "output" or src.parent != output.resolve() / "HueLoom" / key:
                 raise ValueError("输出不属于本次任务")
             ident = f"{key}-{saver}-{index}"
-            dest = folder / (ident + src.suffix)
+            dest = image_folder / (ident + src.suffix)
             if src.is_file() and not dest.exists():
                 src.rename(dest)
             if not dest.is_file() or src.exists():
