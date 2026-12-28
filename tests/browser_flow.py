@@ -130,7 +130,41 @@ def check():
                 page.locator('[data-param="2189/switch"]').set_checked(False)
                 prompt = page.locator('textarea[data-field]').first
                 before_prompt = prompt.input_value()
+                def paste_text(locator, text, select_all=True):
+                    locator.focus()
+                    if select_all:
+                        locator.evaluate("(el) => el.select()")
+                    return locator.evaluate("""(el, text) => {
+                        const data = new DataTransfer()
+                        data.setData('text/plain', text)
+                        const event = new ClipboardEvent('paste', {
+                            clipboardData: data, bubbles: true, cancelable: true,
+                        })
+                        el.dispatchEvent(event)
+                        return event.defaultPrevented
+                    }""", text)
+
+                assert paste_text(prompt, "@artist, synthetic, (@style:0.3), draft, test")
+                expect(prompt).to_have_value("synthetic, draft, test")
+                assert paste_text(prompt, "@only")
+                expect(prompt).to_have_value("synthetic, draft, test")
+                assert not paste_text(prompt, "ordinary prompt")
+                # Manual edits are not filtered.
+                prompt.fill("@manual")
+                expect(prompt).to_have_value("@manual")
                 prompt.fill("synthetic, draft, test")
+                # The test-mode positive field uses the same paste filter.
+                test_switch = page.locator('[data-param="2151:1/value"]')
+                original_switch = test_switch.is_checked()
+                test_switch.set_checked(True)
+                test_pos=page.locator('[data-param="2151:2/value"]')
+                test_neg=page.locator('[data-param="2151:3/value"]')
+                original_test_pos=test_pos.input_value()
+                assert paste_text(test_pos, "@a, 1girl, (@b:0.5), portrait")
+                expect(test_pos).to_have_value("1girl, portrait")
+                assert not paste_text(test_neg, "@negative, blur")
+                test_pos.fill(original_test_pos)
+                test_switch.set_checked(original_switch)
                 page.fill('[data-form="title"]',"draft-restore-test")
                 page.reload()
                 expect(width).to_have_value("1152")
@@ -273,6 +307,17 @@ def check():
                 page.wait_for_selector('[data-lora-section]')
                 expect(page.locator('[data-workflow="Krea2"] [data-lora-section]')).to_have_count(2)
                 assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
+                krea_positive = page.locator('[data-param="537/value"]')
+                krea_negative = page.locator('[data-param="539/value"]')
+                original_krea_positive = krea_positive.input_value()
+                assert paste_text(krea_positive, "@a, natural language, (@b:0.7), portrait")
+                expect(krea_positive).to_have_value("natural language, portrait")
+                assert not paste_text(krea_negative, "@negative, blur")
+                krea_positive.fill("prefix suffix")
+                krea_positive.evaluate("(el) => el.setSelectionRange(7, 7)")
+                assert paste_text(krea_positive, "@a, middle, @b", False)
+                expect(krea_positive).to_have_value("prefix middlesuffix")
+                krea_positive.fill(original_krea_positive)
                 krea_width = page.locator('[data-param="508/width"]')
                 krea_width.fill("832")
                 page.reload()

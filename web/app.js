@@ -40,7 +40,7 @@ const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
 let draftStorageWarning = false
 
-function positiveForClipboard(prompt) {
+function stripAtTriggerTags(prompt) {
   // Only discard @-prefixed tags (including weighted variants).
   // Split at top-level delimiters so commas inside weighted tags stay intact.
   const parts = []
@@ -60,6 +60,24 @@ function positiveForClipboard(prompt) {
   const isTrigger = (tag) => /^\s*(?:\(\s*)*@/.test(tag)
   if (!parts.some(isTrigger)) return prompt
   return parts.filter(tag => !isTrigger(tag)).map(tag => tag.trim()).filter(Boolean).join(', ')
+}
+
+function onPositivePaste(event) {
+  const el = event.target
+  if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')) return
+  const { param, field } = el.dataset
+  const isPositive = ['537/value', '2151:2/value', '2177:2178/value'].includes(param)
+    || (field !== undefined && fields?.[field]?.pane === 'positive')
+  if (!isPositive || !event.clipboardData || el.readOnly || el.disabled) return
+  const text = event.clipboardData.getData('text/plain')
+  const cleaned = stripAtTriggerTags(text)
+  if (cleaned === text) return // Keep the browser's normal paste behavior.
+  event.preventDefault()
+  if (!cleaned) return // Pasting only triggers must not erase existing text.
+  el.setRangeText(cleaned, el.selectionStart, el.selectionEnd, 'end')
+  el.dispatchEvent(new InputEvent('input', {
+    bubbles: true, inputType: 'insertFromPaste', data: cleaned,
+  }))
 }
 
 // Synchronous local storage keeps the final edit even on immediate reload.
@@ -1307,7 +1325,7 @@ async function action(op, key) {
   if (['resetField','off','detach'].includes(op)) saveWorkbench()
   if (op === 'copyPositive') {
     const result = await api('positive-prompt', { id: key })
-    await navigator.clipboard.writeText(positiveForClipboard(result.positive))
+    await navigator.clipboard.writeText(stripAtTriggerTags(result.positive))
     return note('已复制正向提示词')
   }
   if (op === 'image2') {
@@ -1843,6 +1861,7 @@ function initPreview() {
 async function start() {
   initPreview()
   document.addEventListener('input', onInput)
+  document.addEventListener('paste', onPositivePaste)
   document.addEventListener('click', dropdownClick)
   document.addEventListener('click', assetClick)
   document.addEventListener('keydown', dropdownKey, true)
