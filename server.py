@@ -25,6 +25,7 @@ from studio import WORKS, db, decide, encode, get, init, prepare, record, save, 
 from workflow import SEEDS, STUDIO, catalog
 import workflow
 import anima_cards
+import lora_import
 import discovery
 import comic_export
 from starlette.concurrency import run_in_threadpool
@@ -404,6 +405,10 @@ def execute(op: str, data: dict):
             return catalog(data["name"], data.get("anima_layout"))
         if op == "anima-card-edit":
             return edit_anima_card(data)
+        if op == "lora-import-select":
+            return lora_import.prepare(ROOT)
+        if op == "lora-import-confirm":
+            return lora_import.confirm(ROOT, data.get("token"), data.get("confirmed"))
         if op == "anima-card-refs":
             return edit_anima_card_refs(data)
         if op == "scan":

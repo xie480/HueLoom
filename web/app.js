@@ -531,15 +531,46 @@ async function refreshLoras() {
       filterAnimaModels()
       message.textContent=`已从 ComfyUI 刷新 · ${assetLists.loras.length} 个 LoRA`
     }else note(`已从 ComfyUI 刷新 ${assetLists.loras.length} 个 LoRA`)
+    return lists
   }catch(error){
     if(message?.isConnected)message.textContent='刷新失败，保留上次列表：'+error.message
     else note('刷新 LoRA 失败：'+error.message)
   }
 }
 
+async function importAnimaLoras() {
+  const button=$('modal').querySelector('[data-op="importAnimaLoras"]')
+  const status=$('animaModelStatus')
+  const select=$('animaModel')
+  if(!button)return
+  try {
+    status.textContent='请在 Windows 文件选择器中选择 LoRA（可多选）…'
+    const plan=await api('lora-import-select')
+    if(plan.cancelled){status.textContent='已取消选择';return}
+    const summary=plan.files.map(item=>item.source).join('\n')
+    const accepted=select.isConnected && $('modal').open &&
+      await HueDialog.confirm('将以下 '+plan.files.length+' 个模型剪切移动到：\n'+plan.target+'\n\n'+summary+'\n\n移动后原路径不保留副本；同名文件不会覆盖。',
+      {title:'确认移动 LoRA 模型',confirmLabel:'剪切移动',danger:true})
+    const result=await api('lora-import-confirm',{token:plan.token,confirmed:!!accepted})
+    if(result.cancelled){if(status.isConnected)status.textContent='已取消移动';return}
+    const lists=await refreshLoras()
+    if(select.isConnected && $('modal').open){
+      const first=result.moved.find(name=>assetLists.loras.includes(name))
+      if(first){$('animaModelSearch').value='';filterAnimaModels();select.value=first;filterAnimaModels()}
+      status.textContent='已移动 '+result.moved.length+' 个 LoRA'+(lists?'，模型列表已刷新':'，模型列表刷新失败，请重试')+
+        (result.failed.length?'；'+result.failed.length+' 个失败，详见提示':'')
+    }
+    if(result.failed.length) await HueDialog.alert(result.failed.map(item=>item.name+'：'+item.error).join('\n'),{title:'部分文件未完成移动'})
+  }catch(error){
+    if(status?.isConnected)status.textContent='导入失败：'+error.message
+    else note('导入失败：'+error.message)
+  }finally{if(button.isConnected)button.disabled=false}
+}
+
 async function addAnimaCard(group) {
   sheet('新增 '+group,`<p class="sub">从本机模型库选择。默认关闭，不改变已有卡片或精修链。</p>
     <div class="bar">${btn('refreshLoras','刷新 LoRA 列表','','quiet')}<small id="animaModelStatus" role="status">正在读取模型列表…</small></div>
+    <div class="lora-import"><div><strong>从本机导入 LoRA</strong><small>选择 .safetensors / .sft 模型，确认后剪切到 ComfyUI 的 loras 目录。</small></div>${btn('importAnimaLoras','打开文件资源管理器','','quiet')}</div>
     <label>搜索模型<input id="animaModelSearch" placeholder="输入文件名筛选"></label>
     <label>LoRA 模型<select id="animaModel" size="6">${assetLists.loras.map(file=>`<option value="${esc(file)}">${esc(file)}</option>`).join('')}</select></label>
     ${btn('confirmAddAnimaCard','新增卡片',group,'primary')}`)
@@ -1479,6 +1510,7 @@ async function action(op, key) {
   if (op === 'pickApply') { await apply(key); $('modal').close(); return }
 
   if (op === 'refreshLoras') return refreshLoras()
+  if (op === 'importAnimaLoras') return importAnimaLoras()
   if (op === 'addAnimaCard') return addAnimaCard(key)
   if (op === 'confirmAddAnimaCard') {
     const file=$('animaModel').value

@@ -969,3 +969,8 @@ a[data-image-preview] { cursor: zoom-in; }
 
 .lora-order-controls {display:flex;flex-wrap:wrap;gap:4px;}
 .lora-order-controls button {font-size:11px;padding:3px 6px;}
+
+/* Local model import within the existing Anima picker. */
+.lora-import{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin:12px 0;padding:12px;border:1px dashed var(--line,#cdbfae);border-radius:9px}
+.lora-import div{display:grid;gap:4px;flex:1;min-width:160px}
+#hue-dialog-message{white-space:pre-wrap;overflow-wrap:anywhere}

@@ -42,6 +42,8 @@ flowchart LR
 
 ## 核心功能
 
+新增 Anima LoRA 节点时，可打开 Windows 原生文件选择器多选 .safetensors / .sft 文件。核对源路径和 ComfyUI models/loras 目标后确认剪切移动；同名文件不覆盖，移动后自动刷新列表。
+
 ### 01 · 每日题材探索
 
 让创作不只是临时想到什么就画什么，而是持续发现值得做成系列的选题。
