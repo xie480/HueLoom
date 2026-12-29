@@ -23,6 +23,8 @@ from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch
 from workflow import SEEDS, STUDIO, catalog
+import workflow
+import anima_cards
 import discovery
 import comic_export
 from starlette.concurrency import run_in_threadpool
@@ -41,6 +43,10 @@ async def local(request: Request, call_next):
         return Response(status_code=403)
     if request.method == "POST" and headers.get("x-hueloom") != "local":
         return Response(status_code=403)
+    if request.url.path == "/api/anima-card-refs":
+        length = headers.get("content-length")
+        if length and (not length.isdigit() or int(length) > 56 * 1024 * 1024):
+            return JSONResponse({"error": "参考图请求超过大小限制"}, status_code=413)
     response = await call_next(request)
     response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
@@ -314,6 +320,61 @@ async def reference(request: Request):
     return {"image": "HueLoom/" + dest.name}
 
 
+
+def anima_configuration(data):
+    config = data["config"]
+    if config.get("name") != "Anima":
+        raise ValueError("仅 Anima 支持此操作")
+    layout = config.get("anima_layout", anima_cards.empty_layout())
+    spec = catalog("Anima", layout)
+    if config.get("version") != spec["version"] or set(config.get("values", {})) != set(spec["values"]):
+        raise ValueError("LoRA 配置已变化，请刷新后再编辑")
+    return config, spec
+
+
+def edit_anima_card(data):
+    with anima_cards.LOCK:
+        config, spec = anima_configuration(data)
+        if data.get("default_layout") != spec["default_layout"]:
+            raise ValueError("其他工作台已修改布局，请刷新后再编辑")
+        action = data["action"]
+        file = data.get("file")
+        if action == "add" and file not in get("/models/loras"):
+            raise ValueError("所选 LoRA 模型不在本机列表中")
+        layout, changed = anima_cards.edit_layout(spec["anima_layout"], spec["cards"], action,
+            key=data.get("id"), group=data.get("group"), file=file, target=data.get("target"), after=data.get("after", False))
+        # Validate both topology variants before committing the persistent default.
+        entry, nodes = workflow.mapping("Anima")
+        for graph in ("graph", "reference"):
+            if graph in entry:
+                anima_cards.effective_graph(entry[graph], nodes, layout)
+        new_spec = catalog("Anima", layout)
+        values = {key: config["values"].get(key, default) for key, default in new_spec["values"].items()}
+        new_config = dict(name="Anima", version=spec["version"], values=values, anima_layout=layout)
+        anima_cards.atomic_json(workflow.HOME / "anima-card-layout.json", {"version": spec["version"], "layout": layout})
+        new_spec["default_layout"] = layout
+        return {"catalog": new_spec, "config": new_config, "changed": changed}
+
+
+def edit_anima_card_refs(data):
+    with anima_cards.LOCK:
+        config, spec = anima_configuration(data)
+        key = data["id"]
+        card = next((c for c in spec["cards"] if c["id"] == key and not c["refine"]), None)
+        if card is None:
+            raise ValueError("LoRA 卡片不存在")
+        file = config["values"][key + "/lora_name"]
+        if not isinstance(file, str) or not file or len(file) > 500:
+            raise ValueError("请先选择有效 LoRA 模型")
+        # A reference update must not overwrite a concurrent thumbnail operation.
+        before = card["ref_profiles"].get(file, [])
+        if data.get("expected") != before:
+            raise ValueError("参考图已变化，请刷新后再编辑")
+        refs = anima_cards.edit_refs(workflow.HOME, ROOT, key, file, before, data["action"],
+            target=data.get("target"), encoded=data.get("images"))
+        return {"id": key, "file": file, "refs": refs, "catalog": catalog("Anima", spec["anima_layout"])}
+
+
 @app.post("/api/{op}")
 def execute(op: str, data: dict):
     """处理本机命令，长耗时 I/O 不持有写事务。"""
@@ -340,7 +401,11 @@ def execute(op: str, data: dict):
                 raise ValueError("\u7ed8\u5e8f\u4ecd\u6709\u8fd0\u884c\u6216\u6392\u961f\u4efb\u52a1\uff0c\u4e3a\u907f\u514d\u4e2d\u65ad\u4e0d\u5141\u8bb8\u91cd\u542f")
             return comfy_recover(data.get("confirmed"))
         if op == "catalog":
-            return catalog(data["name"])
+            return catalog(data["name"], data.get("anima_layout"))
+        if op == "anima-card-edit":
+            return edit_anima_card(data)
+        if op == "anima-card-refs":
+            return edit_anima_card_refs(data)
         if op == "scan":
             scan()
             init()

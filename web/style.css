@@ -952,3 +952,20 @@ a[data-image-preview] { cursor: zoom-in; }
   .hue-dialog-form { padding: 20px; }
   #hue-dialog .hue-dialog-actions button { flex: 1; }
 }
+
+/* Manage previews in-place without disturbing the existing lightbox. */
+.card-ref-management { display: grid; gap: 7px; min-width: 0; }
+.ref-upload-row { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+.ref-upload-row small { color:var(--muted,#85776a); }
+.managed-reference { flex:0 0 auto; display:grid; gap:4px; max-width: 104px; }
+.managed-reference .ref-actions { display:flex; flex-wrap:wrap; gap:2px; align-items:center; }
+.ref-actions button { padding:2px 4px; font-size:11px; }
+.ref-cover { color:var(--accent,#9c392c); font-size:11px; }
+.lora-drag { cursor:grab; }
+.lora-drop-target { outline:2px solid var(--accent,#9c392c); outline-offset:2px; }
+.card-title { flex-wrap:wrap; }
+.group-heading { flex-wrap:wrap; }
+#animaModel { min-height:10em; }
+
+.lora-order-controls {display:flex;flex-wrap:wrap;gap:4px;}
+.lora-order-controls button {font-size:11px;padding:3px 6px;}

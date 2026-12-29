@@ -199,8 +199,9 @@ def check():
                 assert abs(sections.nth(1).locator(".card").first.bounding_box()["width"] - second["width"]) < 2
                 page.set_viewport_size({"width":1280,"height":850})
 
-                assert page.locator("[data-card-id] .ref-strip:has(a:nth-child(2))").count() > 0
-                link = page.locator("[data-card-id] .ref-strip:has(a:nth-child(2)) a").first
+                galleries = [g for g in page.locator("[data-card-id] .ref-strip").all() if g.locator("a[data-image-preview]").count() > 1]
+                assert galleries
+                link = galleries[0].locator("a[data-image-preview]").first
                 original_url = link.get_attribute("href")
                 link.click()
                 expect(page.locator("#imagePreview")).to_be_visible()

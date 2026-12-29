@@ -7,6 +7,7 @@ from contextlib import closing
 from pathlib import Path
 
 from bridge import HOME
+import anima_cards
 
 
 def recover(snapshot, destination):
@@ -23,6 +24,11 @@ def recover(snapshot, destination):
             target.execute("update jobs set state='待核对' where state in ('运行','提交中')")
             target.commit()
     shutil.copyfile(HOME / "mapping.json", destination / "mapping.json")
+    metadata = anima_cards.read_json(snapshot.with_suffix(".anima-cards.json"), {})
+    for name in ("anima-card-layout.json", "anima-card-references.json"):
+        if name in metadata:
+            anima_cards.atomic_json(destination / name, metadata[name])
+
 
 
 if __name__ == "__main__":

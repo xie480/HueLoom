@@ -11,6 +11,7 @@ from pathlib import Path
 from PIL import Image
 
 from bridge import HOME, digest
+import anima_cards
 from studio import DATABASE, WORKS, encode, manifest, now, record, save
 
 SAU = Path(os.getenv("HUE_SAU", r"D:\Codex\HueLoom\social-auto-upload"))
@@ -96,4 +97,8 @@ def backup():
         src.backup(target)
         if target.execute("pragma integrity_check").fetchone()[0] != "ok":
             raise ValueError("备份完整性检查失败")
+    with anima_cards.LOCK:
+        metadata = {name: anima_cards.read_json(HOME / name, {}) for name in ("anima-card-layout.json", "anima-card-references.json") if (HOME / name).is_file()}
+        if metadata:
+            anima_cards.atomic_json(dest.with_suffix(".anima-cards.json"), metadata)
     return str(dest)

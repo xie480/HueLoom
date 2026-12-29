@@ -11,6 +11,7 @@ from PIL import Image
 import requests
 
 from bridge import HOME, ROOT, URL, digest, source
+import anima_cards
 
 sys.path.append(str(ROOT / "custom_nodes/ComfyUI-EasyUseAnima"))
 def _build_advanced_prompts(*args):
@@ -76,10 +77,15 @@ def images(props):
     return props.get("images") or ([props["image"]] if props.get("image") else [])
 
 
-def catalog(name):
+def catalog(name, layout=None):
     """返回 GUI 与 CLI 共用的可编辑标量、预设及有序卡片。"""
     entry, nodes = mapping(name)
     graph = entry.get("reference", entry["graph"])
+    default_layout = anima_cards.read_default(HOME, entry["version"]) if name == "Anima" else None
+    if name == "Anima":
+        layout = default_layout if layout is None else layout
+        graph, nodes = anima_cards.effective_graph(graph, nodes, layout)
+        reference_overrides = anima_cards.read_refs(HOME)
     values = {}
     groups = {}
     for key, node in graph.items():
@@ -103,12 +109,14 @@ def catalog(name):
             for key in chain(graph, graph["2131"]["inputs"][port][0]):
                 props = nodes[key]["properties"]["animaProfiles"]
                 file = values[key + "/lora_name"]
+                ref_profiles = {name: images(profile) for name, profile in props.items() if images(profile)}
+                ref_profiles.update(reference_overrides.get(key, {}))
                 cards.append(
                     dict(
                         id=key,
                         group=groups[key].split(" ·")[0],
-                        refs=images(props.get(file, {})),
-                        ref_profiles={name: images(profile) for name, profile in props.items() if images(profile)},
+                        refs=ref_profiles.get(file, []),
+                        ref_profiles=ref_profiles,
                         refine=port == "refine",
                     )
                 )
@@ -127,7 +135,7 @@ def catalog(name):
                     cards.append(
                         dict(id=ident, group="首采" if key == "535" else "二采", refs=[], refine=key == "536")
                     )
-    return dict(
+    result = dict(
         name=name,
         version=entry["version"],
         values=values,
@@ -136,6 +144,9 @@ def catalog(name):
         presets=presets,
         profile=PROFILE if presets else {},
     )
+    if name == "Anima":
+        result.update(anima_layout=layout, default_layout=default_layout, display_order=anima_cards.visible_order(cards, layout))
+    return result
 
 
 def imports():
@@ -176,7 +187,8 @@ def apply_profile(values, preset):
 def compile_plan(config, job):
     """编译已选版本与输入；只改 API 副本，不接受客户端传入节点或连接。"""
     name = config["name"]
-    spec = catalog(name)
+    layout = config.get("anima_layout", anima_cards.empty_layout()) if name == "Anima" else None
+    spec = catalog(name, layout)
     if config["version"] != spec["version"]:
         raise ValueError("配置版本过期")
     values = deepcopy(config["values"])
@@ -186,8 +198,10 @@ def compile_plan(config, job):
         values.update({k: v for k, v in spec["values"].items() if k.startswith("2116/")})
     if values.keys() != spec["values"].keys():
         raise ValueError("参数集合不匹配")
-    entry = mapping(name)[0]
+    entry, nodes = mapping(name)
     graph = entry["reference" if values.get("reference/enabled") else "graph"]
+    if name == "Anima":
+        graph, _ = anima_cards.effective_graph(graph, nodes, layout)
     for key in SEEDS[name]:
         if values[key] is None:
             values[key] = randbelow(2**52)
