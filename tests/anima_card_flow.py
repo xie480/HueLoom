@@ -119,6 +119,31 @@ def check():
                 expect(page.locator("#hue-dialog")).to_be_visible()
                 page.locator("#hue-dialog-confirm").click()
                 expect(card.locator(".managed-reference")).to_have_count(1)
+                # Pick two artwork originals from the actual isolated gallery.
+                studio.WORKS.mkdir(exist_ok=True)
+                raw={}
+                with studio.db() as db:
+                    db.execute("insert into jobs values(?,?,?,?,?,?,?)",("ref-gallery-job","完成",json.dumps({"title":"参考图图库测试","graph":{}}),"","","",studio.now()))
+                    for ident,color in [("gallery-one","orange"),("gallery-two","purple")]:
+                        img=studio.WORKS/(ident+".png")
+                        Image.new("RGB",(48,36),color).save(img)
+                        raw[img]=img.read_bytes()
+                        db.execute("insert into art values(?,?,?,?,?,?,?,?)",(ident,"ref-gallery-job",str(img),"待验收",img.stat().st_size,json.dumps({"title":ident}),"fixture",studio.now()))
+                card.locator('[data-op="galleryAnimaRefs"]').click()
+                expect(page.locator("#refGalleryGrid")).to_be_visible()
+                expect(page.locator("#refGalleryGrid input[data-ref-gallery-id]")).to_have_count(2)
+                page.locator("#refGalleryGrid a[data-image-preview]").first.click()
+                expect(page.locator("#imagePreview")).to_be_visible()
+                page.locator("#previewClose").click()
+                page.locator("#refGalleryGrid input[data-ref-gallery-id=gallery-one]").check()
+                page.locator("#refGallerySearch").fill("gallery-two")
+                page.locator("#refGalleryGrid input[data-ref-gallery-id=gallery-two]").check()
+                page.locator("#refGallerySearch").fill("")
+                expect(page.locator("#refGalleryCount")).to_contain_text("2 / 20")
+                page.locator('[data-op="confirmGalleryRefs"]').click()
+                expect(page.locator("#modal")).not_to_be_visible()
+                expect(card.locator(".managed-reference")).to_have_count(3)
+                for img,original in raw.items():assert img.read_bytes()==original
                 card.locator('[data-op="deleteAnimaCard"]').click()
                 expect(page.locator("#hue-dialog")).to_be_visible()
                 page.locator("#hue-dialog-confirm").click()
@@ -129,7 +154,7 @@ def check():
                 browser.close()
             assert workflow.digest(source)==original_hash
             assert len(json.loads((path/"anima-card-layout.json").read_text(encoding="utf8"))["layout"]["added"])==0
-            print("Browser PASS: real model list refresh, add, drag, multi-upload, cover, lightbox navigation, replace, reload, unlink, delete and persistence.")
+            print("Browser PASS: real model list refresh, add, drag, multi-upload, cover, lightbox navigation, replace, reload, unlink, gallery multi-import, original preservation, delete and persistence.")
         finally:
             service.should_exit=True;thread.join(timeout=10)
 

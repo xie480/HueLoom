@@ -12,6 +12,7 @@ from PIL import Image
 import anima_cards
 import workflow
 import server
+import studio
 import delivery
 import restore
 import sqlite3
@@ -135,6 +136,29 @@ class AnimaCardTests(unittest.TestCase):
         s=workflow.catalog("Anima");self.assertEqual(next(x for x in s["cards"] if x["id"]==key)["ref_profiles"][self.model],[changed[0]])
         p.update(expected=[],images=[image("white")]);self.post("anima-card-refs",p,400)
         self.assertEqual(workflow.compile_plan(c,"fixture")["graph"],before)
+
+    def test_gallery_refs_multi_import_and_originals_unchanged(self):
+        spec=self.edit(self.spec,"add",group=anima_cards.STYLE,file=self.model)["catalog"]
+        key=spec["anima_layout"]["added"][0]["id"]
+        works=self.home/"works";works.mkdir()
+        originals={}
+        with patch.object(studio,"HOME",self.home), patch.object(studio,"DATABASE",self.home/"gallery.sqlite"), patch.object(studio,"WORKS",works), patch.object(delivery,"WORKS",works):
+            studio.init(import_combos=False)
+            for ident,color in [("art-one","red"),("art-two","blue")]:
+                path=works/(ident+".png")
+                raw=base64.b64decode(image(color));path.write_bytes(raw)
+                originals[path]=raw
+                with studio.db() as c:
+                    c.execute("insert into art values(?,?,?,?,?,?,?,?)",(ident,"fixture-job",str(path),"待验收",len(raw),"{}","fixture",studio.now()))
+            p={"config":config(spec),"id":key,"action":"upload","expected":[],"gallery_ids":["art-one","missing"]}
+            self.post("anima-card-refs",p,400)
+            self.assertEqual(anima_cards.read_refs(self.home),{})
+            p["gallery_ids"]=["art-one","art-one"];self.post("anima-card-refs",p,400)
+            p["gallery_ids"]=["art-one","art-two"]
+            result=self.post("anima-card-refs",p)
+            self.assertEqual(len(result["refs"]),2)
+            for path,raw in originals.items():self.assertEqual(path.read_bytes(),raw)
+            self.assertEqual({(self.home/"input"/"anima_cards"/name).read_bytes() for name in result["refs"]},set(originals.values()))
 
     def test_backup_sidecar_restores_layout_and_refs(self):
         spec=self.edit(self.spec,"add",group=anima_cards.STYLE,file=self.model)["catalog"]

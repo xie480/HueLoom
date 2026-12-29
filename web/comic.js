@@ -881,10 +881,10 @@ $('title').onchange = () =>
 // 打开应用内部对话框。
 function panel(title) {
   const content = $('content')
-  const h = document.createElement('b')
-  h.textContent = title
-  content.replaceChildren(h)
+  $('panelTitle').textContent = title
+  content.replaceChildren()
   $('panel').showModal()
+  content.scrollTop = 0
   return content
 }
 $('projects').onclick = () => {

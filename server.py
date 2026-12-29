@@ -1,6 +1,7 @@
 """绘序回环 API，浏览器与 Skill 共享同一命令入口。"""
 
 import io
+import base64
 import re
 import json
 import os
@@ -357,6 +358,29 @@ def edit_anima_card(data):
         return {"catalog": new_spec, "config": new_config, "changed": changed}
 
 
+def gallery_reference_images(ids):
+    """Resolve only real, active artwork IDs and read bounded local image bytes."""
+    if not isinstance(ids, list) or not 1 <= len(ids) <= anima_cards.MAX_IMAGES:
+        raise ValueError("一次最多选择 20 张图库参考图")
+    if any(not isinstance(ident, str) or not ident or len(ident) > 120 for ident in ids):
+        raise ValueError("作品标识无效")
+    if len(set(ids)) != len(ids):
+        raise ValueError("请勿重复选择相同作品")
+    images, total = [], 0
+    with db() as c:
+        for ident in ids:
+            _, path = asset(c, ident)
+            with path.open("rb") as src:
+                raw = src.read(anima_cards.MAX_IMAGE_BYTES + 1)
+            if not raw or len(raw) > anima_cards.MAX_IMAGE_BYTES:
+                raise ValueError("单张图库参考图不得超过 10 MB")
+            total += len(raw)
+            if total > anima_cards.MAX_TOTAL_BYTES:
+                raise ValueError("本批图库参考图不得超过 40 MB")
+            images.append(base64.b64encode(raw).decode("ascii"))
+    return images
+
+
 def edit_anima_card_refs(data):
     with anima_cards.LOCK:
         config, spec = anima_configuration(data)
@@ -371,8 +395,13 @@ def edit_anima_card_refs(data):
         before = card["ref_profiles"].get(file, [])
         if data.get("expected") != before:
             raise ValueError("参考图已变化，请刷新后再编辑")
+        encoded = data.get("images")
+        if "gallery_ids" in data:
+            if data["action"] != "upload" or encoded:
+                raise ValueError("图库导入仅支持新增参考图")
+            encoded = gallery_reference_images(data["gallery_ids"])
         refs = anima_cards.edit_refs(workflow.HOME, ROOT, key, file, before, data["action"],
-            target=data.get("target"), encoded=data.get("images"))
+            target=data.get("target"), encoded=encoded)
         return {"id": key, "file": file, "refs": refs, "catalog": catalog("Anima", spec["anima_layout"])}
 
 

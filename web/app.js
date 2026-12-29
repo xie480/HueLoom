@@ -177,10 +177,11 @@ function btn(op, label, key = '', cls = '') {
 
 // 打开原生对话框并把焦点移入。
 function sheet(title, body, wide = false) {
-  $('sheet').innerHTML = `<h2>${esc(title)}</h2>` + body
+  $('modalTitle').textContent = title
+  $('sheet').innerHTML = body
   $('modal').classList.toggle('wide', wide)
   if (!$('modal').open) $('modal').showModal()
-  $('modal').scrollTop = 0
+  $('sheet').scrollTop = 0
 }
 
 // 构造下拉框，键值保持版本信息。
@@ -503,7 +504,7 @@ function managedCardReferences(c) {
     const url='/media/anima_cards/'+encodeURIComponent(image)
     return `<div class="managed-reference"><a href="${url}" data-image-preview aria-haspopup="dialog" title="查看参考图 ${index+1}"><img loading="lazy" decoding="async" alt="参考图 ${index+1}" src="${url}?thumb=true"></a><div class="ref-actions">${index===0?'<small class="ref-cover">封面</small>':btn('coverAnimaRef','设封面',keyFor(image),'quiet')}${btn('replaceAnimaRef','替换',keyFor(image),'quiet')}${btn('removeAnimaRef','移除',keyFor(image),'quiet')}</div></div>`
   }).join('')}</div></div>`:'<small class="empty-ref">暂无参考图</small>'}
-  <div class="ref-upload-row">${btn('uploadAnimaRefs','＋ 上传参考图',c.id,'quiet')}<small>支持多选</small><input type="file" hidden data-anima-ref-upload="${esc(c.id)}" accept="image/jpeg,image/png,image/webp" multiple></div></div>`
+  <div class="ref-upload-row">${btn('uploadAnimaRefs','＋ 上传参考图',c.id,'quiet')}${btn('galleryAnimaRefs','从作品图库选择',c.id,'quiet')}<small>支持多选</small><input type="file" hidden data-anima-ref-upload="${esc(c.id)}" accept="image/jpeg,image/png,image/webp" multiple></div></div>`
 }
 
 function filterAnimaModels() {
@@ -606,7 +607,7 @@ function readReferenceFile(file) {
   })
 }
 
-async function updateAnimaRefs(action,id,file,target,files=[]) {
+async function updateAnimaRefs(action,id,file,target,files=[],galleryIds=[]) {
   if (spec?.name!=='Anima' || animaEditBusy || generating) throw Error('当前有操作正在执行，请稍后')
   const c=spec.cards.find(card=>card.id===id)
   if (!c || values[keys(c)[1]]!==file) throw Error('LoRA 已切换，请重新操作')
@@ -615,14 +616,51 @@ async function updateAnimaRefs(action,id,file,target,files=[]) {
   const original=spec
   animaEditBusy=true
   try {
-    const images=await Promise.all(files.map(readReferenceFile))
-    const result=await api('anima-card-refs',{action,id,target,images,config:config(),expected:refsFor(c,file)||[]})
+    const gallerySheet=galleryIds.length?$('refGalleryGrid'):null
+    const source=galleryIds.length?{gallery_ids:galleryIds}:{images:await Promise.all(files.map(readReferenceFile))}
+    const result=await api('anima-card-refs',{action,id,target,...source,config:config(),expected:refsFor(c,file)||[]})
+    if(gallerySheet?.isConnected && $('modal').open)$('modal').close()
     if (spec!==original) {note('参考图已保存');return}
     spec=result.catalog
     render()
     saveWorkbench()
     note('参考图已保存')
   } finally {animaEditBusy=false}
+}
+
+function refreshRefGallerySelection() {
+  const grid=$('refGalleryGrid')
+  if(!grid)return
+  const q=$('refGallerySearch').value.trim().toLowerCase()
+  grid.querySelectorAll('[data-ref-gallery-card]').forEach(card=>{
+    card.hidden=!card.dataset.refGalleryCard.includes(q)
+  })
+  const count=grid.querySelectorAll('input[data-ref-gallery-id]:checked').length
+  $('refGalleryCount').textContent='已选 '+count+' / 20 张'+(count>20?'，请减少选择':'')
+  const confirm=$('sheet').querySelector('[data-op="confirmGalleryRefs"]')
+  confirm.disabled=!count || count>20
+}
+
+async function pickAnimaRefGallery(id) {
+  const card=spec?.cards?.find(c=>c.id===id)
+  if(!card || spec.name!=='Anima')throw Error('LoRA 卡片不存在')
+  const file=values[keys(card)[1]]
+  await sync(true)
+  const list=state.art.filter(a=>a.status!=='已删除')
+  const rows=list.map(a=>{
+    const plan=state.jobs.find(j=>j.id===a.job)?.plan
+    const title=a.info?.title || plan?.title || a.id
+    const url='/media/art/'+encodeURIComponent(a.id)
+    const terms=[title,plan?.character,plan?.date,a.status].join(' ').toLowerCase()
+    return `<article class="ref-gallery-card" data-ref-gallery-card="${esc(terms)}">
+      <a href="${url}" data-image-preview aria-haspopup="dialog" title="预览原图"><img loading="lazy" src="${url}?thumb=true" alt="${esc(title)}"></a>
+      <label><input type="checkbox" data-ref-gallery-id="${esc(a.id)}" aria-label="${esc('选择 '+title)}"><span>${esc(title)}<small>${esc(a.status)}</small></span></label></article>`
+  }).join('')
+  sheet('从作品图库选择参考图',`<p class="sub">原图不会移动或删除。最多 20 张，单张 10 MB、合计 40 MB；点击图片可放大预览。</p>
+    <div class="bar ref-gallery-filter"><input id="refGallerySearch" placeholder="搜索作品名、角色、日期或状态"><small id="refGalleryCount" role="status">已选 0 / 20 张</small></div>
+    <div id="refGalleryGrid" class="ref-gallery-grid">${rows||'<p class="sub">暂无可选作品</p>'}</div>
+    <div class="ref-gallery-footer">${btn('confirmGalleryRefs','导入所选参考图',JSON.stringify([id,file]),'primary')}</div>`,true)
+  refreshRefGallerySelection()
 }
 
 function chooseAnimaRefs(id, replaceFile=null) {
@@ -800,7 +838,7 @@ function desk() {
         `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes" placeholder="留空使用当前正向提示词">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}" placeholder="${id === 'title' ? '留空随机名称' : id === 'count' ? '默认 1' : '可选'}" ${id === 'count' ? 'min="1" max="100" step="1"' : ''}>`}</label>`,
     )
     .join('')}
-  <div class="sticky"><label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('generate', '生成', '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
+  <div class="sticky generation-dock" role="region" aria-label="生成操作"><label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('generate', '生成', '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
 }
 
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
@@ -1224,7 +1262,7 @@ function acceptCandidate(id){
   const summary=[c.summary,'IP：'+(c.ip||row.group),'原创方向：'+c.direction,c.persona?'第一人称：'+c.persona:'',c.characters.length?'角色：'+c.characters.join('、'):'',panels].filter(Boolean).join('\n\n')
   editor('topic',{data:{name:c.title,summary,series:row.group+' · '+row.category,rules:'保持原创，核对来源和角色设定；不自动生成或投稿。',source:c.source.url}},false)
   editing.candidate=id
-  $('sheet').querySelector('h2').textContent='核对并转为正式题材'
+  $('modalTitle').textContent='核对并转为正式题材'
   const save=$('sheet').querySelector('[data-op="save"]')
   save.textContent='确认转为题材'
 }
@@ -1532,6 +1570,13 @@ async function action(op, key) {
     return mutateAnimaLayout('delete',{id:key})
   }
   if (op === 'uploadAnimaRefs') return chooseAnimaRefs(key)
+  if (op === 'galleryAnimaRefs') return pickAnimaRefGallery(key)
+  if (op === 'confirmGalleryRefs') {
+    const [id,file]=JSON.parse(key)
+    const ids=[...$('refGalleryGrid').querySelectorAll('input[data-ref-gallery-id]:checked')].map(el=>el.dataset.refGalleryId)
+    if(!ids.length||ids.length>20)throw Error('请选择 1–20 张作品')
+    return updateAnimaRefs('upload',id,file,null,[],ids)
+  }
   if (['removeAnimaRef','coverAnimaRef','replaceAnimaRef'].includes(op)) {
     const [id,file,target]=JSON.parse(key)
     if (op==='replaceAnimaRef') return chooseAnimaRefs(id,target)
@@ -1836,6 +1881,7 @@ function onInput({ target: el }) {
   }
 
   if (el.id==='animaModelSearch') return filterAnimaModels()
+  if (el.id==='refGallerySearch' || d.refGalleryId) return refreshRefGallerySelection()
   if (d.animaRefUpload && el.files?.length) {
     const id=d.animaRefUpload
     const file=values[id+'/lora_name']

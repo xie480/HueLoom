@@ -94,11 +94,14 @@
       accept="image/png,image/jpeg,image/webp"
     />
     <input type="file" id="assets" multiple hidden accept="image/png,.svg" />
-    <dialog id="panel">
-      <form method="dialog">
-        <button class="close" aria-label="关闭">×</button>
-      </form>
-      <div id="content"></div>
+    <dialog id="panel" class="scroll-dialog" aria-labelledby="panelTitle">
+      <div class="dialog-heading">
+        <h2 id="panelTitle"></h2>
+        <form method="dialog" class="dialog-close-form">
+          <button class="close dialog-close" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 6.5l11 11m0-11-11 11"/></svg></button>
+        </form>
+      </div>
+      <div id="content" class="dialog-scroll-body"></div>
     </dialog>
     <output role="alert" id="notice" hidden></output>
   </body>

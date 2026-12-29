@@ -25,9 +25,12 @@
       <nav id="nav"></nav>
       <main id="main" aria-live="polite">正在读取本机工作流…</main>
     </div>
-    <dialog id="modal">
-      <button class="close" data-op="close" aria-label="关闭">×</button>
-      <div id="sheet"></div>
+    <dialog id="modal" class="scroll-dialog" aria-labelledby="modalTitle">
+      <div class="dialog-heading">
+        <h2 id="modalTitle"></h2>
+        <button type="button" class="close dialog-close" data-op="close" aria-label="关闭" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 6.5l11 11m0-11-11 11"/></svg></button>
+      </div>
+      <div id="sheet" class="dialog-scroll-body"></div>
     </dialog>
     <dialog id="imagePreview" aria-labelledby="previewTitle">
       <div class="preview-toolbar">
@@ -40,7 +43,7 @@
           <button type="button" id="previewZoom" aria-label="适应窗口">适应窗口</button>
           <button type="button" id="previewActual" aria-label="原尺寸">100%</button>
         </div>
-        <button type="button" id="previewClose" aria-label="关闭图片预览">×</button>
+        <button type="button" id="previewClose" class="dialog-close" aria-label="关闭图片预览" title="关闭"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M6.5 6.5l11 11m0-11-11 11"/></svg></button>
       </div>
       <div id="previewStage">
         <div id="previewSurface">

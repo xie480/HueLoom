@@ -215,7 +215,7 @@ class StudioTests(unittest.TestCase):
         )
         p = workflow.compile_plan(self.config, "test")
         self.assertEqual(p["summary"]["positive"], "word0, word2, tea")
-        self.assertEqual(p["summary"]["second"], "word0, word2, word35, tea")
+        self.assertEqual(p["summary"]["second"], f"word0, word2, word{len(cards) - 1}, tea")
         self.assertTrue(p["graph"]["2189"]["inputs"]["switch"])
         self.assertEqual(p["graph"][cards[2]["id"]]["inputs"]["previous"][0], cards[1]["id"])
 

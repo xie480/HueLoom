@@ -312,7 +312,6 @@
 }
 #panel {
   width: min(92vw, 530px);
-  padding: 24px;
 }
 #content {
   display: grid;
