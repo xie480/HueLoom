@@ -24,7 +24,9 @@ def check():
     original_hash = workflow.digest(source)
     inventory = requests.get("http://127.0.0.1:8188/models/loras", timeout=8)
     inventory.raise_for_status()
-    assert inventory.json()
+    models=inventory.json()
+    assert len(models)>1
+    fresh_model=models[-1]
     with tempfile.TemporaryDirectory(dir=r"D:\Codex\HueLoom\temp") as folder:
         path=Path(folder); (path/"input").mkdir()
         (path/"mapping.json").write_bytes((original/"mapping.json").read_bytes())
@@ -48,6 +50,18 @@ def check():
                 page=browser.new_page(viewport={"width":1450,"height":950})
                 errors=[]; page.on("pageerror",lambda error:errors.append(str(error)))
                 page.set_default_timeout(12000)
+                # A changing server list: first hide one real model from the
+                # earlier response, then allow the fresh request through.
+                hide_new={"enabled":True}
+                asset_calls=[]
+                def asset_response(route):
+                    response=route.fetch()
+                    data=response.json()
+                    asset_calls.append(len(data["loras"]))
+                    if hide_new["enabled"]:
+                        data["loras"]=[model for model in data["loras"] if model!=fresh_model]
+                    route.fulfill(response=response,json=data)
+                page.route("**/api/assets",asset_response)
                 page.goto("http://"+server.HOST)
                 page.wait_for_selector("[data-card-id]")
                 expect(page.locator(".connection-badge")).to_have_attribute("data-connection-state","connected")
@@ -55,6 +69,16 @@ def check():
                 # The app calls actual backend and actual ComfyUI model inventory.
                 page.locator('[data-op="addAnimaCard"]').first.click()
                 expect(page.locator("#animaModel")).to_be_visible()
+                expect(page.locator("#animaModelStatus")).to_contain_text("已从 ComfyUI 刷新")
+                assert fresh_model not in page.locator("#animaModel").locator("option").evaluate_all("(es)=>es.map(e=>e.value)")
+                selected=page.locator("#animaModel").input_value()
+                old_calls=len(asset_calls)
+                hide_new["enabled"]=False
+                page.locator("#modal [data-op=refreshLoras]").click()
+                expect(page.locator("#animaModelStatus")).to_contain_text("已从 ComfyUI 刷新")
+                page.wait_for_function("(name)=>[...document.querySelector('#animaModel').options].some(o=>o.value===name)",arg=fresh_model)
+                assert len(asset_calls)>old_calls
+                assert page.locator("#animaModel").input_value()==selected
                 page.locator("#animaModel").select_option(index=0)
                 page.locator('[data-op="confirmAddAnimaCard"]').click()
                 expect(page.locator("[data-card-id]")).to_have_count(original_count+1)
@@ -105,7 +129,7 @@ def check():
                 browser.close()
             assert workflow.digest(source)==original_hash
             assert len(json.loads((path/"anima-card-layout.json").read_text(encoding="utf8"))["layout"]["added"])==0
-            print("Browser PASS: real model list, add, drag, multi-upload, cover, lightbox navigation, replace, reload, unlink, delete and persistence.")
+            print("Browser PASS: real model list refresh, add, drag, multi-upload, cover, lightbox navigation, replace, reload, unlink, delete and persistence.")
         finally:
             service.should_exit=True;thread.join(timeout=10)
 

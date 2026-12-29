@@ -22,7 +22,7 @@ let state,
 let loadedCombo = null
 let generating = false
 let assetLists = { sources: [], loras: [] }
-let assetsReady = false, assetsLoading = false
+let assetsReady = false, assetsRequest = null
 let animaEditBusy = false, draggedAnimaCard = null
 const animaEmptyLayout = () => ({added:[], removed:[], order:[]})
 const animaGroups = ['画风 LoRA', '画风辅助 LoRA']
@@ -337,18 +337,28 @@ function paintComfy(status) {
 }
 // LoRA/reference lists are unavailable during a cold start. Retry once the
 // connection is healthy, without exposing transport errors as startup toasts.
-async function refreshAssets() {
-  if (assetsReady || assetsLoading || comfyStatus?.state !== 'connected') return
-  assetsLoading = true
+async function refreshAssets(force = false) {
+  if (!force && (assetsReady || assetsRequest || comfyStatus?.state !== 'connected')) return
+  // A manual refresh must start after any in-flight poll so it cannot reuse an
+  // older response, e.g. after the user copied a new file to ComfyUI/models/loras.
+  while (assetsRequest) {
+    try { await assetsRequest } catch {}
+    if (!force) return
+  }
+  const request = api('assets')
+  assetsRequest = request
   try {
-    const lists = await api('assets')
-    if (comfyStatus?.state === 'connected') {
+    const lists = await request
+    if (!Array.isArray(lists.loras) || !Array.isArray(lists.images)) throw Error('模型列表返回格式异常')
+    if (force || comfyStatus?.state === 'connected') {
       assetLists = {sources: lists.images, loras: lists.loras}
       assetsReady = true
     }
-  } catch {
+    return lists
+  } catch (error) {
+    if (force) throw error
     // The next health poll retries; manually entered reference paths still work.
-  } finally {assetsLoading = false}
+  } finally {if(assetsRequest===request)assetsRequest=null}
 }
 async function refreshComfy() {
   if(comfyChecking) return
@@ -496,10 +506,45 @@ function managedCardReferences(c) {
   <div class="ref-upload-row">${btn('uploadAnimaRefs','＋ 上传参考图',c.id,'quiet')}<small>支持多选</small><input type="file" hidden data-anima-ref-upload="${esc(c.id)}" accept="image/jpeg,image/png,image/webp" multiple></div></div>`
 }
 
+function filterAnimaModels() {
+  const select=$('animaModel'), search=$('animaModelSearch')
+  if(!select || !search)return
+  const q=search.value.toLowerCase()
+  for(const option of select.options)option.hidden=!option.value.toLowerCase().includes(q)
+  const first=[...select.options].find(option=>!option.hidden)
+  if(!select.selectedOptions.length || select.selectedOptions[0]?.hidden) select.value=first?.value || ''
+  const confirm=$('modal').querySelector('[data-op="confirmAddAnimaCard"]')
+  if(confirm)confirm.disabled=!select.value
+}
+
+async function refreshLoras() {
+  const modalSelect=$('animaModel')
+  const message=$('animaModelStatus')
+  if(message)message.textContent='正在从 ComfyUI 服务读取模型列表…'
+  const old=modalSelect?.value
+  try {
+    const lists=await refreshAssets(true)
+    if(!lists)return
+    if(modalSelect && modalSelect.isConnected){
+      modalSelect.innerHTML=assetLists.loras.map(file=>`<option value="${esc(file)}">${esc(file)}</option>`).join('')
+      if(old && assetLists.loras.includes(old))modalSelect.value=old
+      filterAnimaModels()
+      message.textContent=`已从 ComfyUI 刷新 · ${assetLists.loras.length} 个 LoRA`
+    }else note(`已从 ComfyUI 刷新 ${assetLists.loras.length} 个 LoRA`)
+  }catch(error){
+    if(message?.isConnected)message.textContent='刷新失败，保留上次列表：'+error.message
+    else note('刷新 LoRA 失败：'+error.message)
+  }
+}
+
 async function addAnimaCard(group) {
-  if (!assetLists.loras.length) await refreshAssets()
-  if (!assetLists.loras.length) throw Error('ComfyUI 尚未返回 LoRA 模型列表，请重新检测连接')
-  sheet('新增 '+group,`<p class="sub">从本机模型库选择。默认关闭，不改变已有卡片或精修链。</p><label>搜索模型<input id="animaModelSearch" placeholder="输入文件名筛选"></label><label>LoRA 模型<select id="animaModel" size="6">${assetLists.loras.map(file=>`<option value="${esc(file)}">${esc(file)}</option>`).join('')}</select></label>${btn('confirmAddAnimaCard','新增卡片',group,'primary')}`)
+  sheet('新增 '+group,`<p class="sub">从本机模型库选择。默认关闭，不改变已有卡片或精修链。</p>
+    <div class="bar">${btn('refreshLoras','刷新 LoRA 列表','','quiet')}<small id="animaModelStatus" role="status">正在读取模型列表…</small></div>
+    <label>搜索模型<input id="animaModelSearch" placeholder="输入文件名筛选"></label>
+    <label>LoRA 模型<select id="animaModel" size="6">${assetLists.loras.map(file=>`<option value="${esc(file)}">${esc(file)}</option>`).join('')}</select></label>
+    ${btn('confirmAddAnimaCard','新增卡片',group,'primary')}`)
+  filterAnimaModels()
+  await refreshLoras()
 }
 
 async function mutateAnimaLayout(action, details) {
@@ -694,7 +739,7 @@ function desk() {
   ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
   ${workbenchResults()}
-  <div class="bar"><h2>LoRA 卡片</h2>${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
+  <div class="bar"><h2>LoRA 卡片</h2>${btn('refreshLoras','刷新 LoRA 列表','','quiet')}${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
   <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...(spec.name==='Anima' ? animaGroups : [...new Set(visibleCards().map(category))]).map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
   <div class="lora-groups" data-workflow="${esc(spec.name)}">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>${presetGallery}
@@ -1433,6 +1478,7 @@ async function action(op, key) {
   if (op === 'pickCombo') return pickCombo()
   if (op === 'pickApply') { await apply(key); $('modal').close(); return }
 
+  if (op === 'refreshLoras') return refreshLoras()
   if (op === 'addAnimaCard') return addAnimaCard(key)
   if (op === 'confirmAddAnimaCard') {
     const file=$('animaModel').value
@@ -1757,13 +1803,7 @@ function onInput({ target: el }) {
     }
   }
 
-  if (el.id==='animaModelSearch') {
-    const q=el.value.toLowerCase()
-    for(const option of $('animaModel').options)option.hidden=!option.value.toLowerCase().includes(q)
-    const first=[...$('animaModel').options].find(option=>!option.hidden)
-    if(first && $('animaModel').selectedOptions[0]?.hidden) $('animaModel').value=first.value
-    return
-  }
+  if (el.id==='animaModelSearch') return filterAnimaModels()
   if (d.animaRefUpload && el.files?.length) {
     const id=d.animaRefUpload
     const file=values[id+'/lora_name']

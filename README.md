@@ -70,7 +70,7 @@ flowchart LR
 
 日常生图支持自由创作，无需绑定题材；标题留空自动生成随机名称，候选数默认 1，角色与分镜均可留空。
 
-Anima 卡片布局按实际 API 图编译，新增/移除会自动连接 previous、主链输出及对应触发词端口；原始 ComfyUI JSON 作为只读基线，已保存完整组合保留各自布局。拖拽与上下移只改变页面显示，不修改 LoRA 的加载顺序。
+Anima 卡片布局按实际 API 图编译，新增/移除会自动连接 previous、主链输出及对应触发词端口；原始 ComfyUI JSON 作为只读基线，已保存完整组合保留各自布局。拖拽与上下移只改变页面显示，不修改 LoRA 的加载顺序。新增选择器会从 ComfyUI 重新读取模型清单，也可点击「刷新 LoRA 列表」强制重新查询；复制模型文件后不需要重启服务。
 
 参考图为每张卡片、每个 LoRA 文件的独立元数据，在本机 anima-card-references.json 持久化；多选上传至 ComfyUI 的 input/anima_cards，删除参考图仅解除关联，不删除磁盘文件。默认布局保存在 HueLoom 数据目录的 anima-card-layout.json，不影响 Krea 2 或原始工作流。工作台备份会在 SQLite 快照旁同步保存 .anima-cards.json 元数据，每次恢复时读取对应快照；参考图实际像素文件仍由本机素材目录保留。
 
