@@ -25,7 +25,7 @@ def recover(snapshot, destination):
             target.commit()
     shutil.copyfile(HOME / "mapping.json", destination / "mapping.json")
     metadata = anima_cards.read_json(snapshot.with_suffix(".anima-cards.json"), {})
-    for name in ("anima-card-layout.json", "anima-card-references.json"):
+    for name in ("anima-card-layout.json", "anima-card-references.json", "krea-card-layout.json"):
         if name in metadata:
             anima_cards.atomic_json(destination / name, metadata[name])
 

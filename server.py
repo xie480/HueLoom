@@ -26,6 +26,7 @@ from studio import WORKS, db, decide, encode, get, init, prepare, record, save, 
 from workflow import SEEDS, STUDIO, catalog
 import workflow
 import anima_cards
+import krea_cards
 import lora_import
 import discovery
 import comic_export
@@ -387,10 +388,11 @@ async def reference(request: Request):
 
 def anima_configuration(data):
     config = data["config"]
-    if config.get("name") != "Anima":
-        raise ValueError("仅 Anima 支持此操作")
-    layout = config.get("anima_layout", anima_cards.empty_layout())
-    spec = catalog("Anima", layout)
+    name = config.get("name")
+    if name not in ("Anima", "Krea2"):
+        raise ValueError("工作流不支持此操作")
+    layout = config.get("anima_layout" if name == "Anima" else "krea_layout", anima_cards.empty_layout())
+    spec = catalog(name, layout)
     if config.get("version") != spec["version"] or set(config.get("values", {})) != set(spec["values"]):
         raise ValueError("LoRA 配置已变化，请刷新后再编辑")
     return config, spec
@@ -405,17 +407,23 @@ def edit_anima_card(data):
         file = data.get("file")
         if action == "add" and file not in get("/models/loras"):
             raise ValueError("所选 LoRA 模型不在本机列表中")
-        layout, changed = anima_cards.edit_layout(spec["anima_layout"], spec["cards"], action,
+        name = config["name"]
+        anima = name == "Anima"
+        field = "anima_layout" if anima else "krea_layout"
+        manager = anima_cards if anima else krea_cards
+        layout, changed = manager.edit_layout(spec[field], spec["cards"], action,
             key=data.get("id"), group=data.get("group"), file=file, target=data.get("target"), after=data.get("after", False))
-        # Validate both topology variants before committing the persistent default.
-        entry, nodes = workflow.mapping("Anima")
-        for graph in ("graph", "reference"):
-            if graph in entry:
-                anima_cards.effective_graph(entry[graph], nodes, layout)
-        new_spec = catalog("Anima", layout)
+        # Validate both Anima variants; Krea2 catalog validates its native slots.
+        if anima:
+            entry, nodes = workflow.mapping(name)
+            for graph in ("graph", "reference"):
+                if graph in entry:
+                    anima_cards.effective_graph(entry[graph], nodes, layout)
+        new_spec = catalog(name, layout)
         values = {key: config["values"].get(key, default) for key, default in new_spec["values"].items()}
-        new_config = dict(name="Anima", version=spec["version"], values=values, anima_layout=layout)
-        anima_cards.atomic_json(workflow.HOME / "anima-card-layout.json", {"version": spec["version"], "layout": layout})
+        new_config = dict(name=name, version=spec["version"], values=values, **{field: layout})
+        filename = "anima-card-layout.json" if anima else krea_cards.LAYOUT_FILE
+        anima_cards.atomic_json(workflow.HOME / filename, {"version": spec["version"], "layout": layout})
         new_spec["default_layout"] = layout
         return {"catalog": new_spec, "config": new_config, "changed": changed}
 
@@ -447,10 +455,11 @@ def edit_anima_card_refs(data):
     with anima_cards.LOCK:
         config, spec = anima_configuration(data)
         key = data["id"]
-        card = next((c for c in spec["cards"] if c["id"] == key and not c["refine"]), None)
+        anima = config["name"] == "Anima"
+        card = next((c for c in spec["cards"] if c["id"] == key and (not anima or not c["refine"])), None)
         if card is None:
             raise ValueError("LoRA 卡片不存在")
-        file = config["values"][key + "/lora_name"]
+        file = config["values"][key + ("/lora_name" if anima else "/lora")]
         if not isinstance(file, str) or not file or len(file) > 500:
             raise ValueError("请先选择有效 LoRA 模型")
         # A reference update must not overwrite a concurrent thumbnail operation.
@@ -464,7 +473,7 @@ def edit_anima_card_refs(data):
             encoded = gallery_reference_images(data["gallery_ids"])
         refs = anima_cards.edit_refs(workflow.HOME, ROOT, key, file, before, data["action"],
             target=data.get("target"), encoded=encoded)
-        return {"id": key, "file": file, "refs": refs, "catalog": catalog("Anima", spec["anima_layout"])}
+        return {"id": key, "file": file, "refs": refs, "catalog": catalog(config["name"], spec["anima_layout" if anima else "krea_layout"])}
 
 
 def edit_combo_refs(data):
@@ -517,7 +526,7 @@ def execute(op: str, data: dict):
                 raise ValueError("\u7ed8\u5e8f\u4ecd\u6709\u8fd0\u884c\u6216\u6392\u961f\u4efb\u52a1\uff0c\u4e3a\u907f\u514d\u4e2d\u65ad\u4e0d\u5141\u8bb8\u91cd\u542f")
             return comfy_recover(data.get("confirmed"))
         if op == "catalog":
-            return catalog(data["name"], data.get("anima_layout"))
+            return catalog(data["name"], data.get("anima_layout" if data["name"] == "Anima" else "krea_layout"))
         if op == "anima-card-edit":
             return edit_anima_card(data)
         if op == "lora-import-select":

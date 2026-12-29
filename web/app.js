@@ -26,6 +26,11 @@ let assetsReady = false, assetsRequest = null
 let animaEditBusy = false, draggedAnimaCard = null
 const animaEmptyLayout = () => ({added:[], removed:[], order:[]})
 const animaGroups = ['画风 LoRA', '画风辅助 LoRA']
+const kreaGroups = ['首采 LoRA', '二采 LoRA']
+const layoutKey = name => name === 'Anima' ? 'anima_layout' : 'krea_layout'
+const layoutVersionKey = name => name === 'Anima' ? 'anima_version' : 'krea_version'
+const cardGroups = () => spec.name === 'Anima' ? animaGroups : kreaGroups
+const layoutSnapshot = () => ({[layoutKey(spec.name)]:spec[layoutKey(spec.name)], [layoutVersionKey(spec.name)]:spec.version})
 const aliasSetting = 'LoRA 节点命名'
 const workbenchWatchKey = 'hueloom-current-batch'
 let watchedJobs = (sessionStorage.getItem(workbenchWatchKey) || '').split(',').filter(Boolean)
@@ -394,12 +399,12 @@ async function load(name, config = null, binding = null, restore = !config) {
   const draft = restore ? readDrafts()[name] : null
   const prior = config || draft?.config
   let next
-  if (name === 'Anima' && prior) {
-    try { next = await api('catalog', {name, anima_layout:prior.anima_layout || animaEmptyLayout()}) }
+  if (prior) {
+    try { next = await api('catalog', {name, [layoutKey(name)]:prior[layoutKey(name)] || animaEmptyLayout()}) }
     catch (error) { if (config) throw error; next = await api('catalog', {name}) }
   } else next = await api('catalog', {name})
   const restored = validDraft(draft,next)
-  if (name==='Anima' && !config && draft && !restored) next=await api('catalog',{name})
+  if (!config && draft && !restored) next=await api('catalog',{name})
   const [restoredTopic,restoredCombo] = restored
     ? await Promise.all([restoreBinding(draft.topic,['topic']),restoreBinding(draft.combo,['full','lora'])])
     : [null,null]
@@ -440,7 +445,7 @@ async function load(name, config = null, binding = null, restore = !config) {
 // 生成可保存的完整配置，保留未显示字段。
 function config() {
   if (fields.length) values[studio] = JSON.stringify(fields)
-  return { name: spec.name, version: spec.version, values, ...(spec.name === 'Anima' ? {anima_layout:spec.anima_layout} : {}) }
+  return { name: spec.name, version: spec.version, values, [layoutKey(spec.name)]:spec[layoutKey(spec.name)] }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -581,7 +586,7 @@ async function importAnimaLoras() {
 }
 
 async function addAnimaCard(group) {
-  sheet('新增 '+group,`<p class="sub">从本机模型库选择。默认关闭，不改变已有卡片或精修链。</p>
+  sheet('新增 '+group,`<p class="sub">从本机模型库选择。默认关闭，不改变已有卡片加载顺序或采样链。</p>
     <div class="bar">${btn('refreshLoras','刷新 LoRA 列表','','quiet')}<small id="animaModelStatus" role="status">正在读取模型列表…</small></div>
     <div class="lora-import"><div><strong>从本机导入 LoRA</strong><small>选择 .safetensors / .sft 模型，确认后剪切到 ComfyUI 的 loras 目录。</small></div>${btn('importAnimaLoras','打开文件资源管理器','','quiet')}</div>
     <label>搜索模型<input id="animaModelSearch" placeholder="输入文件名筛选"></label>
@@ -592,16 +597,16 @@ async function addAnimaCard(group) {
 }
 
 async function mutateAnimaLayout(action, details) {
-  if (spec?.name!=='Anima' || animaEditBusy || generating) throw Error('当前有操作正在执行，请稍后')
-  if (JSON.stringify(spec.anima_layout)!==JSON.stringify(spec.default_layout) && !await HueDialog.confirm('当前打开的是历史组合布局。新增、移除或排序将把当前布局保存为新的默认布局；其他组合快照保持不变。',{title:'更新默认 LoRA 布局',confirmLabel:'继续'}))return
+  if (!spec || animaEditBusy || generating) throw Error('当前有操作正在执行，请稍后')
+  if (JSON.stringify(spec[layoutKey(spec.name)])!==JSON.stringify(spec.default_layout) && !await HueDialog.confirm('当前打开的是历史组合布局。新增、移除或排序将把当前布局保存为新的默认布局；其他组合快照保持不变。',{title:'更新默认 LoRA 布局',confirmLabel:'继续'}))return
   const original = spec
   animaEditBusy = true
   try {
     const result = await api('anima-card-edit',{action,...details,config:config(),default_layout:spec.default_layout})
-    if (spec!==original) { note('布局已保存，下次载入 Anima 时生效'); return }
+    if (spec!==original) { note('布局已保存，下次载入对应工作流时生效'); return }
     spec = result.catalog
     values = result.config.values
-    fields = JSON.parse(values[studio])
+    fields = values[studio] ? JSON.parse(values[studio]) : []
     if (action!=='move') loadedCombo=null
     if ($('modal').open) $('modal').close()
     render()
@@ -620,7 +625,7 @@ function readReferenceFile(file) {
 }
 
 async function updateAnimaRefs(action,id,file,target,files=[],galleryIds=[]) {
-  if (spec?.name!=='Anima' || animaEditBusy || generating) throw Error('当前有操作正在执行，请稍后')
+  if (!spec || animaEditBusy || generating) throw Error('当前有操作正在执行，请稍后')
   const c=spec.cards.find(card=>card.id===id)
   if (!c || values[keys(c)[1]]!==file) throw Error('LoRA 已切换，请重新操作')
   if (files.length>20 || files.some(f=>f.size>10*1024*1024) || files.reduce((n,f)=>n+f.size,0)>40*1024*1024)
@@ -686,7 +691,7 @@ function refreshRefGallerySelection() {
 
 async function pickAnimaRefGallery(id) {
   const card=spec?.cards?.find(c=>c.id===id)
-  if(!card || spec.name!=='Anima')throw Error('LoRA 卡片不存在')
+  if(!card || (spec.name==='Anima' && card.refine))throw Error('LoRA 卡片不存在')
   const file=values[keys(card)[1]]
   return pickReferenceGallery('confirmGalleryRefs',JSON.stringify([id,file]))
 }
@@ -721,7 +726,7 @@ function chooseAnimaRefs(id, replaceFile=null) {
 function installAnimaDrag() {
   document.addEventListener('dragstart',event=>{
     const handle=event.target.closest('[data-drag-card]')
-    if(!handle || animaEditBusy || spec?.name!=='Anima')return
+    if(!handle || animaEditBusy || !spec)return
     draggedAnimaCard=handle.dataset.dragCard
     event.dataTransfer.effectAllowed='move'
     event.dataTransfer.setData('text/plain',draggedAnimaCard)
@@ -756,24 +761,24 @@ function category(c) {
 // Only the Anima refinement rail is hidden; the source configuration stays intact.
 function visibleCards() {
   // Group placement stays fixed; node ID only determines order inside each group.
-  const rank = c => spec.name === 'Anima' && c.group === '画风辅助' ? 1 : 0
+  const rank = c => cardGroups().indexOf(category(c))
   const display = new Map((spec.display_order || []).map((id,index)=>[id,index]))
   return spec.cards.filter(c => spec.name !== 'Anima' || !c.refine)
     .sort((a,b)=>rank(a)-rank(b)||(display.get(a.id) ?? Infinity)-(display.get(b.id) ?? Infinity)||a.id.localeCompare(b.id,'en',{numeric:true}))
 }
 function cards() {
-  const groups = spec.name==='Anima' ? animaGroups : [...new Set(visibleCards().map(category))]
+  const groups = cardGroups()
   return groups.map(group => {
     const list = visibleCards().filter(c => category(c) === group)
     const enabled = list.filter(c => values[keys(c)[0]]).length
-    return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small>${spec.name==='Anima'?btn('addAnimaCard','＋ 新增',group,'quiet'):''}</header><div class="grid">${list.map(c => {
+    return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small>${btn('addAnimaCard','＋ 新增',group,'quiet')}</header><div class="grid">${list.map(c => {
       const [on,file,w,t] = keys(c)
       const name = cardName(c)
       const text = String(values[file] || '')
       return `<div class="card" data-group="${esc(group)}" data-card-id="${esc(c.id)}" data-text="${esc((name+' '+text).toLowerCase())}">
-        <div class="card-main"><div class="card-title"><b>${esc(name)}</b>${btn('renameCard','命名',c.id,'quiet')}${spec.name==='Anima'?`<button type="button" class="quiet lora-drag" draggable="true" data-drag-card="${esc(c.id)}" title="拖动调整卡片位置，不改变加载顺序" aria-label="拖动调整 LoRA 卡片位置">↕</button>${btn('deleteAnimaCard','移除',c.id,'quiet')}`:''}</div><small class="card-identifier">#${esc(c.id)} · ${esc(text.split('\\').pop())}</small>${input(on,'启用') + input(w,'权重')}</div>
-        ${spec.name==='Anima'?managedCardReferences(c):references(refsFor(c,values[file]),'anima_cards')}
-        ${spec.name==='Anima'?`<div class="lora-order-controls">${btn('moveAnimaUp','↑ 上移',c.id,'quiet')}${btn('moveAnimaDown','↓ 下移',c.id,'quiet')}</div>`:''}
+        <div class="card-main"><div class="card-title"><b>${esc(name)}</b>${btn('renameCard','命名',c.id,'quiet')}${`<button type="button" class="quiet lora-drag" draggable="true" data-drag-card="${esc(c.id)}" title="拖动调整卡片位置，不改变加载顺序" aria-label="拖动调整 LoRA 卡片位置">↕</button>${btn('deleteAnimaCard','移除',c.id,'quiet')}`}</div><small class="card-identifier">#${esc(c.id)} · ${esc(text.split('\\').pop())}</small>${input(on,'启用') + input(w,'权重')}</div>
+        ${managedCardReferences(c)}
+        ${`<div class="lora-order-controls">${btn('moveAnimaUp','↑ 上移',c.id,'quiet')}${btn('moveAnimaDown','↓ 下移',c.id,'quiet')}</div>`}
         <details><summary>模型与触发词</summary>${input(file,'LoRA 文件')+(t?input(t,'触发词',true):'')}</details>
       </div>`
     }).join('')}</div></section>`
@@ -856,7 +861,7 @@ function desk() {
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
   ${workbenchResults()}
   <div class="bar"><h2>LoRA 卡片</h2>${btn('refreshLoras','刷新 LoRA 列表','','quiet')}${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
-  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...(spec.name==='Anima' ? animaGroups : [...new Set(visibleCards().map(category))]).map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
+  <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...(cardGroups()).map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
   <div class="lora-groups" data-workflow="${esc(spec.name)}">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>${presetGallery}
   <label>画幅${select('aspect', [
@@ -903,9 +908,9 @@ async function apply(key, binding = null) {
   )
     throw Error('组合与工作流不一致')
   let targetSpec=spec
-  if(spec.name==='Anima' && r.data.cards.some(member=>member.id ? !spec.cards.some(c=>c.id===member.id) : !spec.cards.some(c=>spec.values[keys(c)[1]]===member.file))) {
-    if(r.data.anima_version && r.data.anima_version!==spec.version) throw Error('保存的 LoRA 布局与源工作流版本不同')
-    const historical=await api('catalog',{name:'Anima',anima_layout:r.data.anima_layout || animaEmptyLayout()})
+  if(r.data.cards.some(member=>member.id ? !spec.cards.some(c=>c.id===member.id) : !spec.cards.some(c=>spec.values[keys(c)[1]]===member.file))) {
+    if(r.data[layoutVersionKey(spec.name)] && r.data[layoutVersionKey(spec.name)]!==spec.version) throw Error('保存的 LoRA 布局与源工作流版本不同')
+    const historical=await api('catalog',{name:spec.name,[layoutKey(spec.name)]:r.data[layoutKey(spec.name)] || animaEmptyLayout()})
     if (!await HueDialog.confirm('该组合包含当前已移除的 LoRA 节点。是否在当前工作台恢复其保存时的布局？默认布局和其他组合不会被修改。',{title:'恢复历史组合布局',confirmLabel:'恢复并载入'}))return
     targetSpec=historical
   }
@@ -1436,7 +1441,7 @@ function editor(kind, existing = null, copy = false) {
   if (kind === 'lora' && !existing) {
     data.cards = members()
     data.workflow = spec.name
-    if(spec.name==='Anima'){data.anima_layout=spec.anima_layout;data.anima_version=spec.version}
+    Object.assign(data,layoutSnapshot())
     if (!data.cards.length) throw Error('请先启用 LoRA')
   }
   if (['topic', 'draft', 'proposal'].includes(kind))
@@ -1535,7 +1540,7 @@ async function persist() {
   if ($('overwrite')?.checked) {
     if (kind === 'full') data.config = config()
     else
-      Object.assign(data, { cards: members(), workflow: spec.name, refs: [], ...(spec.name==='Anima'?{anima_layout:spec.anima_layout,anima_version:spec.version}:{}) })
+      Object.assign(data, { cards: members(), workflow: spec.name, refs: [], ...layoutSnapshot() })
   }
   if (kind === 'release') {
     Object.assign(data, {
@@ -1634,7 +1639,7 @@ async function action(op, key) {
   if (op === 'confirmAddAnimaCard') {
     const file=$('animaModel').value
     if (!file) throw Error('请选择 LoRA 模型')
-    return mutateAnimaLayout('add',{group:key==='画风辅助 LoRA'?'画风辅助':'画风',file})
+    return mutateAnimaLayout('add',{group:key.replace(/ LoRA$/,''),file})
   }
   if (op==='moveAnimaUp' || op==='moveAnimaDown') {
     const card=spec.cards.find(c=>c.id===key)
@@ -1984,7 +1989,7 @@ function onInput({ target: el }) {
   }
   if (d.animaRefUpload && el.files?.length) {
     const id=d.animaRefUpload
-    const file=values[id+'/lora_name']
+    const file=values[id+(spec.name==='Anima'?'/lora_name':'/lora')]
     const target=d.replace || null
     const files=[...el.files]
     el.value=''
@@ -2049,8 +2054,8 @@ function onInput({ target: el }) {
       const holder=el.closest('[data-card-id]')
       const card=spec.cards.find(c=>c.id===holder?.dataset.cardId)
       if(card) {
-        const old=holder.querySelector(spec.name==='Anima'?'.card-ref-management':'.ref-gallery, .empty-ref')
-        if (old) old.outerHTML=spec.name==='Anima'?managedCardReferences(card):references(refsFor(card,el.value),'anima_cards')
+        const old=holder.querySelector('.card-ref-management')
+        if (old) old.outerHTML=managedCardReferences(card)
         holder.querySelector('.card-title b').textContent=cardName(card)
         holder.querySelector('.card-identifier').textContent='#'+card.id+' · '+el.value.split('\\').pop()
       }

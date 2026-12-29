@@ -12,6 +12,7 @@ import requests
 
 from bridge import HOME, ROOT, URL, digest, source
 import anima_cards
+import krea_cards
 
 sys.path.append(str(ROOT / "custom_nodes/ComfyUI-EasyUseAnima"))
 def _build_advanced_prompts(*args):
@@ -81,11 +82,14 @@ def catalog(name, layout=None):
     """返回 GUI 与 CLI 共用的可编辑标量、预设及有序卡片。"""
     entry, nodes = mapping(name)
     graph = entry.get("reference", entry["graph"])
-    default_layout = anima_cards.read_default(HOME, entry["version"]) if name == "Anima" else None
+    manager = anima_cards if name == "Anima" else krea_cards
+    default_layout = manager.read_default(HOME, entry["version"])
+    layout = default_layout if layout is None else layout
+    reference_overrides = anima_cards.read_refs(HOME)
     if name == "Anima":
-        layout = default_layout if layout is None else layout
         graph, nodes = anima_cards.effective_graph(graph, nodes, layout)
-        reference_overrides = anima_cards.read_refs(HOME)
+    else:
+        graph = krea_cards.effective_graph(graph, layout)
     values = {}
     groups = {}
     for key, node in graph.items():
@@ -132,9 +136,9 @@ def catalog(name, layout=None):
                     ident = key + "/" + port
                     for field in ("on", "lora", "strength"):
                         values[ident + "/" + field] = item[field]
-                    cards.append(
-                        dict(id=ident, group="首采" if key == "535" else "二采", refs=[], refine=key == "536")
-                    )
+                    profiles = reference_overrides.get(ident, {})
+                    cards.append(dict(id=ident, group="首采" if key == "535" else "二采",
+                                      refs=profiles.get(item["lora"], []), ref_profiles=profiles, refine=key == "536"))
     result = dict(
         name=name,
         version=entry["version"],
@@ -144,8 +148,8 @@ def catalog(name, layout=None):
         presets=presets,
         profile=PROFILE if presets else {},
     )
-    if name == "Anima":
-        result.update(anima_layout=layout, default_layout=default_layout, display_order=anima_cards.visible_order(cards, layout))
+    result.update({("anima_layout" if name == "Anima" else "krea_layout"): layout},
+                  default_layout=default_layout, display_order=manager.visible_order(cards, layout))
     return result
 
 
@@ -187,7 +191,7 @@ def apply_profile(values, preset):
 def compile_plan(config, job):
     """编译已选版本与输入；只改 API 副本，不接受客户端传入节点或连接。"""
     name = config["name"]
-    layout = config.get("anima_layout", anima_cards.empty_layout()) if name == "Anima" else None
+    layout = config.get("anima_layout" if name == "Anima" else "krea_layout", anima_cards.empty_layout())
     spec = catalog(name, layout)
     if config["version"] != spec["version"]:
         raise ValueError("配置版本过期")
@@ -202,6 +206,8 @@ def compile_plan(config, job):
     graph = entry["reference" if values.get("reference/enabled") else "graph"]
     if name == "Anima":
         graph, _ = anima_cards.effective_graph(graph, nodes, layout)
+    else:
+        graph = krea_cards.effective_graph(graph, layout)
     for key in SEEDS[name]:
         if values[key] is None:
             values[key] = randbelow(2**52)
