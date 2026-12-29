@@ -215,7 +215,7 @@ def _validate_image(encoded):
     return raw, "hue-" + hashlib.sha256(raw).hexdigest() + "." + suffix
 
 
-def edit_refs(home, root, key, file, refs, action, target=None, encoded=None):
+def mutate_refs(root, folder_kind, refs, action, target=None, encoded=None):
     """Reference removal unlinks metadata only; never deletes original or uploaded images."""
     refs = list(dict.fromkeys(refs))
     if action in ("upload", "replace"):
@@ -228,8 +228,8 @@ def edit_refs(home, root, key, file, refs, action, target=None, encoded=None):
         checked = [_validate_image(x) for x in encoded]
         if sum(len(raw) for raw,_ in checked) > MAX_TOTAL_BYTES:
             raise ValueError("本次参考图不得超过 40 MB")
-        folder = root / "input" / "anima_cards"
-        if folder.resolve() != (root / "input").resolve() / "anima_cards":
+        folder = root / "input" / folder_kind
+        if folder.resolve() != (root / "input").resolve() / folder_kind:
             raise ValueError("参考图目录异常")
         folder.mkdir(parents=True, exist_ok=True)
         for raw, name in checked:
@@ -253,6 +253,11 @@ def edit_refs(home, root, key, file, refs, action, target=None, encoded=None):
         refs.insert(0, target)
     else:
         raise ValueError("参考图操作无效")
+    return refs
+
+
+def edit_refs(home, root, key, file, refs, action, target=None, encoded=None):
+    refs = mutate_refs(root, "anima_cards", refs, action, target, encoded)
     data = read_refs(home)
     data.setdefault(key, {})[file] = refs
     atomic_json(home / "anima-card-references.json", data)

@@ -45,7 +45,7 @@ async def local(request: Request, call_next):
         return Response(status_code=403)
     if request.method == "POST" and headers.get("x-hueloom") != "local":
         return Response(status_code=403)
-    if request.url.path == "/api/anima-card-refs":
+    if request.url.path in ("/api/anima-card-refs", "/api/combo-refs"):
         length = headers.get("content-length")
         if length and (not length.isdigit() or int(length) > 56 * 1024 * 1024):
             return JSONResponse({"error": "参考图请求超过大小限制"}, status_code=413)
@@ -77,9 +77,15 @@ def state(c, light=False):
     result = dict(jobs=jobs, art=arts)
     if not light:
         records = []
+        previews = {row["id"]: json.loads(row["refs"]) for row in c.execute("select id,refs from combo_previews")}
+        seen = set()
         for r in c.execute("select * from records order by rowid desc"):
             data = json.loads(r["data"])
             refs = [item["file"] for item in data.pop("refs", [])]
+            custom = r["id"] not in seen and r["kind"] in ("full", "lora") and r["id"] in previews
+            seen.add(r["id"])
+            if custom:
+                refs = previews[r["id"]]
             config = data.pop("config", None)
             preview_cards = []
             if r["kind"] == "full" and config:
@@ -94,7 +100,7 @@ def state(c, light=False):
                         card_id = key.rsplit("/", 1)[0]
                         if card_id + "/lora" in values:
                             preview_cards.append(dict(id=card_id, file=values[card_id + "/lora"]))
-            records.append(dict(r, data=data, refs=refs, preview_cards=preview_cards))
+            records.append(dict(r, data=data, refs=refs, refs_custom=custom, preview_cards=preview_cards))
         result["records"] = records
     return result
 
@@ -405,6 +411,30 @@ def edit_anima_card_refs(data):
         return {"id": key, "file": file, "refs": refs, "catalog": catalog("Anima", spec["anima_layout"])}
 
 
+def edit_combo_refs(data):
+    """Edit only display metadata for the latest active combo, leaving saved configuration immutable."""
+    action = data["action"]
+    encoded = data.get("images")
+    if "gallery_ids" in data:
+        if action != "upload" or encoded:
+            raise ValueError("图库导入仅支持新增参考图")
+        encoded = gallery_reference_images(data["gallery_ids"])
+    with db() as c:
+        item = record(c, data["id"], data["rev"])
+        current = c.execute("select max(rev) from records where id=?", (item["id"],)).fetchone()[0]
+        if item["kind"] not in ("full", "lora") or item["rev"] != current or item["data"].get("archived"):
+            raise ValueError("只能修改当前有效组合")
+        saved = c.execute("select refs from combo_previews where id=?", (item["id"],)).fetchone()
+        before = json.loads(saved["refs"]) if saved else [x["file"] for x in item["data"].get("refs", [])]
+        if data.get("expected") != before:
+            raise ValueError("参考图已变化，请刷新后再编辑")
+        refs = anima_cards.mutate_refs(ROOT, "anima_combo_examples", before, action,
+                                       target=data.get("target"), encoded=encoded)
+        c.execute("insert into combo_previews(id,refs) values(?,?) on conflict(id) do update set refs=excluded.refs",
+                  (item["id"], encode(refs)))
+        return {"id": item["id"], "rev": item["rev"], "refs": refs}
+
+
 @app.post("/api/{op}")
 def execute(op: str, data: dict):
     """处理本机命令，长耗时 I/O 不持有写事务。"""
@@ -440,6 +470,8 @@ def execute(op: str, data: dict):
             return lora_import.confirm(ROOT, data.get("token"), data.get("confirmed"))
         if op == "anima-card-refs":
             return edit_anima_card_refs(data)
+        if op == "combo-refs":
+            return edit_combo_refs(data)
         if op == "scan":
             scan()
             init()

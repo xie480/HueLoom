@@ -496,15 +496,27 @@ function refsFor(c, file) {
   return c.ref_profiles?.[file] || (file===spec.values[keys(c)[1]]?c.refs:[])
 }
 
+function managedReferenceStrip(refs, kind, keyFor, ops) {
+  return refs.length ? `<div class="ref-gallery"><small>参考图 · ${refs.length} 张（首张封面）</small><div class="ref-strip">${refs.map((image,index)=>{
+    const url='/media/'+kind+'/'+encodeURIComponent(image)
+    return `<div class="managed-reference"><a href="${url}" data-image-preview aria-haspopup="dialog" title="查看参考图 ${index+1}"><img loading="lazy" decoding="async" alt="参考图 ${index+1}" src="${url}?thumb=true"></a><div class="ref-actions">${index===0?'<small class="ref-cover">封面</small>':btn(ops.cover,'设封面',keyFor(image),'quiet')}${btn(ops.replace,'替换',keyFor(image),'quiet')}${btn(ops.remove,'移除',keyFor(image),'quiet')}</div></div>`
+  }).join('')}</div></div>`:'<small class="empty-ref">暂无参考图</small>'
+}
 function managedCardReferences(c) {
-  const file = values[keys(c)[1]]
-  const refs = [...new Set(refsFor(c,file) || [])]
-  const keyFor = image => JSON.stringify([c.id,file,image])
-  return `<div class="card-ref-management">${refs.length ? `<div class="ref-gallery"><small>参考图 · ${refs.length} 张（首张封面）</small><div class="ref-strip">${refs.map((image,index)=>{
-    const url='/media/anima_cards/'+encodeURIComponent(image)
-    return `<div class="managed-reference"><a href="${url}" data-image-preview aria-haspopup="dialog" title="查看参考图 ${index+1}"><img loading="lazy" decoding="async" alt="参考图 ${index+1}" src="${url}?thumb=true"></a><div class="ref-actions">${index===0?'<small class="ref-cover">封面</small>':btn('coverAnimaRef','设封面',keyFor(image),'quiet')}${btn('replaceAnimaRef','替换',keyFor(image),'quiet')}${btn('removeAnimaRef','移除',keyFor(image),'quiet')}</div></div>`
-  }).join('')}</div></div>`:'<small class="empty-ref">暂无参考图</small>'}
+  const file=values[keys(c)[1]]
+  const refs=[...new Set(refsFor(c,file)||[])]
+  const strip=managedReferenceStrip(refs,'anima_cards',image=>JSON.stringify([c.id,file,image]),
+    {cover:'coverAnimaRef',replace:'replaceAnimaRef',remove:'removeAnimaRef'})
+  return `<div class="card-ref-management">${strip}
   <div class="ref-upload-row">${btn('uploadAnimaRefs','＋ 上传参考图',c.id,'quiet')}${btn('galleryAnimaRefs','从作品图库选择',c.id,'quiet')}<small>支持多选</small><input type="file" hidden data-anima-ref-upload="${esc(c.id)}" accept="image/jpeg,image/png,image/webp" multiple></div></div>`
+}
+function managedComboReferences(r) {
+  const key=ref(r)
+  const refs=[...new Set(r.refs||[])]
+  const strip=refs.length || r.refs_custom ? managedReferenceStrip(refs,'anima_combo_examples',image=>JSON.stringify([key,image]),
+    {cover:'coverComboRef',replace:'replaceComboRef',remove:'removeComboRef'}) : comboReferences(r)
+  return `<div class="card-ref-management combo-ref-management" data-combo-ref-key="${esc(key)}">${strip}
+  <div class="ref-upload-row">${btn('uploadComboRefs','＋ 上传参考图',key,'quiet')}${btn('galleryComboRefs','从作品图库选择',key,'quiet')}<small>支持多选，仅影响预览</small><input type="file" hidden data-combo-ref-upload="${esc(key)}" accept="image/jpeg,image/png,image/webp" multiple></div></div>`
 }
 
 function filterAnimaModels() {
@@ -628,6 +640,37 @@ async function updateAnimaRefs(action,id,file,target,files=[],galleryIds=[]) {
   } finally {animaEditBusy=false}
 }
 
+let comboRefBusy=false
+function currentComboForPreview(key) {
+  const r=state.records.find(x=>ref(x)===key && ['full','lora'].includes(x.kind))
+  if (!r || !latest(r.kind).some(x=>ref(x)===key)) throw Error('组合已变化，请刷新')
+  return r
+}
+function chooseComboRefs(key,target=null) {
+  currentComboForPreview(key)
+  const input=document.querySelector('[data-combo-ref-upload="'+CSS.escape(key)+'"]')
+  if(!input)throw Error('组合不存在')
+  input.multiple=!target
+  input.dataset.replace=target||''
+  input.click()
+}
+async function updateComboRefs(action,key,target,files=[],galleryIds=[]) {
+  if(comboRefBusy)throw Error('当前正在保存组合参考图')
+  const r=currentComboForPreview(key)
+  if(files.length>20 || files.some(f=>f.size>10*1024*1024) || files.reduce((n,f)=>n+f.size,0)>40*1024*1024)
+    throw Error('最多20张，单张10 MB、总计40 MB')
+  comboRefBusy=true
+  try{
+    const gallerySheet=galleryIds.length?$('refGalleryGrid'):null
+    const source=galleryIds.length?{gallery_ids:galleryIds}:{images:await Promise.all(files.map(readReferenceFile))}
+    await api('combo-refs',{id:r.id,rev:r.rev,action,target,...source,expected:r.refs||[]})
+    if(gallerySheet?.isConnected && $('modal').open)$('modal').close()
+    await sync()
+    if(selected===3)render()
+    note('组合参考图已保存')
+  }finally{comboRefBusy=false}
+}
+
 function refreshRefGallerySelection() {
   const grid=$('refGalleryGrid')
   if(!grid)return
@@ -637,7 +680,7 @@ function refreshRefGallerySelection() {
   })
   const count=grid.querySelectorAll('input[data-ref-gallery-id]:checked').length
   $('refGalleryCount').textContent='已选 '+count+' / 20 张'+(count>20?'，请减少选择':'')
-  const confirm=$('sheet').querySelector('[data-op="confirmGalleryRefs"]')
+  const confirm=$('sheet').querySelector('[data-op="confirmGalleryRefs"], [data-op="confirmComboGalleryRefs"]')
   confirm.disabled=!count || count>20
 }
 
@@ -645,6 +688,10 @@ async function pickAnimaRefGallery(id) {
   const card=spec?.cards?.find(c=>c.id===id)
   if(!card || spec.name!=='Anima')throw Error('LoRA 卡片不存在')
   const file=values[keys(card)[1]]
+  return pickReferenceGallery('confirmGalleryRefs',JSON.stringify([id,file]))
+}
+
+async function pickReferenceGallery(confirmOp, confirmKey) {
   await sync(true)
   const list=state.art.filter(a=>a.status!=='已删除')
   const rows=list.map(a=>{
@@ -659,7 +706,7 @@ async function pickAnimaRefGallery(id) {
   sheet('从作品图库选择参考图',`<p class="sub">原图不会移动或删除。最多 20 张，单张 10 MB、合计 40 MB；点击图片可放大预览。</p>
     <div class="bar ref-gallery-filter"><input id="refGallerySearch" placeholder="搜索作品名、角色、日期或状态"><small id="refGalleryCount" role="status">已选 0 / 20 张</small></div>
     <div id="refGalleryGrid" class="ref-gallery-grid">${rows||'<p class="sub">暂无可选作品</p>'}</div>
-    <div class="ref-gallery-footer">${btn('confirmGalleryRefs','导入所选参考图',JSON.stringify([id,file]),'primary')}</div>`,true)
+    <div class="ref-gallery-footer">${btn(confirmOp,'导入所选参考图',confirmKey,'primary')}</div>`,true)
   refreshRefGallerySelection()
 }
 
@@ -913,10 +960,10 @@ function members() {
 
 // 共用组合卡片浏览原始参考；自建组合无成图时明确标注成员参考。
 function comboReferences(r) {
-  if (r.refs?.length) return references(r.refs,'anima_combo_examples','组合参考图')
-  if (r.data.workflow && r.data.workflow !== spec.name) return '<small class="empty-ref">暂无本组合参考图</small>'
+  if (r.refs_custom || r.refs?.length) return references(r.refs,'anima_combo_examples','组合参考图')
+  if (r.data.workflow && r.data.workflow !== spec?.name) return '<small class="empty-ref">暂无本组合参考图</small>'
   const files = (r.data.cards || r.preview_cards || []).flatMap(m => {
-    const c = spec.cards.find(c => c.id===m.id)
+    const c = spec?.cards?.find(c => c.id===m.id)
     return c ? refsFor(c,m.file) : []
   })
   return references(files,'anima_cards','成员参考 · 非组合出图')
@@ -969,7 +1016,7 @@ function library(kinds) {
         return `<article data-text="${esc(JSON.stringify(r.data).toLowerCase())}">
     <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}</small>
     <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
-    ${combo ? comboReferences(r) : ''}
+    ${combo ? (current ? managedComboReferences(r) : comboReferences(r)) : ''}
     <div class="bar">${btn('detail', '详情', key)}
     ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
     ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
@@ -1569,6 +1616,20 @@ async function action(op, key) {
     if (!await HueDialog.confirm('移除这张卡片及当前生成图中的对应节点，自动修复链路。不删除磁盘模型，旧完整组合仍保留原快照。',{title:'移除 LoRA 节点',confirmLabel:'移除节点',danger:true})) return
     return mutateAnimaLayout('delete',{id:key})
   }
+  if (op === 'uploadComboRefs') return chooseComboRefs(key)
+  if (op === 'galleryComboRefs') {currentComboForPreview(key);return pickReferenceGallery('confirmComboGalleryRefs',key)}
+  if (op === 'confirmComboGalleryRefs') {
+    const ids=[...$('refGalleryGrid').querySelectorAll('input[data-ref-gallery-id]:checked')].map(el=>el.dataset.refGalleryId)
+    if(!ids.length||ids.length>20)throw Error('请选择 1–20 张作品')
+    return updateComboRefs('upload',key,null,[],ids)
+  }
+  if (['removeComboRef','coverComboRef','replaceComboRef'].includes(op)) {
+    const [combo,target]=JSON.parse(key)
+    if(op==='replaceComboRef')return chooseComboRefs(combo,target)
+    if(op==='removeComboRef' && !await HueDialog.confirm('仅解除此组合与参考图的关联，不删除磁盘图片。',
+      {title:'移除参考图',confirmLabel:'移除'}))return
+    return updateComboRefs(op==='coverComboRef'?'cover':'remove',combo,target)
+  }
   if (op === 'uploadAnimaRefs') return chooseAnimaRefs(key)
   if (op === 'galleryAnimaRefs') return pickAnimaRefGallery(key)
   if (op === 'confirmGalleryRefs') {
@@ -1882,6 +1943,11 @@ function onInput({ target: el }) {
 
   if (el.id==='animaModelSearch') return filterAnimaModels()
   if (el.id==='refGallerySearch' || d.refGalleryId) return refreshRefGallerySelection()
+  if (d.comboRefUpload && el.files?.length) {
+    const key=d.comboRefUpload,target=d.replace||null,files=[...el.files]
+    el.value=''
+    return updateComboRefs(target?'replace':'upload',key,target,files).catch(e=>note(e.message))
+  }
   if (d.animaRefUpload && el.files?.length) {
     const id=d.animaRefUpload
     const file=values[id+'/lora_name']

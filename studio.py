@@ -52,6 +52,7 @@ def init(import_combos=True):
         c.executescript("""
         create table if not exists records(id text, rev integer, kind text, data text,
             stamp text, primary key(id, rev));
+        create table if not exists combo_previews(id text primary key, refs text not null);
         create table if not exists jobs(id text primary key, state text, plan text,
             confirmed text, remote text, detail text, stamp text);
         create table if not exists art(id text primary key, job text, path text unique,
