@@ -5,6 +5,8 @@
   <img src="docs/assets/hueloom-logo.svg" width="400" alt="HueLoom · 绘序">
 </picture>
 
+[简体中文](README.md) · [English](README.en.md)
+
 ### 从灵感到作品，把 AI 创作串成一条完整工作流
 
 **云端发现题材 · 本机生图 · 组合管理 · 作品验收 · 漫画编辑 · 跨平台发布**
