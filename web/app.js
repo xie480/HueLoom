@@ -2148,7 +2148,56 @@ function initPreview() {
 }
 
 // 首屏按需加载配置，轮询仅在页面可见时执行。
+// One global, reversible scroll jump; the active direction reflects real position.
+function installPageJump() {
+  const button=$('pageJump')
+  let queued=false
+  function update() {
+    queued=false
+    const root=document.scrollingElement || document.documentElement
+    const max=Math.max(0,root.scrollHeight-innerHeight)
+    button.hidden=max<=4
+    const atEnd=max>4 && max-scrollY<=12
+    button.dataset.direction=atEnd?'up':'down'
+    const label=atEnd?'返回顶部':'滑到底部'
+    button.setAttribute('aria-label',label)
+    button.title=label
+    button.querySelector('span').textContent=atEnd?'回顶部':'到底部'
+    // Measure the actual dock rather than assuming its width/height, including
+    // mobile layouts and the optional cancel control.
+    const dock=document.querySelector('.generation-dock')
+    if(dock){
+      const rect=dock.getBoundingClientRect()
+      if(innerWidth<=730){
+        button.style.right='12px'
+        button.style.bottom=(Math.max(0,innerHeight-rect.top)+10)+'px'
+      }else{
+        button.style.right=(Math.max(0,innerWidth-rect.left)+12)+'px'
+        button.style.bottom='16px'
+      }
+    }else{
+      button.style.right=''
+      button.style.bottom=''
+    }
+  }
+  function schedule() {
+    if(!queued){queued=true;requestAnimationFrame(update)}
+  }
+  button.addEventListener('click',()=>{
+    const root=document.scrollingElement || document.documentElement
+    const target=button.dataset.direction==='up'?0:root.scrollHeight
+    window.scrollTo({top:target,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+  })
+  window.addEventListener('scroll',schedule,{passive:true})
+  window.addEventListener('resize',schedule,{passive:true})
+  const observer=new ResizeObserver(schedule)
+  observer.observe($('main'))
+  observer.observe(document.body)
+  schedule()
+}
+
 async function start() {
+  installPageJump()
   initPreview()
   installAnimaDrag()
   document.addEventListener('input', onInput)

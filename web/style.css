@@ -1067,3 +1067,19 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 .ref-gallery-card label span { min-width:0; overflow-wrap:anywhere; }
 .ref-gallery-card label small { display:block; }
 .ref-gallery-footer { position:sticky; bottom:0; z-index:2; display:flex; justify-content:flex-end; padding:10px 0 0; background:var(--paper); }
+
+/* Global page jump stays outside the workbench dock and modal top layer. */
+.page-jump {
+  position:fixed; right:24px; bottom:max(16px,env(safe-area-inset-bottom));
+  z-index:11; display:flex; align-items:center; gap:6px;
+  padding:10px 12px; min-height:42px;
+  border:1px solid #d8cebd; border-radius:23px;
+  background:#faf7f0; color:#695e51; box-shadow:0 4px 16px #33281720;
+  font-size:12px; white-space:nowrap;
+}
+.page-jump svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; transition:transform .18s; }
+.page-jump[data-direction="up"] svg { transform:rotate(180deg); }
+.page-jump:hover { background:#ecd7cd; border-color:#dfc4b7; color:var(--red); }
+.page-jump:focus-visible { outline:2px solid var(--red); outline-offset:3px; }
+@media (max-width:730px) { .page-jump { right:12px; bottom:max(10px,env(safe-area-inset-bottom)); } }
+@media (prefers-reduced-motion:reduce) { .page-jump svg { transition:none; } }
