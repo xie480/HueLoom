@@ -74,7 +74,7 @@ function onPositivePaste(event) {
   const el = event.target
   if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')) return
   const { param, field } = el.dataset
-  const isPositive = ['537/value', '2151:2/value', '2177:2178/value'].includes(param)
+  const isPositive = ['537/value', '18/text', '2151:2/value', '2177:2178/value'].includes(param)
     || (field !== undefined && fields?.[field]?.pane === 'positive')
   if (!isPositive || !event.clipboardData || el.readOnly || el.disabled) return
   const text = event.clipboardData.getData('text/plain')
@@ -116,6 +116,16 @@ function saveWorkbench() {
 }
 
 // Never restore stale node IDs after a workflow definition changes.
+function upgradeKreaTriggers(config, catalog) {
+  if (catalog.name !== 'Krea2' || !config?.values || typeof config.values !== 'object') return config
+  const values = {...config.values}
+  for (const card of catalog.cards) {
+    const key=card.id+'/trigger_words'
+    if (!Object.hasOwn(values,key)) values[key]=''
+  }
+  return {...config,values}
+}
+
 function validDraft(draft, catalog) {
   if (!draft || draft.config?.name !== catalog.name ||
       draft.config.version !== catalog.version ||
@@ -403,6 +413,8 @@ async function load(name, config = null, binding = null, restore = !config) {
     try { next = await api('catalog', {name, [layoutKey(name)]:prior[layoutKey(name)] || animaEmptyLayout()}) }
     catch (error) { if (config) throw error; next = await api('catalog', {name}) }
   } else next = await api('catalog', {name})
+  if (draft?.config) draft.config=upgradeKreaTriggers(draft.config,next)
+  config=upgradeKreaTriggers(config,next)
   const restored = validDraft(draft,next)
   if (!config && draft && !restored) next=await api('catalog',{name})
   const [restoredTopic,restoredCombo] = restored
@@ -481,7 +493,7 @@ function keys(card) {
   return (
     spec.name === 'Anima'
       ? ['enabled', 'lora_name', 'strength', 'trigger_words']
-      : ['on', 'lora', 'strength']
+      : ['on', 'lora', 'strength', 'trigger_words']
   ).map((k) => card.id + '/' + k)
 }
 
@@ -797,7 +809,7 @@ function desk() {
     <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f, i) => (f.pane === 'negative' ? field(f, i) : '')).join('')}</details>
     <details><summary>其余 Studio 字段</summary>${fields.map((f, i) => (f.pane === 'positive' && i !== main ? field(f, i) : '')).join('')}</details>`
     : input('537/value', '正向提示词', true) +
-      input('539/value', '负向提示词', true)
+      input('539/value', '负向提示词', true) + '<details><summary>二采提示词（可选）</summary>' + input('18/text','二采独立正向',true) + '</details>'
   const switches = anima
     ? {
         '2140/value': '质量档 · 关闭为快速',
@@ -825,6 +837,7 @@ function desk() {
     ...spec.cards.flatMap(keys),
     '537/value',
     '539/value',
+    '18/text',
     '2151:1/value',
     '2151:2/value',
     '2151:3/value',
@@ -936,7 +949,7 @@ async function apply(key, binding = null) {
     next[on] = true
     next[file] = member.file
     next[w] = member.strength
-    if (t) next[t] = member.trigger
+    if (t) next[t] = member.trigger || ''
   }
   spec=targetSpec
   values = next

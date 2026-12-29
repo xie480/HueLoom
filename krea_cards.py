@@ -65,6 +65,13 @@ def effective_graph(graph, layout):
     return result
 
 
+def applies(slot):
+    """Match rgthree's actual model/CLIP strength gate (single or split)."""
+    strength = slot["strength"]
+    clip = slot.get("strengthTwo")
+    return slot["on"] is True and (strength != 0 or (clip if clip is not None else strength) != 0)
+
+
 def visible_order(cards, layout):
     current = [c["id"] for c in cards]
     return [k for k in layout["order"] if k in current] + [k for k in current if k not in layout["order"]]

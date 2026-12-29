@@ -136,6 +136,8 @@ def catalog(name, layout=None):
                     ident = key + "/" + port
                     for field in ("on", "lora", "strength"):
                         values[ident + "/" + field] = item[field]
+                    # HueLoom-owned metadata: native rgthree has no trigger input.
+                    values[ident + "/trigger_words"] = ""
                     profiles = reference_overrides.get(ident, {})
                     cards.append(dict(id=ident, group="首采" if key == "535" else "二采",
                                       refs=profiles.get(item["lora"], []), ref_profiles=profiles, refine=key == "536"))
@@ -188,6 +190,21 @@ def apply_profile(values, preset):
     values["2177:2180/value"] = bool(preset["positive"].strip())
 
 
+def compatible_values(config, spec):
+    """Upgrade only missing Krea2 trigger metadata, never replace archived inputs."""
+    values = deepcopy(config["values"])
+    if spec["name"] == "Krea2":
+        for card in spec["cards"]:
+            key = card["id"] + "/trigger_words"
+            values.setdefault(key, "")
+    return values
+
+
+def krea_prompt(base, members):
+    words = [c["trigger"] for c in members if c["trigger"]]
+    return ", ".join(words + ([base] if base.strip() else [])) if words else base
+
+
 def compile_plan(config, job):
     """编译已选版本与输入；只改 API 副本，不接受客户端传入节点或连接。"""
     name = config["name"]
@@ -195,7 +212,7 @@ def compile_plan(config, job):
     spec = catalog(name, layout)
     if config["version"] != spec["version"]:
         raise ValueError("配置版本过期")
-    values = deepcopy(config["values"])
+    values = compatible_values(config, spec)
     # 早期归档的原图始终旁路参考适配器，按已确认的历史状态迁移。
     if name == "Anima" and "reference/enabled" not in values:
         values["reference/enabled"] = False
@@ -252,16 +269,23 @@ def compile_plan(config, job):
     else:
         model = values["497:494/unet_name"]
         pos, neg = values["537/value"], values["539/value"]
+        secondary = values["18/text"]
         for card in spec["cards"]:
             key = card["id"] + "/"
-            if values[key + "on"]:
+            node, port = card["id"].split("/")
+            slot = dict(graph[node]["inputs"][port],
+                        on=values[key + "on"], strength=values[key + "strength"])
+            words = values[key + "trigger_words"]
+            if not isinstance(words, str):
+                raise ValueError("LoRA 触发词必须为文本")
+            if krea_cards.applies(slot):
                 active.append(
                     dict(
                         id=card["id"],
                         file=values[key + "lora"],
                         strength=values[key + "strength"],
                         refine=card["refine"],
-                        trigger="",
+                        trigger=", ".join(w.strip() for w in words.replace("\n", ",").split(",") if w.strip()),
                     )
                 )
         for saver in SAVERS[name]:
@@ -271,6 +295,9 @@ def compile_plan(config, job):
         if type(value) != type(default) and not ({type(value), type(default)} <= {float, int}):
             raise ValueError("参数类型不匹配 " + key)
         node, *path = key.split("/")
+        if name == "Krea2" and key.endswith("/trigger_words"):
+            # This is frozen config metadata, not a ComfyUI loader widget.
+            continue
         if key == "reference/enabled" or (node not in graph and node in entry.get("reference", {})):
             continue
         if graph[node]["class_type"] == "LoadImage":
@@ -283,11 +310,17 @@ def compile_plan(config, job):
         target[path[-1]] = value
     words = [c["trigger"] for c in active if c["trigger"] and not c["refine"]]
     all_words = [c["trigger"] for c in active if c["trigger"]]
+    if name == "Krea2":
+        # Two independent model/CLIP loaders: stage 2 is not cumulative.
+        pos = krea_prompt(pos, [c for c in active if not c["refine"]])
+        secondary = krea_prompt(secondary, [c for c in active if c["refine"]])
+        graph["537"]["inputs"]["value"] = pos
+        graph["18"]["inputs"]["text"] = secondary
     summary = dict(
         model=model,
-        positive=", ".join(words + [pos]),
+        positive=", ".join(words + [pos]) if name == "Anima" else pos,
         negative=neg,
-        second=", ".join(all_words + [pos]) if name == "Anima" and quality else "",
+        second=(", ".join(all_words + [pos]) if quality else "") if name == "Anima" else secondary,
         loras=active,
         seeds=[values[k] for k in SEEDS[name]],
     )

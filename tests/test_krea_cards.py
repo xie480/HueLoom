@@ -83,6 +83,52 @@ class KreaCardsTest(unittest.TestCase):
         self.assertEqual(workflow.catalog("Krea2")["krea_layout"], moved["catalog"]["krea_layout"])
         self.assertEqual(len(workflow.catalog("Krea2", anima_cards.empty_layout())["cards"]), len(self.spec["cards"]))
 
+    def test_trigger_stages_raw_config_and_zero_strength(self):
+        first = self.edit(self.spec, "add", group="首采", file=self.file)
+        second = self.edit(first["catalog"], "add", group="二采", file=self.file)
+        cfg = second["config"]
+        a,b = first["changed"],second["changed"]
+        for card in second["catalog"]["cards"]:
+            cfg["values"][card["id"]+"/on"] = False
+        cfg["values"].update({
+            "537/value":"main scene", "539/value":"negative", "18/text":"refine scene",
+            a+"/on":True, a+"/strength":0.75, a+"/trigger_words":" @artist, one\n two ",
+            b+"/on":True, b+"/strength":0.8, b+"/trigger_words":" second, @color ",
+        })
+        stored = deepcopy(cfg)
+        plan = workflow.compile_plan(cfg, "trigger")
+        self.assertEqual(plan["graph"]["537"]["inputs"]["value"], "@artist, one, two, main scene")
+        self.assertEqual(plan["graph"]["18"]["inputs"]["text"], "second, @color, refine scene")
+        self.assertEqual(plan["graph"]["539"]["inputs"]["value"], "negative")
+        self.assertEqual(plan["summary"]["positive"], plan["graph"]["537"]["inputs"]["value"])
+        self.assertEqual(plan["summary"]["second"], plan["graph"]["18"]["inputs"]["text"])
+        self.assertEqual(plan["config"]["values"]["537/value"], "main scene")
+        self.assertEqual(plan["config"]["values"]["18/text"], "refine scene")
+        self.assertEqual(cfg,stored)
+        self.assertEqual([m["trigger"] for m in plan["summary"]["loras"]], ["@artist, one, two", "second, @color"])
+        for ident,prompt,port in [(a,"537","value"),(b,"18","text")]:
+            node,slot = ident.split("/")
+            self.assertNotIn("trigger_words", plan["graph"][node]["inputs"][slot])
+            for enabled,weight,applied in [(True,0,False),(True,0.75,True),(False,0.75,False)]:
+                t=deepcopy(cfg)
+                t["values"][ident+"/on"]=enabled
+                t["values"][ident+"/strength"]=weight
+                p=workflow.compile_plan(t,"case")
+                self.assertEqual(ident in [m["id"] for m in p["summary"]["loras"]], applied)
+                base = cfg["values"][prompt+"/"+port]
+                self.assertEqual(p["graph"][prompt]["inputs"][port] != base,applied)
+        self.assertTrue(krea_cards.applies({"on":True,"strength":0,"strengthTwo":0.5}))
+        self.assertFalse(krea_cards.applies({"on":True,"strength":0,"strengthTwo":0}))
+        legacy = deepcopy(cfg)
+        legacy["values"] = {k:v for k,v in legacy["values"].items() if not k.endswith("/trigger_words")}
+        raw = workflow.compile_plan(legacy,"legacy")
+        self.assertEqual(raw["graph"]["537"]["inputs"]["value"],"main scene")
+        self.assertEqual(raw["graph"]["18"]["inputs"]["text"],"refine scene")
+        self.assertNotIn(a+"/trigger_words",legacy["values"])
+        bad=deepcopy(cfg);bad["values"][a+"/trigger_words"]=None
+        with self.assertRaises(ValueError):
+            workflow.compile_plan(bad,"bad")
+
     def test_delete_all_and_readd(self):
         spec = self.spec
         for key in [c["id"] for c in spec["cards"]]:

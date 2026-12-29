@@ -393,6 +393,7 @@ def anima_configuration(data):
         raise ValueError("工作流不支持此操作")
     layout = config.get("anima_layout" if name == "Anima" else "krea_layout", anima_cards.empty_layout())
     spec = catalog(name, layout)
+    config = dict(config, values=workflow.compatible_values(config, spec))
     if config.get("version") != spec["version"] or set(config.get("values", {})) != set(spec["values"]):
         raise ValueError("LoRA 配置已变化，请刷新后再编辑")
     return config, spec
