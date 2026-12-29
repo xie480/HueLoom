@@ -959,6 +959,37 @@ function members() {
 }
 
 // 共用组合卡片浏览原始参考；自建组合无成图时明确标注成员参考。
+function loraMembers(r) {
+  return r.kind==='full' ? (r.preview_cards||[]) : (r.preview_cards?.length ? r.preview_cards : (r.data.cards||[]))
+}
+function loraDisplayName(workflow,member) {
+  const alias=member.id && latest('setting').find(r=>r.data.name===aliasSetting)?.data.aliases?.[workflow+':'+member.id]
+  return alias || String(member.file||'').split(/[\\/]/).pop().replace(/\.(safetensors|sft)$/i,'')
+}
+function loraSearch(workflow,members) {
+  return (members||[]).map(m=>loraDisplayName(workflow,m)+' '+m.file).join(' ')
+}
+function usedLoras(workflow,members,label) {
+  if(!Array.isArray(members)) return `<section class="used-loras"><strong>${esc(label)}</strong><small>旧记录未保存 LoRA 信息</small></section>`
+  if(!members.length)return `<section class="used-loras"><strong>${esc(label)} · 0</strong><small>未使用 LoRA</small></section>`
+  return `<section class="used-loras" aria-label="${esc(label)}"><strong>${esc(label)} · ${members.length}</strong><ul>${members.map(m=>`<li><span title="${esc(loraDisplayName(workflow,m))}">${esc(loraDisplayName(workflow,m))}${!m.id?' <small class="lora-name-fallback">文件名回退</small>':''}</span><code title="${esc(m.file)}">${esc(m.file)}</code></li>`).join('')}</ul></section>`
+}
+function comboLoras(r) {
+  return usedLoras(r.data.workflow||'Anima',loraMembers(r),'已启用 LoRA')
+}
+function artworkLoras(job) {
+  const seen=new Set()
+  let source=job
+  while(source && !seen.has(source.id)) {
+    seen.add(source.id)
+    if(Array.isArray(source.preview_loras))return {workflow:source.workflow||'',members:source.preview_loras,inherited:source!==job}
+    if(!source.plan.upscale)break
+    const origin=source.plan.origin
+    const sourceId=state.art.find(a=>a.id===origin)?.job || (/^[a-f0-9]{32}-[0-9]+-[0-9]+$/.test(origin||'')?origin.split('-')[0]:null)
+    source=sourceId?state.jobs.find(j=>j.id===sourceId):null
+  }
+  return {workflow:'',members:null,inherited:!!job?.plan?.upscale}
+}
 function comboReferences(r) {
   if (r.refs_custom || r.refs?.length) return references(r.refs,'anima_combo_examples','组合参考图')
   if (r.data.workflow && r.data.workflow !== spec?.name) return '<small class="empty-ref">暂无本组合参考图</small>'
@@ -980,8 +1011,8 @@ function oldestCombos(entries) {
 function pickCombo() {
   const data = oldestCombos(['full','lora'].flatMap(kind=>latest(kind)))
   sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><input id="combo-search" placeholder="搜索组合名称、模型或成员"><div class="combo-picker grid">${data.map(r => {
-    const members = r.data.cards || r.preview_cards || []
-    return `<article data-combo-search="${esc((r.data.name+' '+members.map(m=>m.file).join(' ')).toLowerCase())}"><small>${esc(names[r.kind])} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
+    const members = loraMembers(r)
+    return `<article data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
   }).join('') || '<p>尚未保存组合。</p>'}</div>`,true)
 }
 function renameCard(key) {
@@ -1013,10 +1044,10 @@ function library(kinds) {
         const current = latest(r.kind).some((x) => ref(x) === key)
         const group = r.kind === 'topic'
         const combo = ['full', 'lora'].includes(r.kind)
-        return `<article data-text="${esc(JSON.stringify(r.data).toLowerCase())}">
+        return `<article data-text="${esc((JSON.stringify(r.data)+(combo?loraSearch(r.data.workflow||'Anima',loraMembers(r)):'')).toLowerCase())}">
     <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}</small>
     <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
-    ${combo ? (current ? managedComboReferences(r) : comboReferences(r)) : ''}
+    ${combo ? (current ? managedComboReferences(r) : comboReferences(r)) + comboLoras(r) : ''}
     <div class="bar">${btn('detail', '详情', key)}
     ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
     ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
@@ -1036,6 +1067,7 @@ function gallery(items = state.art, compact = false) {
       .map((a) => {
         const j = state.jobs.find((j) => j.id === a.job)
         const p = j.plan
+        const loras = artworkLoras(j)
         const id = a.id
         const label = a.status === '成片' ? '保留' : a.status
         const text = [
@@ -1046,6 +1078,7 @@ function gallery(items = state.art, compact = false) {
           label,
           a.info.rating,
           a.info.note,
+          loraSearch(loras.workflow,loras.members),
         ].join(' ')
         return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}</small>
     ${compact ? '' : `<label class="art-select" title="选择对比或批处理"><input type="checkbox" data-art="${id}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${chosen.has(id) ? 'checked' : ''}></label>`}</div>
@@ -1057,6 +1090,7 @@ function gallery(items = state.art, compact = false) {
     <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('comic', '漫画编辑', id)}${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
+    ${usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('copyPositive', '复制正向提示词', id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
       })
       .join('') || '还没有作品'

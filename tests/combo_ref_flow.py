@@ -33,15 +33,25 @@ def check():
             Image.new("RGB",(48,36),color).save(path)
             paths[name]=path
         original_bytes={name:path.read_bytes() for name,path in paths.items()}
-        full={"name":"Complete fixture","config":{"name":"Krea2","values":{}}}
-        lora={"name":"Locked fixture","cards":[],"refs":[{"file":"legacy.png","evidence":{"test":1}}]}
+        full={"name":"Complete fixture","config":{"name":"Krea2","values":{
+            "k1/on":True,"k1/lora":"general/kept.safetensors","k2/on":False,"k2/lora":"never.safetensors"}}}
+        lora={"name":"Locked fixture","cards":[{"id":"a1","file":"anime/locked.safetensors"},{"file":"legacy/unknown.safetensors"}],
+              "refs":[{"file":"legacy.png","evidence":{"test":1}}]}
         with studio.db() as c:
             for key,kind,data in [("full-fixture","full",full),("lora-fixture","lora",lora)]:
                 c.execute("insert into records values(?,1,?,?,?)",(key,kind,studio.encode(data),studio.now()))
-            c.execute("insert into jobs values(?,?,?,?,?,?,?)",("gallery-job","\u5b8c\u6210",json.dumps({"title":"Gallery fixture","graph":{}}),"","","",studio.now()))
-            for ident in ("gallery-one","gallery-two"):
+            studio.save(c,"setting",{"name":"\u004c\u006f\u0052\u0041 \u8282\u70b9\u547d\u540d","aliases":{"Anima:a1":"Locked alias","Krea2:k1":"Complete alias","Anima:old":"Frozen alias"}})
+            plan={"title":"Gallery fixture","group":"Fixture","date":"2026-12-29","graph":{},
+                  "config":{"name":"Anima","values":{"old/enabled":True,"old/lora_name":"historic/frozen.safetensors","old/strength":0.7,
+                            "unused/enabled":False,"unused/lora_name":"unused.safetensors","unused/strength":1}},
+                  "summary":{"loras":[{"file":"historic/frozen.safetensors","strength":0.7}]}}
+            upscale={"title":"Upscale fixture","group":"Fixture","date":"2026-12-29","graph":{},"upscale":True,
+                     "origin":"gallery-one","config":{"name":"Anima"},"summary":{"operation":"upscale"}}
+            for job,params in [("gallery-job",plan),("upscale-job",upscale)]:
+                c.execute("insert into jobs values(?,?,?,?,?,?,?)",(job,"\u5b8c\u6210",json.dumps(params),"","","",studio.now()))
+            for ident,job in [("gallery-one","gallery-job"),("gallery-two","upscale-job")]:
                 path=paths[ident]
-                c.execute("insert into art values(?,?,?,?,?,?,?,?)",(ident,"gallery-job",str(path),"\u5f85\u9a8c\u6536",path.stat().st_size,json.dumps({"title":ident}),"fixture",studio.now()))
+                c.execute("insert into art values(?,?,?,?,?,?,?,?)",(ident,job,str(path),"\u5f85\u9a8c\u6536",path.stat().st_size,json.dumps({"title":ident}),"fixture",studio.now()))
         server.HOST="127.0.0.1:18184"
         service=uvicorn.Server(uvicorn.Config(server.app,host="127.0.0.1",port=18184,log_level="error"))
         thread=threading.Thread(target=service.run,daemon=True);thread.start()
@@ -61,6 +71,15 @@ def check():
                     panel=page.locator('[data-combo-ref-key="'+key+'@1"]')
                     expect(panel).to_be_visible()
                     expect(panel.locator(".managed-reference")).to_have_count(existing)
+                    combo=panel.locator("xpath=..")
+                    expect(combo.locator(".used-loras li")).to_have_count(2 if existing else 1)
+                    expected_name,expected_file=("Locked alias","anime/locked.safetensors") if existing else ("Complete alias","general/kept.safetensors")
+                    expect(combo.locator(".used-loras li span").first).to_have_text(expected_name)
+                    expect(combo.locator(".used-loras li code").first).to_have_text(expected_file)
+                    if existing:
+                        expect(combo.locator(".lora-name-fallback")).to_have_count(1)
+                        expect(combo.locator(".used-loras li code").last).to_have_text("legacy/unknown.safetensors")
+                    expect(combo.locator(".used-loras")).not_to_contain_text("never.safetensors")
                     with page.expect_file_chooser() as event:
                         panel.locator('[data-op="uploadComboRefs"]').click()
                     assert event.value.is_multiple()
@@ -94,6 +113,15 @@ def check():
                     page.reload()
                     expect(nav).to_be_visible();nav.click()
                     expect(panel.locator(".managed-reference")).to_have_count(existing+3)
+                    page.locator('#nav [data-op="page"][data-key="2"]').click()
+                    for ident in ("gallery-one","gallery-two"):
+                        card=page.locator(".art-card").filter(has=page.get_by_role("heading",name=ident,exact=True))
+                        expect(card.locator(".used-loras li")).to_have_count(1)
+                        expect(card.locator(".used-loras li span")).to_have_text("Frozen alias")
+                        expect(card.locator(".used-loras li code")).to_have_text("historic/frozen.safetensors")
+                        expect(card.locator(".used-loras")).not_to_contain_text("unused.safetensors")
+                        if ident=="gallery-two":
+                            expect(card.locator(".used-loras strong")).to_contain_text("\u539f\u56fe")
                     assert not errors, errors
                     page.close()
                 browser.close()

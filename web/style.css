@@ -1087,3 +1087,13 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 .page-jump button:focus-visible { outline:2px solid var(--red); outline-offset:1px; }
 @media (max-width:730px) { .page-jump { right:12px; bottom:max(10px,env(safe-area-inset-bottom)); } }
 @media (prefers-reduced-motion:reduce) { .page-jump button { transition:none; } }
+
+/* Compact, readable model lists on both combo and artwork cards. */
+.used-loras { display:grid; gap:5px; min-width:0; margin:10px 0; padding:8px 10px; border:1px solid var(--line,#ded5c7); border-radius:8px; background:#f8f4eb; }
+.used-loras > strong { font-size:12px; }
+.used-loras > ul { display:grid; gap:5px; list-style:none; margin:0; padding:0; max-height:180px; overflow-y:auto; }
+.used-loras li { display:grid; gap:2px; min-width:0; padding-bottom:5px; border-bottom:1px solid #e9e1d4; }
+.used-loras li:last-child { padding-bottom:0; border-bottom:0; }
+.used-loras li span { font-size:12px; font-weight:600; overflow-wrap:anywhere; }
+.used-loras li code { display:block; font:11px/1.4 ui-monospace,monospace; color:var(--muted,#756b5f); overflow-wrap:anywhere; white-space:normal; }
+.lora-name-fallback { font-size:10px; font-weight:400; color:var(--muted,#756b5f); }

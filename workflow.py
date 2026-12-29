@@ -234,6 +234,7 @@ def compile_plan(config, job):
                 words = values[key + "trigger_words"].replace("\n", ",").split(",")
                 active.append(
                     dict(
+                        id=card["id"],
                         file=file,
                         strength=values[key + "strength"],
                         refine=card["refine"],
@@ -250,6 +251,7 @@ def compile_plan(config, job):
             if values[key + "on"]:
                 active.append(
                     dict(
+                        id=card["id"],
                         file=values[key + "lora"],
                         strength=values[key + "strength"],
                         refine=card["refine"],

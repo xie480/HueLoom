@@ -59,6 +59,57 @@ async def local(request: Request, call_next):
     return response
 
 
+def frozen_preview_loras(plan):
+    """Display the actual frozen generation summary, not enabled cards in today's workbench."""
+    members = plan.get("summary", {}).get("loras")
+    if not isinstance(members, list):
+        return None
+    config = plan.get("config", {})
+    values = config.get("values", {})
+    candidates = []
+    for key, enabled in values.items():
+        if enabled is not True or not key.endswith(("/enabled", "/on")):
+            continue
+        node, flag = key.rsplit("/", 1)
+        filename = values.get(node + ("/lora_name" if flag == "enabled" else "/lora"))
+        if filename:
+            candidates.append((node, filename, values.get(node + "/strength")))
+    result = []
+    for member in members:
+        if not isinstance(member, dict) or not member.get("file"):
+            continue
+        ident = member.get("id")
+        if not ident:
+            matches = [node for node, filename, strength in candidates
+                       if filename == member["file"] and strength == member.get("strength")]
+            ident = matches[0] if len(matches) == 1 else None
+        result.append(dict(member, id=ident))
+    return result
+
+
+def combo_preview_members(data, catalogs):
+    """Resolve legacy members without a node id only when the matching source card is unique."""
+    members = data.get("cards", [])
+    name = data.get("workflow") or "Anima"
+    if not members or all(member.get("id") for member in members):
+        return members
+    if name not in catalogs:
+        try:
+            spec = catalog(name)
+            field = "/lora_name" if name == "Anima" else "/lora"
+            catalogs[name] = [(card["id"], spec["values"].get(card["id"] + field)) for card in spec["cards"]]
+        except (ValueError, KeyError, OSError, TypeError):
+            catalogs[name] = []
+    result = []
+    for member in members:
+        ident = member.get("id")
+        if not ident:
+            matches = [node for node, filename in catalogs[name] if filename == member.get("file")]
+            ident = matches[0] if len(matches) == 1 else None
+        result.append(dict(member,id=ident))
+    return result
+
+
 def state(c, light=False):
     """列表只传索引和摘要，详情按需读取。"""
     jobs = []
@@ -71,12 +122,15 @@ def state(c, light=False):
                 **dict(row),
                 "progress": dict(step, stage=stage),
                 "plan": {k: v for k, v in plan.items() if k not in ("graph", "config")},
+                "workflow": plan.get("config", {}).get("name"),
+                "preview_loras": frozen_preview_loras(plan),
             }
         )
     arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art where status<>? order by rowid desc", ("已删除",))]
     result = dict(jobs=jobs, art=arts)
     if not light:
         records = []
+        catalogs = {}
         previews = {row["id"]: json.loads(row["refs"]) for row in c.execute("select id,refs from combo_previews")}
         seen = set()
         for r in c.execute("select * from records order by rowid desc"):
@@ -100,6 +154,8 @@ def state(c, light=False):
                         card_id = key.rsplit("/", 1)[0]
                         if card_id + "/lora" in values:
                             preview_cards.append(dict(id=card_id, file=values[card_id + "/lora"]))
+            if r["kind"] == "lora":
+                preview_cards = combo_preview_members(data, catalogs)
             records.append(dict(r, data=data, refs=refs, refs_custom=custom, preview_cards=preview_cards))
         result["records"] = records
     return result
