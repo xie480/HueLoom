@@ -2148,46 +2148,55 @@ function initPreview() {
 }
 
 // 首屏按需加载配置，轮询仅在页面可见时执行。
-// One global, reversible scroll jump; the active direction reflects real position.
+// Global page jump: labelled destination at either edge, two arrows in between.
 function installPageJump() {
-  const button=$('pageJump')
+  const group=$('pageJump')
+  const up=group.querySelector('[data-direction="up"]')
+  const down=group.querySelector('[data-direction="down"]')
   let queued=false
   function update() {
     queued=false
     const root=document.scrollingElement || document.documentElement
     const max=Math.max(0,root.scrollHeight-innerHeight)
-    button.hidden=max<=4
-    const atEnd=max>4 && max-scrollY<=12
-    button.dataset.direction=atEnd?'up':'down'
-    const label=atEnd?'返回顶部':'滑到底部'
-    button.setAttribute('aria-label',label)
-    button.title=label
-    button.querySelector('span').textContent=atEnd?'回顶部':'到底部'
+    const edge=Math.min(12,max/3)
+    const position=scrollY<=edge?'top':max-scrollY<=edge?'bottom':'middle'
+    const focused=document.activeElement
+    group.hidden=max<=4
+    group.dataset.position=position
+    up.hidden=position==='top'
+    down.hidden=position==='bottom'
+    for(const button of [up,down]){
+      button.querySelector('span').hidden=position==='middle'
+    }
+    if(!group.hidden && focused===up && up.hidden) down.focus({preventScroll:true})
+    if(!group.hidden && focused===down && down.hidden) up.focus({preventScroll:true})
     // Measure the actual dock rather than assuming its width/height, including
     // mobile layouts and the optional cancel control.
     const dock=document.querySelector('.generation-dock')
     if(dock){
       const rect=dock.getBoundingClientRect()
       if(innerWidth<=730){
-        button.style.right='12px'
-        button.style.bottom=(Math.max(0,innerHeight-rect.top)+10)+'px'
+        group.style.right='12px'
+        group.style.bottom=(Math.max(0,innerHeight-rect.top)+10)+'px'
       }else{
-        button.style.right=(Math.max(0,innerWidth-rect.left)+12)+'px'
-        button.style.bottom='16px'
+        group.style.right=(Math.max(0,innerWidth-rect.left)+12)+'px'
+        group.style.bottom='16px'
       }
     }else{
-      button.style.right=''
-      button.style.bottom=''
+      group.style.right=''
+      group.style.bottom=''
     }
   }
   function schedule() {
     if(!queued){queued=true;requestAnimationFrame(update)}
   }
-  button.addEventListener('click',()=>{
-    const root=document.scrollingElement || document.documentElement
-    const target=button.dataset.direction==='up'?0:root.scrollHeight
-    window.scrollTo({top:target,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
-  })
+  for(const button of [up,down]){
+    button.addEventListener('click',()=>{
+      const root=document.scrollingElement || document.documentElement
+      const target=button.dataset.direction==='up'?0:root.scrollHeight
+      window.scrollTo({top:target,behavior:matchMedia('(prefers-reduced-motion: reduce)').matches?'instant':'smooth'})
+    })
+  }
   window.addEventListener('scroll',schedule,{passive:true})
   window.addEventListener('resize',schedule,{passive:true})
   const observer=new ResizeObserver(schedule)

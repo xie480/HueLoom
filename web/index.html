@@ -56,10 +56,16 @@
         <button type="button" id="previewNext" aria-label="下一张">下一张 →</button>
       </div>
     </dialog>
-    <button type="button" id="pageJump" class="page-jump" aria-label="滑到底部" title="滑到底部" data-direction="down" hidden>
-      <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
-      <span>到底部</span>
-    </button>
+    <div id="pageJump" class="page-jump" role="group" aria-label="页面滚动" data-position="top" hidden>
+      <button type="button" data-direction="up" aria-label="返回顶部" title="返回顶部" hidden>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
+        <span>回顶部</span>
+      </button>
+      <button type="button" data-direction="down" aria-label="滑到底部" title="滑到底部">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 4v15m-6-6 6 6 6-6"/></svg>
+        <span>到底部</span>
+      </button>
+    </div>
     <output hidden id="toast"></output>
   </body>
 </html>

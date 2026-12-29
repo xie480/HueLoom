@@ -1071,15 +1071,19 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 /* Global page jump stays outside the workbench dock and modal top layer. */
 .page-jump {
   position:fixed; right:24px; bottom:max(16px,env(safe-area-inset-bottom));
-  z-index:11; display:flex; align-items:center; gap:6px;
-  padding:10px 12px; min-height:42px;
-  border:1px solid #d8cebd; border-radius:23px;
+  z-index:11; display:flex; align-items:center; gap:2px; padding:3px;
+  border:1px solid #d8cebd; border-radius:25px;
   background:#faf7f0; color:#695e51; box-shadow:0 4px 16px #33281720;
   font-size:12px; white-space:nowrap;
 }
-.page-jump svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; transition:transform .18s; }
-.page-jump[data-direction="up"] svg { transform:rotate(180deg); }
-.page-jump:hover { background:#ecd7cd; border-color:#dfc4b7; color:var(--red); }
-.page-jump:focus-visible { outline:2px solid var(--red); outline-offset:3px; }
+.page-jump button {
+  display:flex; align-items:center; justify-content:center; gap:6px;
+  padding:8px 10px; min-width:42px; min-height:42px;
+  border:0; border-radius:21px; background:transparent; white-space:nowrap;
+}
+.page-jump svg { width:20px; height:20px; fill:none; stroke:currentColor; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+.page-jump [data-direction="up"] svg { transform:rotate(180deg); }
+.page-jump button:hover { background:#ecd7cd; color:var(--red); }
+.page-jump button:focus-visible { outline:2px solid var(--red); outline-offset:1px; }
 @media (max-width:730px) { .page-jump { right:12px; bottom:max(10px,env(safe-area-inset-bottom)); } }
-@media (prefers-reduced-motion:reduce) { .page-jump svg { transition:none; } }
+@media (prefers-reduced-motion:reduce) { .page-jump button { transition:none; } }
