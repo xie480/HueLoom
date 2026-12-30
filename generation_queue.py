@@ -13,7 +13,7 @@ def setup(c):
     c.execute("""CREATE TABLE IF NOT EXISTS generation_snapshots(
         id TEXT PRIMARY KEY, request_digest TEXT NOT NULL,
         state TEXT NOT NULL CHECK(state IN ('draft','launched','removed')),
-        plans TEXT NOT NULL, stamp TEXT NOT NULL, launched_batch TEXT)""")
+        plans TEXT NOT NULL, preview TEXT NOT NULL, stamp TEXT NOT NULL, launched_batch TEXT)""")
 
 
 def snapshot_id(value):
@@ -27,8 +27,7 @@ def drafts(c):
     return c.execute("SELECT * FROM generation_snapshots WHERE state='draft' ORDER BY rowid").fetchall()
 
 
-def view(row):
-    entries = json.loads(row["plans"])
+def view(key, entries, stamp):
     first = entries[0]["plan"]
     prompts = []
     seen = set()
@@ -39,13 +38,16 @@ def view(row):
         if token not in seen:
             seen.add(token)
             prompts.append(prompt)
-    return dict(id=row["id"], title=first["title"], workflow=first["config"]["name"],
+    return dict(id=key, title=first["title"], workflow=first["config"]["name"],
                 model=first["summary"]["model"], count=len(entries), size=first["summary"]["size"],
-                loras=first["summary"]["loras"], prompts=prompts, stamp=row["stamp"])
+                loras=first["summary"]["loras"], prompts=prompts, stamp=stamp)
 
 
 def listing(c):
-    return [view(row) for row in drafts(c)]
+    # 高频 progress 轮询仅取紧凑摘要，不反复解析大型冻结工作流。
+    setup(c)
+    return [json.loads(row[0]) for row in c.execute(
+        "SELECT preview FROM generation_snapshots WHERE state='draft' ORDER BY rowid")]
 
 
 def stage(c, data, freeze):
@@ -60,12 +62,13 @@ def stage(c, data, freeze):
         if existing["request_digest"] != fingerprint:
             raise ValueError("同一快照请求内容已变化，请重新加入")
         return dict(id=key, state=existing["state"], replay=True)
-    used = sum(len(json.loads(row["plans"])) for row in drafts(c))
+    used = sum(row["count"] for row in listing(c))
     plans = freeze(payload, key)
     if not plans or used + len(plans) > MAX_QUEUE_JOBS:
         raise ValueError(f"待生成批次最多 {MAX_QUEUE_JOBS} 项任务")
-    c.execute("INSERT INTO generation_snapshots VALUES(?,?,'draft',?,?,null)",
-              (key, fingerprint, encode(plans), now()))
+    stamp = now()
+    c.execute("INSERT INTO generation_snapshots VALUES(?,?,'draft',?,?,?,null)",
+              (key, fingerprint, encode(plans), encode(view(key, plans, stamp)), stamp))
     return dict(id=key, state="draft", count=len(plans), replay=False)
 
 
@@ -75,7 +78,7 @@ def remove(c, data):
         raise ValueError("请确认移除待生成快照")
     key = snapshot_id(data["id"])
     setup(c)
-    if not c.execute("UPDATE generation_snapshots SET state='removed',plans='[]' WHERE id=? AND state='draft'",
+    if not c.execute("UPDATE generation_snapshots SET state='removed',plans='[]',preview='{}' WHERE id=? AND state='draft'",
                      (key,)).rowcount:
         raise ValueError("快照已变化，请刷新队列")
     return key
@@ -115,6 +118,6 @@ def launch(c, data):
                       (key, encode(plan), stamp, stamp))
             job_ids.append(key)
             result.append(dict(id=key))
-        c.execute("UPDATE generation_snapshots SET state='launched',plans=?,launched_batch=? WHERE id=?",
+        c.execute("UPDATE generation_snapshots SET state='launched',plans=?,preview='{}',launched_batch=? WHERE id=?",
                   (encode(job_ids), launch_id, row["id"]))
     return result
