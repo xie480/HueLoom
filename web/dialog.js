@@ -16,6 +16,7 @@
       </label>
       <div class="hue-dialog-actions">
         <button type="button" id="hue-dialog-cancel">取消</button>
+        <button type="button" id="hue-dialog-alternative" hidden>保留</button>
         <button type="submit" id="hue-dialog-confirm" class="primary">确认</button>
       </div>
     </form>`
@@ -26,6 +27,7 @@
   const inputRow = dialog.querySelector('#hue-dialog-input-row')
   const cancel = dialog.querySelector('#hue-dialog-cancel')
   const confirm = dialog.querySelector('#hue-dialog-confirm')
+  const alternative = dialog.querySelector('#hue-dialog-alternative')
   const icon = dialog.querySelector('.hue-dialog-icon')
   const queue = []
   let active = null
@@ -44,12 +46,16 @@
     inputRow.hidden = kind !== 'prompt'
     input.value = String(options.value ?? '')
     cancel.hidden = kind === 'alert'
+    alternative.hidden = kind !== 'choose'
+    alternative.textContent = options.alternativeLabel || '保留'
     confirm.textContent = options.confirmLabel || (kind === 'alert' ? '知道了' : '确认')
     dialog.showModal()
     // 取消是确认操作的安全默认焦点；输入框则允许直接键入。
     if (kind === 'prompt') {
       input.focus()
       input.select()
+    } else if (kind === 'choose') {
+      alternative.focus()
     } else if (kind === 'confirm') {
       cancel.focus()
     } else {
@@ -61,7 +67,7 @@
   function finish(accepted) {
     if (!active) return
     const { kind, resolve } = active
-    const result = kind === 'prompt' ? (accepted ? input.value : null) : accepted
+    const result = kind === 'prompt' ? (accepted ? input.value : null) : kind === 'choose' ? (accepted === true ? 'confirm' : accepted === 'alternative' ? 'alternative' : null) : accepted
     active = null
     dialog.close()
     resolve(result)
@@ -81,6 +87,7 @@
     finish(true)
   })
   cancel.addEventListener('click', () => finish(false))
+  alternative.addEventListener('click', () => finish('alternative'))
   dialog.addEventListener('cancel', event => {
     event.preventDefault()
     finish(false)
@@ -89,6 +96,7 @@
   // 外部页面只使用这些异步方法，不直接操作对话框节点。
   window.HueDialog = Object.freeze({
     confirm: (text, options) => request('confirm', text, options),
+    choose: (text, options) => request('choose', text, options),
     prompt: (text, options) => request('prompt', text, options),
     alert: (text, options) => request('alert', text, options),
     isOpen: () => dialog.open,

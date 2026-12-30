@@ -24,6 +24,7 @@ let state,
 let loadedCombo = null
 let generating = false, stagingSnapshot = false, queueStageRequest = null
 let previousQueue = ''
+let overwriteUpscale = false
 let assetLists = { sources: [], loras: [] }
 let assetsReady = false, assetsRequest = null
 let animaEditBusy = false, draggedAnimaCard = null
@@ -440,6 +441,7 @@ async function load(name, config = null, binding = null, restore = !config) {
   spec = next
   values = structuredClone(config?.values || spec.values)
   if (!config) for (const key of seeds[name]) values[key] = null
+  overwriteUpscale = name === "Anima" && Boolean(values["2189/switch"]) && restored && config?.overwrite_upscale === true
   fields = values[studio] ? JSON.parse(values[studio]) : []
   topic = restored ? restoredTopic : binding
   loadedCombo = restored ? restoredCombo : null
@@ -460,7 +462,7 @@ async function load(name, config = null, binding = null, restore = !config) {
 // 生成可保存的完整配置，保留未显示字段。
 function config() {
   if (fields.length) values[studio] = JSON.stringify(fields)
-  return { name: spec.name, version: spec.version, values, [layoutKey(spec.name)]:spec[layoutKey(spec.name)] }
+  return { name: spec.name, version: spec.version, values, [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -894,6 +896,7 @@ function desk() {
   ${Object.entries(switches)
     .map(([k, v]) => input(k, v))
     .join('')}
+  ${anima && values['2189/switch'] ? `<label class="switch">覆盖放大前图片<input data-overwrite-upscale type="checkbox" ${overwriteUpscale?'checked':''}></label><small>默认保留放大前后两张；勾选时仅在放大成功且验证无误后清除原图。</small>` : ''}
   ${anima ? '<small>快速档跳过二采、HighRez、脸部和眼部修复。</small>' : ''}
   <details><summary>高级参数 · 原生节点</summary>${advanced}</details>
   ${Object.entries({
@@ -1092,6 +1095,7 @@ function gallery(items = state.art, compact = false) {
         const loras = artworkLoras(j)
         const id = a.id
         const label = a.status === '成片' ? '保留' : a.status
+        const upscaleLabel = p.upscale ? ' · 放大后' : p.summary?.final_upscale ? (id.includes('-900105-') ? ' · 放大前' : ' · 放大后') : ''
         const text = [
           p.group,
           p.title,
@@ -1102,7 +1106,7 @@ function gallery(items = state.art, compact = false) {
           a.info.note,
           loraSearch(loras.workflow,loras.members),
         ].join(' ')
-        return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}</small>
+        return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}${upscaleLabel}</small>
     ${compact ? '' : `<label class="art-select" title="选择对比或批处理"><input type="checkbox" data-art="${id}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${chosen.has(id) ? 'checked' : ''}></label>`}</div>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
@@ -1110,7 +1114,7 @@ function gallery(items = state.art, compact = false) {
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true&v=${esc(a.hash)}"></a>
     <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
-    ${btn('comic', '漫画编辑', id)}${btn('upscale', '独立放大', id)}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
+    ${btn('comic', '漫画编辑', id)}${p.config?.name==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
     ${usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('copyPositive', '复制正向提示词', id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
@@ -2012,7 +2016,13 @@ async function action(op, key) {
   }
   if (['暂停', '取消', '恢复'].includes(op))
     await api('task', { ids: [key], action: op })
-  if (op === 'upscale') return review(await api('upscale', { id: key }))
+  if (op === 'upscale') {
+    const choice = await HueDialog.choose('只有放大成功且核验通过后才允许清除原图；失败或取消将保留原图。', {
+      title:'独立放大 · 保留方式', confirmLabel:'覆盖原图', alternativeLabel:'保留两张', danger:true,
+    })
+    if (choice === null) return
+    return review(await api('upscale', { id: key, overwrite:choice==='confirm' }))
+  }
   if (op === 'folder') return api('folder', { id: key })
   if (op === 'compare')
     return sheet(
@@ -2179,7 +2189,9 @@ function onInput({ target: el }) {
       section.querySelector('.group-heading small').textContent = enabled + ' / ' + cards.length + ' 启用'
     }
   }
-  if (['2151:1/value', '2140/value'].includes(d.param)) render()
+  if (d.param === '2189/switch' && !el.checked) overwriteUpscale = false
+  if (d.overwriteUpscale !== undefined) overwriteUpscale = el.checked
+  if (['2151:1/value', '2140/value', '2189/switch'].includes(d.param)) render()
   if (el.id === 'aspect' && el.value) {
     const prefix = spec.name === 'Anima' ? '1945/resolution_custom_' : '508/'
     const area = values[prefix + 'width'] * values[prefix + 'height']

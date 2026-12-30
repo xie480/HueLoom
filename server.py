@@ -290,8 +290,10 @@ def frozen_positive(c, job_id):
     raise ValueError("该作品没有可追溯的正向提示词")
 
 
-def upscale(c, ident):
+def upscale(c, ident, overwrite=False):
     """复用原插件四节点独立放大流程，仅加载用户指定的归档源图。"""
+    if type(overwrite) is not bool:
+        raise ValueError("覆盖原图必须为布尔值")
     row, path = asset(c, ident)
     original = json.loads(c.execute("select plan from jobs where id=?", (row["job"],)).fetchone()[0])
     config = original["config"]
@@ -300,7 +302,8 @@ def upscale(c, ident):
     key, plan = prepare(c, config, original["title"], original["topic"], origin=ident)
     model = config["values"]["2124/model_name"]
     plan["upscale"] = True
-    plan["summary"] = dict(model=model, source=str(path), operation="独立放大")
+    plan["overwrite_upscale"] = overwrite
+    plan["summary"] = dict(model=model, source=str(path), operation="独立放大", overwrite_upscale=overwrite)
     try:
         plan["summary"]["source_positive"] = frozen_positive(c, row["job"])
     except ValueError:
@@ -365,7 +368,7 @@ def command(c, op, data):
     if op == "cancel-batch":
         return cancel_batch(c,data["batch"])
     if op == "upscale":
-        return upscale(c, data["id"])
+        return upscale(c, data["id"], data.get("overwrite", False))
     if op == "positive-prompt":
         row, _ = asset(c, data["id"])
         return {"positive": frozen_positive(c, row["job"])}

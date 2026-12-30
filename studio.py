@@ -11,11 +11,12 @@ from datetime import datetime
 from pathlib import Path
 
 import requests
+from PIL import Image
 
 from bridge import HOME, URL, digest, source
 from art_layout import IMAGE_DIR, METADATA_DIR, child_directory, metadata_directory
 from monitor import CLIENT
-from workflow import SAVERS, check_assets, compile_plan, imports
+from workflow import SAVERS, PRE_UPSCALE_SAVER, check_assets, compile_plan, imports
 
 WORKS = Path(os.getenv("HUE_WORKS", r"D:\AIStudio\Works"))
 DATABASE = HOME / "studio.sqlite"
@@ -262,7 +263,9 @@ def archive(c, key, plan, history, output):
         raise ValueError("作品目录越界")
     folder.mkdir(parents=True, exist_ok=True)
     # 旧任务重试沿用原目录；新任务使用独立图片和元数据子目录。
-    savers = ["900104"] if plan.get("upscale") else SAVERS[plan["config"]["name"]]
+    savers = ["900104"] if plan.get("upscale") else list(SAVERS[plan["config"]["name"]])
+    if not plan.get("upscale") and PRE_UPSCALE_SAVER in plan["graph"]:
+        savers.insert(0, PRE_UPSCALE_SAVER)
     image_folder = child_directory(folder, IMAGE_DIR)
     metadata_folder = child_directory(folder, METADATA_DIR)
     existing = {Path(row["path"]).parent.resolve() for row in c.execute(
@@ -305,6 +308,66 @@ def archive(c, key, plan, history, output):
             )
     c.execute("update jobs set state='完成',detail='' where id=?", (key,))
     manifest(c, key)
+
+
+def verified_image(row):
+    """核验归档文件身份、完整性和实际解码尺寸；不信任远端尺寸。"""
+    path = Path(row["path"])
+    if (path.is_symlink() or path.stem != row["id"]
+            or not path.resolve().is_relative_to(WORKS.resolve())
+            or not path.is_file() or path.stat().st_size != row["size"]
+            or digest(path) != row["hash"]):
+        raise ValueError("归档图片身份或哈希不匹配")
+    with Image.open(path) as image:
+        image.verify()
+    with Image.open(path) as image:
+        image.load()
+        return image.size
+
+
+def finish_upscale(c, key, plan):
+    """仅在成功归档事务已提交后覆盖；任何条件不符都保留原图。"""
+    independent = plan.get("upscale") is True
+    overwrite = plan.get("overwrite_upscale") is True if independent else (
+        plan.get("config", {}).get("overwrite_upscale") is True
+        and PRE_UPSCALE_SAVER in plan.get("graph", {})
+        and plan["config"].get("name") == "Anima"
+        and plan["config"]["values"].get("2189/switch") is True
+    )
+    if not overwrite:
+        return
+    if c.execute("select state from jobs where id=?", (key,)).fetchone()[0] != "完成":
+        return
+    saver = "900104" if independent else "775"
+    results = c.execute(
+        "select * from art where job=? and id like ? order by id", (key, key+"-"+saver+"-%")
+    ).fetchall()
+    if independent:
+        source = c.execute("select * from art where id=?", (plan["origin"],)).fetchone()
+        originals = [source] if source else []
+    else:
+        originals = c.execute("select * from art where job=? and id like ? order by id",
+            (key, key+"-"+PRE_UPSCALE_SAVER+"-%")).fetchall()
+    if not originals or len(originals) != len(results):
+        raise ValueError("放大前后图片数量不一致")
+    for original, result in zip(originals, results):
+        if not independent and original["id"].rsplit("-", 1)[-1] != result["id"].rsplit("-", 1)[-1]:
+            raise ValueError("放大前后图片索引不一致")
+        if original["status"] == "已删除" or result["status"] == "已删除":
+            raise ValueError("放大前后图片状态已变更")
+        before = verified_image(original)
+        after = verified_image(result)
+        saved = manifest_file(result["job"], Path(result["path"]).parent)
+        if not saved.is_file():
+            raise ValueError("放大结果尚无归档清单")
+        if not any(item["id"] == result["id"] and item["hash"] == result["hash"]
+                   and item["path"] == result["path"]
+                   for item in json.loads(saved.read_text(encoding="utf8"))["files"]):
+            raise ValueError("放大结果与归档清单不一致")
+        if not all(b < a for b, a in zip(before, after)):
+            raise ValueError("归档图片尺寸没有放大")
+    for original in originals:
+        decide(c, original["id"], "删除")
 
 
 def decide(c, ident, action, info=None):
@@ -417,12 +480,23 @@ def tick():
             if not result["status"]["completed"] or result["status"]["status_str"] != "success":
                 raise ValueError(diagnosis(result["status"]))
             with db() as c:
+                # Recheck cancellation while holding the transaction lock.
+                cancelled = c.execute("select state from jobs where id=?", (key,)).fetchone()[0] == "取消中"
                 archive(c, key, plan, result, output)
+            try:
                 if plan.get("upscale"):
                     src = Path(plan["summary"]["source"])
                     link = output / "HueLoom" / key / ("input" + src.suffix)
                     if link.exists() and link.samefile(src):
                         link.unlink()
+                if not cancelled:
+                    with db() as c:
+                        finish_upscale(c, key, plan)
+            except (ValueError, KeyError, OSError) as exc:
+                # Output was already committed; never discard it or fail unrelated jobs.
+                with db() as c:
+                    c.execute("update jobs set detail=? where id=?",
+                              ("放大完成，覆盖原图未能全部执行：" + str(exc), key))
         elif row["state"] in ("提交中","取消中"):
             # 响应丢失时按受管编号找回真实回执，不重新 POST。
             queue = get("/queue")

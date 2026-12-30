@@ -41,6 +41,7 @@ PROFILE = {
 STUDIO = "1945/advanced_fields"
 SEEDS = {"Anima": ["890:1864/seed"], "Krea2": ["504/seed", "19/seed"]}
 SAVERS = {"Anima": ["775"], "Krea2": ["512", "515"]}
+PRE_UPSCALE_SAVER = "900105"
 LOCKED = {
     "Image Saver",
     "SaveImage",
@@ -324,6 +325,22 @@ def compile_plan(config, job):
         loras=active,
         seeds=[values[k] for k in SEEDS[name]],
     )
+    overwrite = config.get("overwrite_upscale", False)
+    if type(overwrite) is not bool:
+        raise ValueError("覆盖放大前图片必须为布尔值")
+    final_upscale = name == "Anima" and values["2189/switch"]
+    if overwrite and not final_upscale:
+        raise ValueError("仅开启最终放大时可覆盖放大前图片")
+    if final_upscale:
+        if PRE_UPSCALE_SAVER in graph:
+            raise ValueError("放大前保存节点编号冲突")
+        graph[PRE_UPSCALE_SAVER] = deepcopy(graph["775"])
+        graph[PRE_UPSCALE_SAVER]["inputs"].update(
+            filename="pre-upscale", images=graph["2189"]["inputs"]["on_false"]
+        )
+        graph["775"]["inputs"]["filename"] = "upscaled"
+        summary["final_upscale"] = True
+        summary["overwrite_upscale"] = overwrite
     if name == "Anima":
         summary["guidance"] = {
             "positive": "" if test else quality_pos,
