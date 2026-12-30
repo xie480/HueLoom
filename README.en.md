@@ -57,6 +57,8 @@ Find ideas worth turning into an ongoing series instead of relying solely on spo
 - Deduplicate topics, audiences, plot mechanisms, and historical leads. Notify only when an idea is worth exploring.
 - Supports manual discovery, custom discovery times, and saving proposals. Filter the daily discovery inbox by date, topic group, short comic / polished illustration category, and status; review source evidence and original storyboards. Ignored or deleted candidates are not restored during later synchronization. Only after the user approves and selects a complete preset does a candidate become an official topic.
 
+The candidate inbox supports the latest exploration day, all dates, or a specific day, independently of the topic group, category, and review status. Closing the last HueLoom tab (including the comic editor) waits about 20 seconds, then stops both local services once the HueLoom and ComfyUI queues are idle. Refreshing or leaving another tab open does not stop the services. CLI-only startup remains active if no browser page has been opened. Unverified process ownership or queue state postpones shutdown. Use the original launcher to reopen HueLoom.
+
 ### 02 · ComfyUI generation workspace
 
 The initial release directly supports **Anima** and **Krea 2**, controlling existing workflows rather than reimplementing image generation.
