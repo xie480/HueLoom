@@ -66,6 +66,8 @@ def test():
                     expect(second).to_be_checked()
                     page.locator('[data-param="2151:1/value"]').set_checked(True)
                     page.locator('[data-param="2151:2/value"]').fill("first snapshot positive")
+                    page.locator('[data-param="2189/switch"]').set_checked(True)
+                    page.locator('[data-overwrite-upscale]').set_checked(True)
                     page.locator('[data-form=title]').fill("first frozen")
                     page.locator('[data-form=count]').fill("2")
                     page.locator('[data-op=queueStage]').click()
@@ -74,6 +76,9 @@ def test():
                     assert api("state")["jobs"]==[]
                     first_queue=api("state")["generation_queue"][0]
                     assert "first snapshot positive" in first_queue["prompts"][0]["positive"]
+                    assert first_queue["final_upscale"] is True and first_queue["overwrite_upscale"] is True
+                    expect(page.locator('#snapshotQueueContent')).to_contain_text("放大覆盖原图")
+                    page.locator('[data-param="2189/switch"]').set_checked(False)
                     auxiliary.locator('[data-op=offGroup]').click()
                     expect(second).not_to_be_checked()
                     # Different prompt / LoRA configuration and different workflow: staging does not mutate first snapshot.
@@ -103,6 +108,8 @@ def test():
                     assert all("unsaved current prompt" not in x["plan"]["summary"]["positive"] for x in rows)
                     assert all(x["confirmed"] and x["state"]=="排队" for x in rows)
                     assert len({x["plan"]["batch"] for x in rows})==1
+                    assert all(x["plan"]["summary"]["overwrite_upscale"] is True for x in rows if x["workflow"]=="Anima")
+                    assert not any(x["plan"]["summary"].get("overwrite_upscale") for x in rows if x["workflow"]=="Krea2")
                     expect(page.locator('#stickyCancel button')).to_be_visible()
                     page.locator('#stickyCancel button').click()
                     expect(page.locator('#workspaceProgress')).to_contain_text("取消 3")

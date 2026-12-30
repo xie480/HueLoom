@@ -1114,7 +1114,7 @@ function gallery(items = state.art, compact = false) {
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true&v=${esc(a.hash)}"></a>
     <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
-    ${btn('comic', '漫画编辑', id)}${p.config?.name==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
+    ${btn('comic', '漫画编辑', id)}${(j.workflow||p.config?.name)==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
     ${usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
     <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('copyPositive', '复制正向提示词', id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
@@ -1178,7 +1178,7 @@ function snapshotQueueContent() {
       const prompts=item.prompts.map((p,i)=>'<p><b>画面 '+(i+1)+' · 正向</b><br>'+esc(p.positive)+
         '<br><b>负向</b><br>'+esc(p.negative)+(p.second?'<br><b>二采</b><br>'+esc(p.second):'')+'</p>').join('')
       return '<article class="snapshot-row"><div class="snapshot-header"><b>'+(index+1)+'. '+esc(item.title)+'</b>'+
-        btn('queueRemove','移除',item.id,'quiet')+'</div><small>'+esc(item.workflow)+' · '+item.count+' 项 · '+esc(item.size.join(' × '))+' · '+item.loras.length+' 个 LoRA</small>'+
+        btn('queueRemove','移除',item.id,'quiet')+'</div><small>'+esc(item.workflow)+' · '+item.count+' 项 · '+esc(item.size.join(' × '))+' · '+item.loras.length+' 个 LoRA'+(item.final_upscale ? ' · '+(item.overwrite_upscale?'放大覆盖原图':'放大保留两张'):'')+'</small>'+
         '<details><summary>查看锁定的 LoRA 与提示词</summary><p>'+loras+'</p>'+prompts+'</details></article>'
     }).join('')
 }

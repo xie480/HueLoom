@@ -40,6 +40,8 @@ def view(key, entries, stamp):
             prompts.append(prompt)
     return dict(id=key, title=first["title"], workflow=first["config"]["name"],
                 model=first["summary"]["model"], count=len(entries), size=first["summary"]["size"],
+                final_upscale=first["summary"].get("final_upscale", False),
+                overwrite_upscale=first["config"].get("overwrite_upscale", False),
                 loras=first["summary"]["loras"], prompts=prompts, stamp=stamp)
 
 

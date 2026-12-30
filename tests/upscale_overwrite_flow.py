@@ -68,6 +68,7 @@ def check():
                 expect(option).not_to_be_checked()
                 option.check()
                 page.locator('.generation-dock [data-op="generate"]').click()
+                expect(page.locator("#workspaceProgress")).to_contain_text("排队 1",timeout=15000)
                 with studio.db() as c:
                     # browser submits the frozen config; no worker starts generation
                     plans=[json.loads(r[0]) for r in c.execute("select plan from jobs where state='排队'")]
