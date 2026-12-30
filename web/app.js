@@ -1259,7 +1259,7 @@ function candidateCard(row) {
     (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
     (c.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(c.direction)+'</p>':'')+
     (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
-    (c.panels?.length ? '<small class="candidate-prompt-count">AI → Anima · '+c.panels.length+' 份独立画面指令</small>':'')+
+    (c.panels?.length ? '<small class="candidate-prompt-count">Anima / Krea2 · '+c.panels.length+' 张独立画面</small>':'')+
     '<div class="bar candidate-actions">'+controls+'</div></article>'
 }
 function candidateResults(data) {
@@ -1341,12 +1341,16 @@ function candidateLink(url) {
   return '<span class="sub">来源链接不可用</span>'
 }
 // 从不可变候选原始分镜派生请求，不修改 JSON、去重指纹或已导入历史。
-function candidateAiPrompt(row, index) {
+const CANDIDATE_PROMPT_MODELS = ['Anima','Krea2']
+function candidateAiPrompt(row, index, model) {
   const c = row.data, p = c.panels?.[index]
   if (!Number.isInteger(index) || !p) throw Error('分镜已经变化，请重新打开候选详情')
+  if (!CANDIDATE_PROMPT_MODELS.includes(model)) throw Error('未知提示词模型')
   const story = row.category === '小剧场'
+  const isAnima = model === 'Anima'
   const lines = [
-    '请作为 ComfyUI Anima 二次元生图提示词专家，将下方这一张画面的创作需求转换为 Anima 可用的英文标签提示词。不要生成图片，也不要返回剧情、分析或其他分镜。',
+    isAnima?'请作为 ComfyUI Anima 二次元生图提示词专家，将下方这一张画面的创作需求转换为 Anima 可用的英文标签提示词。不要生成图片，也不要返回剧情、分析或其他分镜。':
+      '请作为 ComfyUI Krea2 二次元生图提示词专家，将下方这一张画面的创作需求转换为 Krea2 可用的英文自然语言提示词。不要生成图片，也不要返回剧情、分析或其他分镜。',
     '',
     '作品：'+(c.ip || row.group),
     '题材：'+c.title,
@@ -1359,27 +1363,34 @@ function candidateAiPrompt(row, index) {
     p.caption?'本张文案（仅用于理解情绪，不要求画中文字）：'+p.caption:'',
     '',
     '请遵守：',
-    '1. 根据 IP 和本张实际出现的人物核对官方角色外观与身份。优先使用已知的 Danbooru/Anima 英文标签，准确区分人物数量、角色名、发色发型、瞳色、服饰和道具；不确定的专用标签不要编造，以可验证的通用视觉标签表达。',
+    isAnima?'1. 根据 IP 和本张实际出现的人物核对官方角色外观与身份。优先使用已知的 Danbooru/Anima 英文标签，准确区分人物数量、角色名、发色发型、瞳色、服饰和道具；不确定的专用标签不要编造，以可验证的通用视觉标签表达。':
+      '1. 根据 IP 和本张实际出现的人物核对官方角色外观与身份，用清晰英文自然语言描述人物数量、角色名以及可辨认的发色发型、瞳色、衣着和道具。多人物明确各自动作、位置与视线，不要求 Danbooru 标签、不编造模型专用词。',
     '2. 仅描述可在本张画面中看到的动作、表情、人物关系、环境、构图、镜位、距离、光影与色彩。不把故事摘要、台词或抽象情绪直接作为提示词，也不让未出镜角色凭空出现。',
     story?'3. 保持第一人称沉浸与系列人物外观、服饰、场景的连续性；按本张明确镜头决定是否呈现代入者的手部或身体，不默认将代入者完整画入画面；不要拼接其他分镜。':'3. 强调精美插画的视觉构图、光色层次与主体，不默认添加漫画分格或额外人物。',
-    '4. 正向为英文、逗号分隔的标签列表（非自然语言叙述），优先主体与数量、动作表情、镜头构图、环境、光照和必要质量标签。负向为独立的英文逗号分隔标签列表，避免误增人物、错误肢体、文字、水印等实际问题；不排斥本张原本需要的内容。',
+    isAnima?'4. 正向为英文、逗号分隔的标签列表（非自然语言叙述），优先主体与数量、动作表情、镜头构图、环境、光照和必要质量标签。负向为独立的英文逗号分隔标签列表，避免误增人物、错误肢体、文字、水印等实际问题；不排斥本张原本需要的内容。':
+      '4. 正向为一段完整、具体、连贯的英文自然语言画面描述，从主体与空间关系到姿势表情、视角构图、环境、光色、材质和二次元视觉风格。明确真正想看到的内容，避免泛化质量词堆砌、标签列表、冗长剧情或强制摄影风格。负向为当前 HueLoom Krea2 工作流独立使用的简洁英文排除项，仅排除与本张不符的实际问题，不否定所需主体。',
     '5. 不添加 @ 触发词、LoRA 名称或 <lora:...> 语法，不编造模型专用词或采样参数；这些由 HueLoom 工作流单独配置。除非本张明确要求，避免对白气泡、字幕和水印，文案留给后期。',
-    '6. 只输出下面两个区块，每个区块一行标签，不要添加 Markdown 代码围栏或说明：',
+    isAnima?'6. 只输出下面两个区块，每个区块一行标签，不要添加 Markdown 代码围栏或说明：':
+      '6. 只输出下面两个区块，正向一段英文自然语言，负向独立一行简洁英文排除项，不要添加 Markdown 代码围栏或说明：',
     '正向提示词：',
     '负向提示词：',
   ]
   return lines.filter((line,i)=>line!=='' || i===1).join('\n')
 }
 function candidatePromptMarkup(row, panel, index) {
-  const key = JSON.stringify([row.id,index])
   const label = row.category==='小剧场'?'分镜 '+(index+1):'画面 '+(index+1)
+  const models = CANDIDATE_PROMPT_MODELS.map(model=>{
+    const key = JSON.stringify([row.id,index,model])
+    return '<div class="candidate-model-prompt" data-model="'+model+'"><div class="candidate-ai-head">'+
+      btn('copyCandidateAi','复制'+model+'提示词',key,'quiet')+
+      '<small class="candidate-copy-status" role="status" data-prompt-index="'+index+'" data-prompt-model="'+model+'"></small></div>'+
+      '<details><summary>查看 '+model+' 完整指令</summary><pre class="candidate-prompt-text">'+
+      esc(candidateAiPrompt(row,index,model))+'</pre></details></div>'
+  }).join('')
   return '<li><p class="candidate-body">'+esc(panel.visual)+'</p>'+
     (panel.caption?'<p class="candidate-caption">'+esc(panel.caption)+'</p>':'')+
-    '<div class="candidate-ai"><div class="candidate-ai-head"><span>'+label+' · AI → Anima</span>'+
-    btn('copyCandidateAi','复制 AI 指令',key,'quiet')+
-    '<small class="candidate-copy-status" role="status" data-prompt-index="'+index+'"></small></div>'+
-    '<details><summary>查看完整指令</summary><pre class="candidate-prompt-text">'+
-    esc(candidateAiPrompt(row,index))+'</pre></details></div></li>'
+    '<div class="candidate-ai"><p class="candidate-model-label">'+label+' · 发给 AI 的提示词生成指令</p>'+
+    '<div class="candidate-models">'+models+'</div></div></li>'
 }
 function showCandidate(id) {
   const row=candidateRow(id), c=row.data
@@ -1390,7 +1401,7 @@ function showCandidate(id) {
     '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(c.direction)+'</p>'+
     (c.persona?'<p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
     '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
-    '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供独立指令，复制后粘贴给任意 AI，获取 Anima 正负向标签提示词。不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
+    '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供 Anima（英文标签）与 Krea2（英文自然语言）两份独立指令。复制后粘贴给任意 AI 获取对应正负向提示词，不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
     c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section></div>'+
     (row.topic?'<p class="sub">已转为题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>':'')+
     (row.status==='pending'?'<div class="bar">'+btn('candidateAccept','转为题材',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':''),true)
@@ -1669,9 +1680,9 @@ async function action(op, key) {
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
   if (op === 'copyCandidateAi') {
-    const [id,index] = JSON.parse(key)
-    await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index))
-    const status=$('sheet').querySelector('[data-prompt-index="'+index+'"]')
+    const [id,index,model] = JSON.parse(key)
+    await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index,model))
+    const status=$('sheet').querySelector('[data-prompt-index="'+index+'"][data-prompt-model="'+model+'"]')
     if(status) status.textContent='已复制'
     return
   }

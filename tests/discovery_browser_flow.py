@@ -121,18 +121,26 @@ def test():
                     expect(page.locator('#sheet a')).to_have_attribute("href","https://example.org/works/01")
                     prompts=page.locator('#sheet .candidate-ai')
                     expect(prompts).to_have_count(2)
-                    expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("2 份独立画面指令")
+                    expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("2 张独立画面")
                     for index, token, excluded in [(0,"第一分镜：暖光下角色伸手","第二分镜：雨夜角色回望"),(1,"第二分镜：雨夜角色回望","第一分镜：暖光下角色伸手")]:
                         panel=prompts.nth(index)
-                        panel.locator('summary').click()
-                        expect(panel.locator('pre')).to_contain_text(token)
-                        panel.get_by_role('button',name="复制 AI 指令").click()
-                        expect(panel.locator('[role="status"]')).to_have_text("已复制")
-                        prompt=page.evaluate("window.__candidateClipboard")
-                        assert token in prompt and excluded not in prompt and "Danbooru/Anima" in prompt
-                        assert "正向提示词：" in prompt and "负向提示词：" in prompt and "博士" in prompt
-                        assert prompt==panel.locator('pre').text_content()
-                        assert "https://example.org" not in prompt
+                        expect(panel.locator('[data-model]')).to_have_count(2)
+                        copied={}
+                        for model in ("Anima","Krea2"):
+                            target=panel.locator(f'[data-model="{model}"]')
+                            target.locator('summary').click()
+                            expect(target.locator('pre')).to_contain_text(token)
+                            target.get_by_role('button',name=f"复制{model}提示词").click()
+                            expect(target.locator('[role="status"]')).to_have_text("已复制")
+                            prompt=page.evaluate("window.__candidateClipboard")
+                            assert token in prompt and excluded not in prompt
+                            assert "正向提示词：" in prompt and "负向提示词：" in prompt and "博士" in prompt
+                            assert prompt==target.locator('pre').text_content()
+                            assert "https://example.org" not in prompt
+                            copied[model]=prompt
+                        assert "Danbooru/Anima" in copied["Anima"] and "逗号分隔的标签列表" in copied["Anima"]
+                        assert "Krea2" in copied["Krea2"] and "英文自然语言画面描述" in copied["Krea2"]
+                        assert "非自然语言叙述" not in copied["Krea2"] and copied["Anima"]!=copied["Krea2"]
                     expect(page.locator('#sheet img')).to_have_count(0)
                     page.screenshot(path=str(test_root/"candidate-inbox-detail.png"),animations="disabled")
                     page.locator('#sheet [data-op="candidateDelete"]').click()
@@ -158,9 +166,14 @@ def test():
                     expect(page.locator('[data-candidate-id="test-c"]')).to_be_visible()
                     page.locator('[data-candidate-id="test-c"] [data-op="candidateDetail"]').click()
                     expect(page.locator('#sheet .candidate-ai')).to_have_count(1)
-                    page.locator('#sheet [data-op="copyCandidateAi"]').click()
-                    prompt=page.evaluate("window.__candidateClipboard")
-                    assert "精美插画" in prompt and "第 1 / 1 张" in prompt and "博士" not in prompt
+                    for model in ("Anima","Krea2"):
+                        page.locator('#sheet').get_by_role('button',name=f"复制{model}提示词").click()
+                        prompt=page.evaluate("window.__candidateClipboard")
+                        assert model in prompt and "精美插画" in prompt and "第 1 / 1 张" in prompt and "博士" not in prompt
+                    page.set_viewport_size({"width":390,"height":844})
+                    page.locator('#sheet [data-model="Krea2"] summary').click()
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+                    page.set_viewport_size({"width":1280,"height":850})
                     page.locator('[data-op="close"]').click()
                     page.locator('[data-candidate-id="test-c"] [data-op="candidateIgnore"]').click()
                     page.locator("#hue-dialog-confirm").click()

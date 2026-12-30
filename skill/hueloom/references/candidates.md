@@ -79,9 +79,9 @@ python -B skill/hueloom/scripts/loom.py candidate-list '{"date":"2026-12-27","st
 
 `candidate-action` 是本机用户操作，不属于自动同步。接收 id、action（ignore/delete/confirm）和 confirmed:true；confirm 还须 topic 对象（name、binding:[已保存完整组合ID,版本]；可编辑 summary/rules/standard/series/history/preference/source）。确认沿用本机正式题材保存校验；题材和候选状态原子提交并保存来源关联，重复确认返回已有题材版本，不产生第二个题材。不创建任何生图或发布任务。删除仅移除收件箱正文，保留稳定编号、去重指纹、状态和分类时间（不是安全擦除旧 SQLite 页或备份）；不删除用户作品文件。默认待筛选列表不再显示已删除、已忽略或已确认项，需主动筛选状态才查看历史。
 
-## AI → Anima 指令
+## Anima / Krea2 双模型 AI 指令
 
-候选详情为每个 panels 元素基于 IP、角色、代入身份、原创方向、当前画面及文案派生一份可独立复制给任意 AI 的指令；要求它仅返回 Anima 英文逗号分隔的正负向标签。小剧场各分镜独立，不把其他分镜混在同一张图；精美插画每张画面一份。现有候选与后续导入均自动支持；不需要扩展 v1 JSON、不改原始数据及去重摘要、不自动访问 AI 或生成作品。
+候选详情为每个 panels 元素基于 IP、角色、代入身份、原创方向、当前画面及文案派生两份可独立复制给任意 AI 的指令；Anima 要求英文逗号分隔的正负向标签，Krea2 要求正向英文自然语言画面描述和独立负向排除项（[官方提示词指南](https://github.com/krea-ai/krea-2/blob/main/docs/prompting.md)）。两种均只生成当前画面的提示词。小剧场各分镜独立，不把其他分镜混在同一张图；精美插画每张画面一份。现有候选与后续导入均自动支持；不需要扩展 v1 JSON、不改原始数据及去重摘要、不自动访问 AI 或生成作品。
 
 ## 页面验收
 
