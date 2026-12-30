@@ -1,6 +1,7 @@
 """绘序回环 API，浏览器与 Skill 共享同一命令入口。"""
 
 import io
+import copy
 import base64
 import re
 import json
@@ -29,6 +30,7 @@ import anima_cards
 import krea_cards
 import lora_import
 import discovery
+import generation_queue
 import comic_export
 from starlette.concurrency import run_in_threadpool
 from comfy_connection import health as comfy_health, recover as comfy_recover, stop_when_idle
@@ -161,7 +163,7 @@ def state(c, light=False):
             }
         )
     arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art where status<>? order by rowid desc", ("已删除",))]
-    result = dict(jobs=jobs, art=arts)
+    result = dict(jobs=jobs, art=arts, generation_queue=generation_queue.listing(c))
     if not light:
         records = []
         catalogs = {}
@@ -195,7 +197,7 @@ def state(c, light=False):
     return result
 
 
-def batch(c, data):
+def batch(c, data, *, frozen=False, batch_id=None):
     """把候选数与逐行分镜拆成同批独立计划，整体确认。"""
     raw_count = data.get("count")
     if raw_count is None or (isinstance(raw_count,str) and not raw_count.strip()):
@@ -211,14 +213,14 @@ def batch(c, data):
     if not 1 <= count * len(scenes) <= 100:
         raise ValueError("每批 1 至 100 张")
     result = []
-    batch_id = uuid.uuid4().hex
+    batch_id = batch_id or uuid.uuid4().hex
     raw_title = data.get("title")
     if raw_title is not None and not isinstance(raw_title, str):
         raise ValueError("作品标题必须是文本")
     # Generate one stable title for the entire batch, including all storyboard candidates.
     title = (raw_title or "").strip() or ("创作-" + batch_id[:12])
     for scene in scenes:
-        config = data["config"]
+        config = copy.deepcopy(data["config"])
         values = config["values"]
         if scene:
             if config["name"] == "Krea2":
@@ -236,10 +238,24 @@ def batch(c, data):
                 values[STUDIO] = encode(fields)
         for _ in range(count):
             key, plan = prepare(
-                c, config, title, data.get("topic"), batch_id, data.get("character") or ""
+                c, config, title, data.get("topic"), batch_id, data.get("character") or "",
+                **({"persist": False} if frozen else {})
             )
-            result.append(dict(id=key, summary=plan["summary"], title=plan["title"], group=plan["group"]))
+            if frozen:
+                result.append(dict(id=key, plan=plan))
+            else:
+                result.append(dict(id=key, summary=plan["summary"], title=plan["title"], group=plan["group"]))
     return result
+
+
+def workbench_batch(c, data, *, frozen=False, batch_id=None):
+    """工作台可见张数控制独立任务，而非隐式 latent 批次。"""
+    data = copy.deepcopy(data)
+    config = data["config"]
+    native_batch = {"Anima":"1736:1987/batch_size","Krea2":"508/batch_size"}.get(config["name"])
+    if native_batch in config["values"]:
+        config["values"][native_batch] = 1
+    return batch(c, data, frozen=frozen, batch_id=batch_id)
 
 
 def frozen_positive(c, job_id):
@@ -335,16 +351,17 @@ def command(c, op, data):
         # Skill and cloud planning still use /plan and separate confirmation.
         if data.get("confirmed") is not True:
             raise ValueError("请先确认生成")
-        # One independent seeded candidate per job. The workbench count is
-        # authoritative, not a hidden native latent batch multiplier.
-        config = data["config"]
-        native_batch = {"Anima":"1736:1987/batch_size","Krea2":"508/batch_size"}.get(config["name"])
-        if native_batch in config["values"]:
-            config["values"][native_batch] = 1
-        plans = batch(c,data)
+        plans = workbench_batch(c,data)
         for plan in plans:
             transition(c,plan["id"],"确认生成")
         return plans
+    if op == "queue-stage":
+        return generation_queue.stage(c, data, lambda payload, key:
+            workbench_batch(c, payload, frozen=True, batch_id=key))
+    if op == "queue-remove":
+        return generation_queue.remove(c, data)
+    if op == "queue-start":
+        return generation_queue.launch(c, data)
     if op == "cancel-batch":
         return cancel_batch(c,data["batch"])
     if op == "upscale":

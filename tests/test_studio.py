@@ -135,6 +135,88 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(c.execute("select state from jobs where id=?",(ids[1],)).fetchone()[0],"取消")
             self.assertEqual(c.execute("select state from jobs where id=?",(other,)).fetchone()[0],"排队")
 
+    def test_frozen_batch_snapshot_queue(self):
+        """验证真实编译快照、确认边界、提交顺序、重放与整批取消范围。"""
+        import copy
+        headers={"X-HueLoom":"local"}
+        def post(op,payload,code=200):
+            r=self.client.post("/api/"+op,json=payload,headers=headers)
+            self.assertEqual(r.status_code,code,r.text)
+            return r.json()
+        self.values["2151:1/value"]=True
+        self.values["2151:2/value"]="frozen first visual"
+        a="a"*32; b="b"*32; removed="c"*32
+        first={"request_id":a,"config":copy.deepcopy(self.config),"title":"queue first","count":2}
+        post("queue-stage",first)
+        self.assertTrue(post("queue-stage",first)["replay"])
+        post("queue-stage",dict(first,title="conflict"),400)
+        # 编辑同一个配置对象后加入另一组，不能改变第一组冻结图。
+        self.values["2151:2/value"]="frozen second visual"
+        second={"request_id":b,"config":copy.deepcopy(self.config),"title":"queue second","count":1}
+        post("queue-stage",second)
+        post("queue-stage",dict(second,request_id=removed,title="removed draft"))
+        post("queue-remove",{"id":removed,"confirmed":True})
+        queue=post("state",{})["generation_queue"]
+        self.assertEqual([x["id"] for x in queue],[a,b])
+        self.assertIn("frozen first visual",queue[0]["prompts"][0]["positive"])
+        self.assertIn("frozen second visual",queue[1]["prompts"][0]["positive"])
+        with studio.db() as c:
+            self.assertEqual(c.execute("select count(*) from jobs").fetchone()[0],0)
+            # 一个晚于草稿创建但先确认的普通任务应仍在队列前面。
+            older,_=studio.prepare(c,self.config,"already queued")
+            studio.transition(c,older,"确认生成")
+        post("queue-start",{"ids":[b,a],"confirmed":True},400)
+        post("queue-start",{"ids":[a,b],"confirmed":False},400)
+        ids=[x["id"] for x in post("queue-start",{"ids":[a,b],"confirmed":True})]
+        self.assertEqual(len(ids),3)
+        self.assertEqual([x["id"] for x in post("queue-start",{"ids":[a,b],"confirmed":True})],ids)
+        self.assertEqual(post("state",{})["generation_queue"],[])
+        with studio.db() as c:
+            rows=c.execute("select * from jobs order by rowid").fetchall()
+            self.assertEqual([r["id"] for r in rows],[older,*ids])
+            plans=[json.loads(r["plan"]) for r in rows[1:]]
+            self.assertEqual([x["queue_snapshot"] for x in plans],[a,a,b])
+            self.assertEqual(len(set(x["batch"] for x in plans)),1)
+            self.assertIn("frozen first visual",plans[0]["summary"]["positive"])
+            self.assertIn("frozen first visual",plans[1]["summary"]["positive"])
+            self.assertIn("frozen second visual",plans[2]["summary"]["positive"])
+            self.assertNotEqual(plans[0]["summary"]["seeds"],plans[1]["summary"]["seeds"])
+            self.assertTrue(all(row["state"]=="排队" and row["confirmed"] for row in rows))
+            group=plans[0]["batch"]
+        self.assertEqual(set(post("cancel-batch",{"batch":group})),set(ids))
+        with studio.db() as c:
+            self.assertEqual(c.execute("select state from jobs where id=?",(older,)).fetchone()[0],"排队")
+
+    def test_frozen_queue_worker_serial(self):
+        headers={"X-HueLoom":"local"}
+        a="d"*32; b="e"*32
+        for key in (a,b):
+            r=self.client.post("/api/queue-stage",json={"request_id":key,"config":self.config,
+                                "title":key,"count":1},headers=headers)
+            self.assertEqual(r.status_code,200,r.text)
+        r=self.client.post("/api/queue-start",json={"ids":[a,b],"confirmed":True},headers=headers)
+        self.assertEqual(r.status_code,200)
+        ids=[x["id"] for x in r.json()]
+        stats={"system":{"argv":["--output-directory",str(self.root)],"ram_free":1024}}
+        def mock_get(endpoint):
+            if endpoint=="/system_stats": return stats
+            if endpoint=="/queue": return {"queue_running":[[0,"remote1"]],"queue_pending":[]}
+            if endpoint.startswith("/history/"): return {}
+            raise AssertionError(endpoint)
+        with patch.object(studio,"get",side_effect=mock_get),patch.object(studio,"check_assets"),patch.object(studio.requests,"post") as post:
+            post.return_value.ok=True
+            post.return_value.json.side_effect=[{"prompt_id":"remote1"},{"prompt_id":"remote2"}]
+            self.assertTrue(studio.tick())
+            self.assertEqual(post.call_args.kwargs["json"]["extra_data"]["hueloom"],ids[0])
+            self.assertTrue(studio.tick())
+            self.assertEqual(post.call_count,1)
+            # Simulate completed archive; next tick may submit the second job.
+            with studio.db() as c:
+                c.execute("UPDATE jobs SET state='完成' WHERE id=?",(ids[0],))
+            self.assertTrue(studio.tick())
+            self.assertEqual(post.call_count,2)
+            self.assertEqual(post.call_args.kwargs["json"]["extra_data"]["hueloom"],ids[1])
+
     def test_cancel_during_submission_recovers_receipt(self):
         """Never submit an ambiguous request again; cancel only its recovered prompt."""
         with studio.db() as c:

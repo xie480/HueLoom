@@ -116,7 +116,7 @@ def safe_name(text):
     return text
 
 
-def prepare(c, config, title, topic=None, batch=None, character="", origin=None):
+def prepare(c, config, title, topic=None, batch=None, character="", origin=None, persist=True):
     """冻结计划与随机种子，返回待确认编号；无确认不排队。"""
     key = uuid.uuid4().hex
     plan = compile_plan(config, key)
@@ -139,7 +139,8 @@ def prepare(c, config, title, topic=None, batch=None, character="", origin=None)
         origin=origin,
         date=now()[:10],
     )
-    c.execute("insert into jobs values(?,'待确认',?,null,null,'',?)", (key, encode(plan), now()))
+    if persist:
+        c.execute("insert into jobs values(?,'待确认',?,null,null,'',?)", (key, encode(plan), now()))
     return key, plan
 
 

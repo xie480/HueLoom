@@ -97,6 +97,7 @@ Keep series consistent in style and settings instead of reconfiguring everything
 
 - Manage artwork by topic, date, title, and character; each installment records its candidate and final selected assets separately.
 - Each candidate requires a keep-or-delete decision. Unreviewed results are not automatically cleaned up. Deleting artwork removes its gallery entry and corresponding metadata, leaving no empty card.
+- Add multiple frozen LoRA/prompt/workflow/parameter snapshots to the persistent batch queue; generate to run them serially in insertion order. With no queued snapshot, direct generation remains available. Each LoRA group can be disabled independently.
 - Compare originals, upscale independently, inspect generation parameters, copy the original positive prompt in one click (stripping @ triggers without changing the source record), retry fixed seeds, and save ratings and notes.
 - Artwork cards display the LoRAs actually used from the immutable generation-time task summary. Traceable standalone upscaling inherits the original record rather than reading current generation toggles.
 - Use the Skill to initiate Image2 editing on explicitly selected, retained works, for example to add bubbles/dialogue or adjust the image. Edits are recorded as new versions without overwriting the original.

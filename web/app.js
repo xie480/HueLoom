@@ -22,7 +22,8 @@ let state,
   selected = 0,
   timer
 let loadedCombo = null
-let generating = false
+let generating = false, stagingSnapshot = false, queueStageRequest = null
+let previousQueue = ''
 let assetLists = { sources: [], loras: [] }
 let assetsReady = false, assetsRequest = null
 let animaEditBusy = false, draggedAnimaCard = null
@@ -402,7 +403,7 @@ async function sync(light = false) {
   $('meter').textContent =
     `待验收 ${state.art.filter((a) => a.status === '待验收').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
   if (light && $('jobs')) $('jobs').innerHTML = jobs()
-  if (light) {refreshWorkbenchResults(); if(selected===4) refreshCandidates()}
+  if (light) {refreshWorkbenchResults(); refreshSnapshotQueue(); if(selected===4) refreshCandidates()}
 }
 
 // 读取原图配置或固定的历史快照。
@@ -785,7 +786,7 @@ function cards() {
   return groups.map(group => {
     const list = visibleCards().filter(c => category(c) === group)
     const enabled = list.filter(c => values[keys(c)[0]]).length
-    return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small>${btn('addAnimaCard','＋ 新增',group,'quiet')}</header><div class="grid">${list.map(c => {
+    return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small>${btn('offGroup','关闭全部'+group,group,'quiet')}${btn('addAnimaCard','＋ 新增',group,'quiet')}</header><div class="grid">${list.map(c => {
       const [on,file,w,t] = keys(c)
       const name = cardName(c)
       const text = String(values[file] || '')
@@ -905,7 +906,8 @@ function desk() {
         `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes" placeholder="留空使用当前正向提示词">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}" placeholder="${id === 'title' ? '留空随机名称' : id === 'count' ? '默认 1' : '可选'}" ${id === 'count' ? 'min="1" max="100" step="1"' : ''}>`}</label>`,
     )
     .join('')}
-  <div class="sticky generation-dock" role="region" aria-label="生成操作"><label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('generate', '生成', '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
+  ${snapshotQueuePanel()}
+  <div class="sticky generation-dock" role="region" aria-label="生成操作"><label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('queueStage', '加入批次', '', 'quiet')}${btn('generate', generationButtonLabel(), '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
 }
 
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
@@ -1154,6 +1156,50 @@ function currentBatchJobs() {
   if (!latest) return []
   return visible.filter(j=>j.id===latest.id || (latest.plan.batch && j.plan.batch===latest.plan.batch)).reverse()
 }
+function queuedSnapshots() {
+  return state?.generation_queue || []
+}
+function queueTotal() {
+  return queuedSnapshots().reduce((count,snapshot)=>count+snapshot.count,0)
+}
+function generationButtonLabel() {
+  return queueTotal()?'生成队列 · '+queueTotal()+' 项':'生成'
+}
+function snapshotQueueContent() {
+  const queue=queuedSnapshots()
+  if (!queue.length) return '<p class="sub">还没有待生成快照。调整好 LoRA、提示词与参数后，点击「加入批次」；未加入的配置不参与批次队列。</p>'
+  return '<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多 100 项），按加入顺序串行生成。</p>'+
+    queue.map((item,index)=>{
+      const loras=item.loras.map(l=>esc(l.file)+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
+      const prompts=item.prompts.map((p,i)=>'<p><b>画面 '+(i+1)+' · 正向</b><br>'+esc(p.positive)+
+        '<br><b>负向</b><br>'+esc(p.negative)+(p.second?'<br><b>二采</b><br>'+esc(p.second):'')+'</p>').join('')
+      return '<article class="snapshot-row"><div class="snapshot-header"><b>'+(index+1)+'. '+esc(item.title)+'</b>'+
+        btn('queueRemove','移除',item.id,'quiet')+'</div><small>'+esc(item.workflow)+' · '+item.count+' 项 · '+esc(item.size.join(' × '))+' · '+item.loras.length+' 个 LoRA</small>'+
+        '<details><summary>查看锁定的 LoRA 与提示词</summary><p>'+loras+'</p>'+prompts+'</details></article>'
+    }).join('')
+}
+function snapshotQueuePanel() {
+  previousQueue=JSON.stringify(queuedSnapshots())
+  return '<section class="snapshot-queue"><h3>批次任务 · 待生成快照</h3><div id="snapshotQueueContent">'+snapshotQueueContent()+'</div></section>'
+}
+function refreshSnapshotQueue() {
+  const panel=$('snapshotQueueContent')
+  if(!panel) return
+  const next=JSON.stringify(queuedSnapshots())
+  if (next!==previousQueue) {
+    panel.innerHTML=snapshotQueueContent()
+    previousQueue=next
+  }
+  const generate=document.querySelector('.generation-dock [data-op="generate"]')
+  if(generate) generate.textContent=generationButtonLabel()
+}
+function currentGenerationPayload() {
+  const scenes=form.scenes.split('\n').filter(line=>line.trim())
+  const count=Number(form.count || 1)
+  if(!Number.isInteger(count)||count<1||count*Math.max(1,scenes.length)>100)
+    throw Error('每批请输入 1–100 张')
+  return {...form,count,config:structuredClone(config()),topic:topic?[topic.id,topic.rev]:null,scenes}
+}
 function batchCountLabel() {
   return form.scenes.split('\n').some(line=>line.trim()) ? '每个分镜生成张数' : '本批生成张数'
 }
@@ -1173,7 +1219,9 @@ function currentBatchProgress() {
   const list = currentBatchJobs()
   if (!list.length) return '<p class="sub">确认生成后，当前批次的执行进度会显示在这里。</p>'
   const counts = ['完成','运行','提交中','排队','暂停','取消中','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
-  return `<div class="batch-summary"><b>${esc(list[0].plan.title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span>${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
+  const snapshots = new Set(list.map(j=>j.plan.queue_snapshot).filter(Boolean))
+  const title = snapshots.size ? '批次队列 · '+snapshots.size+' 组' : list[0].plan.title
+  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span>${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
 }
 function currentBatchArt() {
   const list = currentBatchJobs()
@@ -1636,6 +1684,7 @@ async function persist() {
 
 // 显示冻结计划，关闭对话框不会提交。
 async function showSubmittedBatch(ids) {
+  const keepScroll = window.scrollY
   watchedJobs = [...ids]
   setResultsCollapsed(false)
   sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
@@ -1643,7 +1692,8 @@ async function showSubmittedBatch(ids) {
   selected = 0
   await sync()
   render()
-  $('workspaceResults')?.scrollIntoView({block:'start'})
+  // 生成成功不再自动跳到结果区，保留当前编辑位置。
+  window.scrollTo({top:keepScroll,behavior:'instant'})
 }
 function review(plans) {
   pending = plans.map((p) => p.id)
@@ -1775,6 +1825,15 @@ async function action(op, key) {
   if (op === 'backup') return note(await api('backup'))
   if (op === 'resetField') fields[key] = JSON.parse(spec.values[studio])[key]
   if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
+  if (op === 'offGroup') {
+    if (!cardGroups().includes(key)) throw Error('未知 LoRA 分组')
+    for (const c of visibleCards().filter(c=>category(c)===key)) values[keys(c)[0]]=false
+    saveWorkbench()
+    const keep=window.scrollY
+    render()
+    window.scrollTo({top:keep,behavior:'instant'})
+    return
+  }
   if (op === 'detach') topic = null
   if (['resetField','off','detach'].includes(op)) saveWorkbench()
   if (op === 'copyPositive') {
@@ -1907,18 +1966,36 @@ async function action(op, key) {
           })
         ).exit,
     )
+  if (op === 'queueStage') {
+    if (generating || stagingSnapshot) return
+    const payload=currentGenerationPayload()
+    const fingerprint=JSON.stringify(payload)
+    if (queueStageRequest?.fingerprint!==fingerprint)
+      queueStageRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
+    stagingSnapshot=true
+    try {
+      await api('queue-stage',{...payload,request_id:queueStageRequest.id})
+      await sync(true)
+      queueStageRequest=null
+      note('已加入待生成快照，可继续修改当前配置')
+    } finally {stagingSnapshot=false}
+    return
+  }
+  if (op === 'queueRemove') {
+    if (generating || stagingSnapshot) return
+    if (!await HueDialog.confirm('只移除这组尚未生成的快照，不影响已提交任务。',{title:'移除批次快照',confirmLabel:'移除'})) return
+    await api('queue-remove',{id:key,confirmed:true})
+    await sync(true)
+    return
+  }
   if (op === 'generate') {
-    if (generating) return
-    const scenes = form.scenes.split('\n').filter(line => line.trim())
-    const count = Number(form.count || 1)
-    if (!Number.isInteger(count) || count<1 || count*Math.max(1,scenes.length)>100)
-      throw Error('每批请输入 1–100 张')
+    if (generating || stagingSnapshot) return
+    const snapshots=queuedSnapshots()
     generating = true
     try {
-      const plans = await api('generate', {
-        ...form, count, config: config(), confirmed: true,
-        topic: topic ? [topic.id, topic.rev] : null, scenes,
-      })
+      const plans=snapshots.length
+        ? await api('queue-start',{ids:snapshots.map(s=>s.id),confirmed:true})
+        : await api('generate',{...currentGenerationPayload(),confirmed:true})
       await showSubmittedBatch(plans.map(p=>p.id))
     } finally {generating = false}
     return

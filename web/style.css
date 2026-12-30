@@ -1057,6 +1057,14 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 .generation-dock small { display: block; margin: 5px 0 0; }
 .generation-dock .bar { margin: 8px 0 0; }
 .generation-dock [data-op="generate"] { min-height: 40px; font-weight: 700; }
+.snapshot-queue { margin:12px 0; padding:10px; border:1px solid var(--line); border-radius:8px; background:#fffdf8; min-width:0; }
+.snapshot-queue h3 { margin:0 0 8px; }
+.snapshot-row { margin:7px 0; padding:9px; border:1px solid var(--line); border-radius:6px; }
+.snapshot-header { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; }
+.snapshot-header b, .snapshot-row p { overflow-wrap:anywhere; white-space:pre-wrap; }
+.snapshot-row details { margin-top:6px; }
+.snapshot-row small { display:block; margin:3px 0; }
+
 @media (max-width: 1050px) {
   .generation-dock { right: 16px; }
 }
