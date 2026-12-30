@@ -89,6 +89,7 @@ def test():
                     a=candidate("test-a",title="合成题材·拒绝复现")
                     a["summary"]='<img src="https://example.org/evil"> 合成文本应安全转义'
                     a["source"]["evidence"]="测试：实际核验范围 1–2/2"
+                    a["panels"]=[dict(visual="第一分镜：暖光下角色伸手",caption="第一句"),dict(visual="第二分镜：雨夜角色回望",caption="第二句 <img src=evil>")]
                     b=candidate("test-b",title="合成题材·确认")
                     c=candidate("test-c",group="Nikke",category="精美插画",title="合成插画·暖光",url="https://example.org/illustrations/03")
                     cover=[dict(group="明日方舟",attempted=True,status="completed",note="合成检索已完成"),
@@ -118,6 +119,21 @@ def test():
                     expect(page.locator('#sheet')).to_contain_text("博士")
                     expect(page.locator('#sheet img')).to_have_count(0)
                     expect(page.locator('#sheet a')).to_have_attribute("href","https://example.org/works/01")
+                    prompts=page.locator('#sheet .candidate-gemini')
+                    expect(prompts).to_have_count(2)
+                    expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("2 份独立画面指令")
+                    for index, token, excluded in [(0,"第一分镜：暖光下角色伸手","第二分镜：雨夜角色回望"),(1,"第二分镜：雨夜角色回望","第一分镜：暖光下角色伸手")]:
+                        panel=prompts.nth(index)
+                        panel.locator('summary').click()
+                        expect(panel.locator('pre')).to_contain_text(token)
+                        panel.get_by_role('button',name="复制 Gemini 指令").click()
+                        expect(panel.locator('[role="status"]')).to_have_text("已复制")
+                        prompt=page.evaluate("window.__candidateClipboard")
+                        assert token in prompt and excluded not in prompt and "Danbooru/Anima" in prompt
+                        assert "正向提示词：" in prompt and "负向提示词：" in prompt and "博士" in prompt
+                        assert prompt==panel.locator('pre').text_content()
+                        assert "https://example.org" not in prompt
+                    expect(page.locator('#sheet img')).to_have_count(0)
                     page.screenshot(path=str(test_root/"candidate-inbox-detail.png"),animations="disabled")
                     page.locator('#sheet [data-op="candidateDelete"]').click()
                     expect(page.locator("#hue-dialog")).to_contain_text("只移除候选正文")
@@ -140,6 +156,12 @@ def test():
                     assert not saved["jobs"] and not saved["art"]
                     choose(page,"category","精美插画")
                     expect(page.locator('[data-candidate-id="test-c"]')).to_be_visible()
+                    page.locator('[data-candidate-id="test-c"] [data-op="candidateDetail"]').click()
+                    expect(page.locator('#sheet .candidate-gemini')).to_have_count(1)
+                    page.locator('#sheet [data-op="copyCandidateGemini"]').click()
+                    prompt=page.evaluate("window.__candidateClipboard")
+                    assert "精美插画" in prompt and "第 1 / 1 张" in prompt and "博士" not in prompt
+                    page.locator('[data-op="close"]').click()
                     page.locator('[data-candidate-id="test-c"] [data-op="candidateIgnore"]').click()
                     page.locator("#hue-dialog-confirm").click()
                     expect(page.locator('[data-candidate-id="test-c"]')).to_have_count(0)

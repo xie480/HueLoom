@@ -1259,6 +1259,7 @@ function candidateCard(row) {
     (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
     (c.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(c.direction)+'</p>':'')+
     (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
+    (c.panels?.length ? '<small class="candidate-prompt-count">Gemini → Anima · '+c.panels.length+' 份独立画面指令</small>':'')+
     '<div class="bar candidate-actions">'+controls+'</div></article>'
 }
 function candidateResults(data) {
@@ -1339,6 +1340,47 @@ function candidateLink(url) {
   }catch{}
   return '<span class="sub">来源链接不可用</span>'
 }
+// 从不可变候选原始分镜派生请求，不修改 JSON、去重指纹或已导入历史。
+function candidateGeminiPrompt(row, index) {
+  const c = row.data, p = c.panels?.[index]
+  if (!Number.isInteger(index) || !p) throw Error('分镜已经变化，请重新打开候选详情')
+  const story = row.category === '小剧场'
+  const lines = [
+    '请作为 ComfyUI Anima 二次元生图提示词专家，将下方这一张画面的创作需求转换为 Anima 可用的英文标签提示词。不要生成图片，也不要返回剧情、分析或其他分镜。',
+    '',
+    '作品：'+(c.ip || row.group),
+    '题材：'+c.title,
+    '类型：'+row.category,
+    '当前画面：第 '+(index+1)+' / '+c.panels.length+' 张（仅生成这一张）',
+    c.characters?.length?'候选角色（仅按本张实际出镜选择）：'+c.characters.join('、'):'',
+    c.persona?'用户代入身份：'+c.persona:'',
+    '原创方向（仅作理解，不添加其他画面的内容）：'+c.direction,
+    '本张画面：'+p.visual,
+    p.caption?'本张文案（仅用于理解情绪，不要求画中文字）：'+p.caption:'',
+    '',
+    '请遵守：',
+    '1. 根据 IP 和本张实际出现的人物核对官方角色外观与身份。优先使用已知的 Danbooru/Anima 英文标签，准确区分人物数量、角色名、发色发型、瞳色、服饰和道具；不确定的专用标签不要编造，以可验证的通用视觉标签表达。',
+    '2. 仅描述可在本张画面中看到的动作、表情、人物关系、环境、构图、镜位、距离、光影与色彩。不把故事摘要、台词或抽象情绪直接作为提示词，也不让未出镜角色凭空出现。',
+    story?'3. 保持第一人称沉浸与系列人物外观、服饰、场景的连续性；按本张明确镜头决定是否呈现代入者的手部或身体，不默认将代入者完整画入画面；不要拼接其他分镜。':'3. 强调精美插画的视觉构图、光色层次与主体，不默认添加漫画分格或额外人物。',
+    '4. 正向为英文、逗号分隔的标签列表（非自然语言叙述），优先主体与数量、动作表情、镜头构图、环境、光照和必要质量标签。负向为独立的英文逗号分隔标签列表，避免误增人物、错误肢体、文字、水印等实际问题；不排斥本张原本需要的内容。',
+    '5. 不添加 @ 触发词、LoRA 名称或 <lora:...> 语法，不编造模型专用词或采样参数；这些由 HueLoom 工作流单独配置。除非本张明确要求，避免对白气泡、字幕和水印，文案留给后期。',
+    '6. 只输出下面两个区块，每个区块一行标签，不要添加 Markdown 代码围栏或说明：',
+    '正向提示词：',
+    '负向提示词：',
+  ]
+  return lines.filter((line,i)=>line!=='' || i===1).join('\n')
+}
+function candidatePromptMarkup(row, panel, index) {
+  const key = JSON.stringify([row.id,index])
+  const label = row.category==='小剧场'?'分镜 '+(index+1):'画面 '+(index+1)
+  return '<li><p class="candidate-body">'+esc(panel.visual)+'</p>'+
+    (panel.caption?'<p class="candidate-caption">'+esc(panel.caption)+'</p>':'')+
+    '<div class="candidate-gemini"><div class="candidate-gemini-head"><span>'+label+' · Gemini → Anima</span>'+
+    btn('copyCandidateGemini','复制 Gemini 指令',key,'quiet')+
+    '<small class="candidate-copy-status" role="status" data-prompt-index="'+index+'"></small></div>'+
+    '<details><summary>查看完整指令</summary><pre class="candidate-prompt-text">'+
+    esc(candidateGeminiPrompt(row,index))+'</pre></details></div></li>'
+}
 function showCandidate(id) {
   const row=candidateRow(id), c=row.data
   sheet(c.title,
@@ -1348,8 +1390,8 @@ function showCandidate(id) {
     '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(c.direction)+'</p>'+
     (c.persona?'<p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
     '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
-    '<section><h3>分镜 / 画面建议与原创文案</h3><ol class="candidate-panels">'+c.panels.map(p=>'<li><p class="candidate-body">'+esc(p.visual)+'</p>'+
-      (p.caption?'<p class="candidate-caption">'+esc(p.caption)+'</p>':'')+'</li>').join('')+'</ol></section></div>'+
+    '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供独立指令，复制后粘贴给 Gemini，获取 Anima 正负向标签提示词。不会自动调用 Gemini 或生成图片。</p><ol class="candidate-panels">'+
+    c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section></div>'+
     (row.topic?'<p class="sub">已转为题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>':'')+
     (row.status==='pending'?'<div class="bar">'+btn('candidateAccept','转为题材',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':''),true)
 }
@@ -1626,6 +1668,13 @@ async function action(op, key) {
   if (op === 'candidateRefresh') return refreshCandidates(true)
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
+  if (op === 'copyCandidateGemini') {
+    const [id,index] = JSON.parse(key)
+    await navigator.clipboard.writeText(candidateGeminiPrompt(candidateRow(id),index))
+    const status=$('sheet').querySelector('[data-prompt-index="'+index+'"]')
+    if(status) status.textContent='已复制'
+    return
+  }
   if (op === 'candidateAccept') return acceptCandidate(key)
   if (op === 'candidateIgnore' || op === 'candidateDelete') return decideCandidate(key,op==='candidateIgnore'?'ignore':'delete')
   // 单独打开编辑器，保留工作台未提交的参数和当前批次。
