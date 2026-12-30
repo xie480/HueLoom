@@ -264,18 +264,19 @@ def list_candidates(c, data):
     fields(data, (), ("date", "group", "category", "status"))
     setup(c)
     days = [row[0] for row in c.execute("select distinct day from discovery_runs order by day desc")]
-    selected_day = day(data["date"]) if data.get("date") else (days[0] if days else None)
+    all_dates = data.get("date") == "all"
+    selected_day = "all" if all_dates else (day(data["date"]) if data.get("date") else (days[0] if days else None))
     selected_group = group(data["group"]) if data.get("group") else ""
     selected_category = category(data["category"]) if data.get("category") else ""
     status = data.get("status", "pending")
     if status not in (*STATES, "all"):
         raise ValueError("候选状态无效")
-    filters, args = ["day=?"], [selected_day]
+    filters, args = ([], []) if all_dates else (["day=?"], [selected_day])
     for col, val in (("topic_group", selected_group), ("category", selected_category)):
         if val:
             filters.append(col + "=?")
             args.append(val)
-    where = " and ".join(filters)
+    where = " and ".join(filters) or "1=1"
     counts = dict.fromkeys(STATES, 0)
     for row in c.execute(f"select status,count(*) from discovery_candidates where {where} group by status", args):
         counts[row[0]] = row[1]
@@ -283,13 +284,15 @@ def list_candidates(c, data):
         where += " and status=?"
         args.append(status)
     rows = []
-    for row in c.execute(f"select * from discovery_candidates where {where} order by stamp desc, rowid asc", args):
+    for row in c.execute(f"select * from discovery_candidates where {where} order by day desc, stamp desc, rowid asc", args):
         payload = json.loads(row["payload"])
         rows.append(dict(id=row["id"], date=row["day"], group=row["topic_group"], category=row["category"],
                          data=payload, status=row["status"], run_id=row["run_id"], stamp=row["stamp"],
                          topic=[row["topic_id"], row["topic_rev"]] if row["topic_id"] else None))
+    run_filter = "" if all_dates else " where day=?"
+    run_args = () if all_dates else (selected_day,)
     runs = [json.loads(row["receipt"]) for row in c.execute(
-        "select receipt from discovery_runs where day=? order by imported_at desc,rowid desc", (selected_day,))]
+        "select receipt from discovery_runs" + run_filter + " order by day desc,imported_at desc,rowid desc", run_args)]
     return dict(date=selected_day, dates=days, groups=list(GROUPS), categories=list(CATEGORIES), counts=counts,
                 candidates=rows, runs=runs, target=MAX_CANDIDATES)
 

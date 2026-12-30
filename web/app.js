@@ -1221,7 +1221,7 @@ let candidateData = null, candidateSequence = 0, candidateControlsKey = '', cand
 let candidateFlight = false
 function candidateFilterControls(data) {
   const filters = [
-    ['date', '探索日期', [['', '最新探索日'], ...(data?.dates || []).map(x=>[x,x])]],
+    ['date', '探索日期', [['', '最新探索日'], ['all', '全部日期'], ...(data?.dates || []).map(x=>[x,x])]],
     ['group', '题材群', [['', '全部题材群'], ...(data?.groups || []).map(x=>[x,x])]],
     ['category', '创作类型', [['', '小剧场 / 精美插画'], ...(data?.categories || ['小剧场','精美插画']).map(x=>[x,x])]],
     ['status', '筛选状态', Object.entries(candidateLabels)],
@@ -1237,7 +1237,7 @@ function candidateReceipt(data) {
     const completed = run.coverage.filter(x=>x.status==='completed').length
     const attempted = run.coverage.filter(x=>x.attempted===true).length
     return '<details class="candidate-receipt"><summary>'+ (index===0?'最近导入 · ':'历史导入 · ')+
-      esc(run.run_id)+' ·  '+attempted+'/12 群实际检索、'+completed+'/12 群完成 · '+run.received+'/'+run.target+
+      (data.date==='all'?esc(run.date)+' · ':'')+esc(run.run_id)+' ·  '+attempted+'/12 群实际检索、'+completed+'/12 群完成 · '+run.received+'/'+run.target+
       ' 候选 · 新增 '+run.imported+' · 去重 '+run.duplicates+'</summary>'+
       '<ul class="candidate-coverage">'+run.coverage.map(c=>'<li><b>'+esc(c.group)+'</b><small>'+
         esc(coverageLabels[c.status])+' · '+c.count+'/'+c.target+'</small><p>'+esc(c.note)+'</p></li>').join('')+
@@ -1282,7 +1282,7 @@ function candidateSummary(data){
   if(!data) return '<span class="sub">读取中</span>'
   const c=data.counts
   return '<strong>'+c.pending+'<small> 待筛选</small></strong><span>'+c.confirmed+' 已转题材</span><span>'+c.ignored+' 已忽略</span><span>'+c.deleted+' 已删除</span>'+
-    '<span class="candidate-date-label">'+esc(data.date || '尚无探索日')+'</span>'
+    '<span class="candidate-date-label">'+esc(data.date==='all'?'全部日期':data.date || '尚无探索日')+'</span>'
 }
 function candidateWorkspace() {
   candidateControlsKey = ''; candidateViewKey = ''
@@ -1382,7 +1382,7 @@ async function importCandidateFile(file){
   if(payload?.schema_version!==1 || !Array.isArray(payload?.candidates)) throw Error('请选择结构化探索 JSON（不是 Markdown 报告）')
   if(!await HueDialog.confirm('确认导入 '+String(payload.run_id)+' 的 '+payload.candidates.length+' 项候选？只写入待筛选收件箱，不创建题材或生图任务。', {title:'导入探索候选', confirmLabel:'导入'}))return
   const result=await api('candidate-import',payload)
-  candidateFilters.date=result.date
+  if(candidateFilters.date!=='all') candidateFilters.date=result.date
   candidateControlsKey=""
   await refreshCandidates(true)
   note(result.replay?'此运行包已导入，本次无新增；原回执 '+result.imported+' 项':'导入 '+result.imported+' 项 · 去重 '+result.duplicates+' 项')

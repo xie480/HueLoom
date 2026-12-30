@@ -75,7 +75,7 @@ python -B skill/hueloom/scripts/loom.py candidate-list '{"date":"2026-12-27","st
 
 回执字段包含 run_id、date、received、imported、duplicates、added_ids、duplicate_items（新输入 ID、既有候选 ID、当时已有状态），coverage、coverage_status、target、replay。同运行包完全一致重放，返回此前原回执且 replay=true，本次不会新增；相同 run_id 不同内容拒绝。跨运行去重按稳定 ID 与规范化来源 URL + 题材群 + 实际 IP + 类别 + 原创意图指纹，若稳定 ID 冲突则整包拒绝回滚。对不存在的既有候选不会静默复活；删除、忽略状态保留跨日历史。
 
-`candidate-list` 查询可传 date（省略为最新探索日）、group、category、status（pending 默认，confirmed/ignored/deleted/all 可选）。返回可选日期、枚举、当前筛选状态计数、候选详情及该日各运行回执；零候选导入日期也可查询。验收可用该查询核实 added_ids 或 duplicate_items 对应状态，不只看 HTTP 成功。
+`candidate-list` 查询可传 date（省略为最新探索日，传入 all 为全部日期）、group、category、status（pending 默认，confirmed/ignored/deleted/all 可选）。返回可选日期、枚举、当前筛选状态计数、候选详情及所选日期范围的各运行回执；零候选导入日期也可查询。验收可用该查询核实 added_ids 或 duplicate_items 对应状态，不只看 HTTP 成功。
 
 `candidate-action` 是本机用户操作，不属于自动同步。接收 id、action（ignore/delete/confirm）和 confirmed:true；confirm 还须 topic 对象（name、binding:[已保存完整组合ID,版本]；可编辑 summary/rules/standard/series/history/preference/source）。确认沿用本机正式题材保存校验；题材和候选状态原子提交并保存来源关联，重复确认返回已有题材版本，不产生第二个题材。不创建任何生图或发布任务。删除仅移除收件箱正文，保留稳定编号、去重指纹、状态和分类时间（不是安全擦除旧 SQLite 页或备份）；不删除用户作品文件。默认待筛选列表不再显示已删除、已忽略或已确认项，需主动筛选状态才查看历史。
 

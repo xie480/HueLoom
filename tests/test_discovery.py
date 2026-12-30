@@ -192,6 +192,25 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(self.listing(group="明日方舟", category="精美插画")["candidates"], [])
         self.assertEqual(self.listing(date="2000-01-01")["candidates"], [])
 
+    def test_all_dates_filters_counts_and_receipts(self):
+        self.assertEqual(self.listing(date="all")["date"], "all")
+        self.assertEqual(self.listing(date="all")["candidates"], [])
+        self.imp(bundle([candidate(), candidate("old-nikke", group="Nikke", category="精美插画")]))
+        self.imp(bundle([candidate("new-ark", title="新的方向"), candidate("new-nikke", group="Nikke", category="精美插画", title="Nikke新方向")], "next", "2026-12-28"))
+        self.action(id="old-nikke", action="ignore", confirmed=True)
+        self.imp(bundle([], "empty", "2026-12-29"))
+        self.assertEqual(self.listing()["candidates"], [])
+        all_rows = self.listing(date="all", status="all")
+        self.assertEqual(all_rows["counts"]["pending"], 3)
+        self.assertEqual(all_rows["counts"]["ignored"], 1)
+        self.assertEqual([r["date"] for r in all_rows["candidates"]], ["2026-12-28"]*2+["2026-12-27"]*2)
+        self.assertEqual([r["date"] for r in all_rows["runs"]], ["2026-12-29","2026-12-28","2026-12-27"])
+        self.assertEqual([r["id"] for r in self.listing(date="all", group="Nikke", category="精美插画")["candidates"]], ["new-nikke"])
+        self.assertEqual([r["id"] for r in self.listing(date="all", group="Nikke", status="ignored")["candidates"]], ["old-nikke"])
+        self.assertEqual(len(self.listing(date="2026-12-27", status="all")["candidates"]), 2)
+        with self.assertRaises(ValueError):
+            self.listing(date="invalid")
+
     def test_real_loopback_api_isolated(self):
         # Only a synthetic SQLite database inside the explicitly selected test root.
         sandbox = Path(os.getenv("HUE_TEST_ROOT", str(Path("D:/Codex/HueLoom/temp") if Path("D:/Codex").exists() else Path(tempfile.gettempdir()) / "HueLoom-test"))).resolve()
