@@ -20,9 +20,11 @@ _PENDING = None
 _PICKER = r'''
 Add-Type -AssemblyName System.Windows.Forms
 # A transparent topmost owner does not make the shell's actual common dialog
-# topmost. Promote only the visible dialog created by this STA thread, once.
+# topmost. The shell can also reorder it after the first promotion. Stabilize
+# only this STA thread's picker during its bounded initial show period.
 Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @"
 using System;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
@@ -32,15 +34,34 @@ public static class HueLoomPickerForeground {
     [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
     [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint threadId, EnumWindowProc callback, IntPtr data);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool IsWindow(IntPtr hwnd);
+    [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowProc callback, IntPtr data);
+    [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll", EntryPoint = "GetWindowLongW")] private static extern int GetWindowLong(IntPtr hwnd, int index);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
     [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
     [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
     private static readonly IntPtr HwndTopmost = new IntPtr(-1);
-    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpShowWindow = 0x0040;
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpNoActivate = 0x0010, SwpShowWindow = 0x0040;
+    private const int GwlExStyle = -20, WsExTopmost = 0x00000008;
+    private const int StabilizeMilliseconds = 1500;
 
-    public static DialogResult Show(OpenFileDialog dialog, IWin32Window owner) {
+    private static bool AboveReference(IntPtr hwnd, IntPtr reference) {
+        if (reference == IntPtr.Zero || reference == hwnd || !IsWindow(reference) || !IsWindowVisible(reference)) return true;
+        bool found = false;
+        EnumWindows((window, data) => {
+            if (window == hwnd) { found = true; return false; }
+            return window != reference;
+        }, IntPtr.Zero);
+        return found;
+    }
+
+    public static DialogResult Show(OpenFileDialog dialog, IWin32Window owner, IntPtr reference) {
         uint threadId = GetCurrentThreadId();
+        var visibleFor = new Stopwatch();
+        bool promoted = false;
+        bool activationAttempted = false;
         using (var timer = new Timer { Interval = 75 }) {
             timer.Tick += (sender, args) => {
                 EnumThreadWindows(threadId, (hwnd, data) => {
@@ -50,10 +71,21 @@ public static class HueLoomPickerForeground {
                     GetClassName(hwnd, kind, kind.Capacity);
                     GetWindowText(hwnd, title, title.Capacity);
                     if (kind.ToString() != "#32770" || title.ToString() != dialog.Title) return true;
-                    if (!SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow)) return true;
-                    SetForegroundWindow(hwnd);
-                    // Do not repeatedly activate or fight the user's focus.
-                    timer.Stop();
+                    if (!visibleFor.IsRunning) visibleFor.Start();
+
+                    // Raising a background window and activating it are distinct:
+                    // foreground restrictions must not prevent a real Z-order change.
+                    // The shell may reorder the window during ShowDialog initialization.
+                    if (!promoted || (GetWindowLong(hwnd, GwlExStyle) & WsExTopmost) == 0 || !AboveReference(hwnd, reference)) {
+                        promoted = SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow | SwpNoActivate);
+                    }
+                    if (promoted && !activationAttempted) {
+                        activationAttempted = true;
+                        IntPtr foreground = GetForegroundWindow();
+                        if (foreground == reference || foreground == owner.Handle || foreground == hwnd) SetForegroundWindow(hwnd);
+                    }
+                    // Only correct initial placement; don't fight later intentional focus changes.
+                    if (visibleFor.ElapsedMilliseconds >= StabilizeMilliseconds) timer.Stop();
                     return false;
                 }, IntPtr.Zero);
             };
@@ -71,6 +103,7 @@ $dialog.Multiselect = $true
 $dialog.CheckFileExists = $true
 $dialog.CheckPathExists = $true
 $dialog.RestoreDirectory = $true
+$reference = [HueLoomPickerForeground]::GetForegroundWindow()
 $owner = New-Object System.Windows.Forms.Form
 $owner.TopMost = $true
 $owner.ShowInTaskbar = $false
@@ -79,7 +112,7 @@ try {
     $owner.Show()
     $owner.Activate()
     $files = @()
-    if ([HueLoomPickerForeground]::Show($dialog, $owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+    if ([HueLoomPickerForeground]::Show($dialog, $owner, $reference) -eq [System.Windows.Forms.DialogResult]::OK) {
         $files = @($dialog.FileNames)
     }
     $json = ConvertTo-Json -InputObject $files -Compress
