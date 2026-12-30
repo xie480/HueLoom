@@ -19,6 +19,51 @@ _PENDING = None
 # The native dialog returns absolute paths; browser File objects cannot.
 _PICKER = r'''
 Add-Type -AssemblyName System.Windows.Forms
+# A transparent topmost owner does not make the shell's actual common dialog
+# topmost. Promote only the visible dialog created by this STA thread, once.
+Add-Type -ReferencedAssemblies System.Windows.Forms,System.Drawing -TypeDefinition @"
+using System;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Windows.Forms;
+
+public static class HueLoomPickerForeground {
+    private delegate bool EnumWindowProc(IntPtr hwnd, IntPtr data);
+    [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll")] private static extern bool EnumThreadWindows(uint threadId, EnumWindowProc callback, IntPtr data);
+    [DllImport("user32.dll")] private static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassName(IntPtr hwnd, StringBuilder name, int count);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowText(IntPtr hwnd, StringBuilder text, int count);
+    [DllImport("user32.dll")] private static extern bool SetWindowPos(IntPtr hwnd, IntPtr after, int x, int y, int cx, int cy, uint flags);
+    [DllImport("user32.dll")] private static extern bool SetForegroundWindow(IntPtr hwnd);
+    private static readonly IntPtr HwndTopmost = new IntPtr(-1);
+    private const uint SwpNoSize = 0x0001, SwpNoMove = 0x0002, SwpShowWindow = 0x0040;
+
+    public static DialogResult Show(OpenFileDialog dialog, IWin32Window owner) {
+        uint threadId = GetCurrentThreadId();
+        using (var timer = new Timer { Interval = 75 }) {
+            timer.Tick += (sender, args) => {
+                EnumThreadWindows(threadId, (hwnd, data) => {
+                    if (!IsWindowVisible(hwnd)) return true;
+                    var kind = new StringBuilder(64);
+                    var title = new StringBuilder(256);
+                    GetClassName(hwnd, kind, kind.Capacity);
+                    GetWindowText(hwnd, title, title.Capacity);
+                    if (kind.ToString() != "#32770" || title.ToString() != dialog.Title) return true;
+                    if (!SetWindowPos(hwnd, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpShowWindow)) return true;
+                    SetForegroundWindow(hwnd);
+                    // Do not repeatedly activate or fight the user's focus.
+                    timer.Stop();
+                    return false;
+                }, IntPtr.Zero);
+            };
+            timer.Start();
+            try { return dialog.ShowDialog(owner); }
+            finally { timer.Stop(); }
+        }
+    }
+}
+"@ -ErrorAction Stop
 $dialog = New-Object System.Windows.Forms.OpenFileDialog
 $dialog.Title = "HueLoom - Select LoRA files"
 $dialog.Filter = "LoRA (safetensors)|*.safetensors;*.sft"
@@ -34,7 +79,7 @@ try {
     $owner.Show()
     $owner.Activate()
     $files = @()
-    if ($dialog.ShowDialog($owner) -eq [System.Windows.Forms.DialogResult]::OK) {
+    if ([HueLoomPickerForeground]::Show($dialog, $owner) -eq [System.Windows.Forms.DialogResult]::OK) {
         $files = @($dialog.FileNames)
     }
     $json = ConvertTo-Json -InputObject $files -Compress
