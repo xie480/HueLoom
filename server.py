@@ -14,7 +14,7 @@ from pathlib import Path
 
 import requests
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI, Request, WebSocket
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image
@@ -31,11 +31,38 @@ import lora_import
 import discovery
 import comic_export
 from starlette.concurrency import run_in_threadpool
-from comfy_connection import health as comfy_health, recover as comfy_recover
+from comfy_connection import health as comfy_health, recover as comfy_recover, stop_when_idle
+from browser_lifecycle import BrowserLifecycle
 
 PORT = 8177
 HOST = f"127.0.0.1:{PORT}"
-app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+def generation_idle():
+    with db() as c:
+        return not c.execute(
+            "select 1 from jobs where state in ('排队','运行','提交中','取消中') limit 1"
+        ).fetchone()
+
+
+browser_lifecycle = BrowserLifecycle(generation_idle, stop_when_idle)
+app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None, lifespan=browser_lifecycle.lifespan)
+
+
+@app.websocket("/browser-presence")
+async def browser_presence(websocket: WebSocket):
+    """Only pages from the actual local workbench may hold a browser session."""
+    headers = websocket.headers
+    if headers.get("host") != HOST or headers.get("origin") != "http://" + HOST:
+        await websocket.close(code=1008)
+        return
+    if not browser_lifecycle.opened():
+        await websocket.close(code=1013)
+        return
+    try:
+        await websocket.accept()
+        while (await websocket.receive())["type"] != "websocket.disconnect":
+            pass
+    finally:
+        browser_lifecycle.closed()
 
 
 @app.middleware("http")
@@ -50,10 +77,16 @@ async def local(request: Request, call_next):
         length = headers.get("content-length")
         if length and (not length.isdigit() or int(length) > 56 * 1024 * 1024):
             return JSONResponse({"error": "参考图请求超过大小限制"}, status_code=413)
-    response = await call_next(request)
+    if browser_lifecycle.stopping:
+        return JSONResponse({"error": "绘序正在安全退出，请重新启动服务"}, status_code=503)
+    browser_lifecycle.http_active += 1
+    try:
+        response = await call_next(request)
+    finally:
+        browser_lifecycle.http_active -= 1
     response.headers["Cache-Control"] = "no-store"
     response.headers["Content-Security-Policy"] = (
-        "default-src 'self'; frame-ancestors 'none'; object-src 'none'"
+        f"default-src 'self'; connect-src 'self' ws://{HOST}; frame-ancestors 'none'; object-src 'none'"
         # 漫画编辑器仅用本地 Blob 解码过滤后的 SVG，用 data URL 展示分镜缩略图。
         + ("; img-src 'self' blob: data:" if request.url.path == "/comic.html" else "")
     )
@@ -629,4 +662,6 @@ if __name__ == "__main__":
         init(import_combos=current)
         threading.Thread(target=listen, daemon=True).start()
         threading.Thread(target=worker, daemon=True).start()
-        uvicorn.Server(uvicorn.Config(app, access_log=False)).run(sockets=[listener])
+        service = uvicorn.Server(uvicorn.Config(app, access_log=False))
+        browser_lifecycle.server = service
+        service.run(sockets=[listener])

@@ -152,3 +152,36 @@ def recover(confirmed, start_only=False):
             LAUNCHED_AT = time.monotonic()
         return dict(state="starting", checked=datetime.now().astimezone().isoformat(timespec="seconds"),
                     can_restart=False)
+
+
+def queue_idle():
+    """Unknown or malformed queue state is never treated as idle."""
+    try:
+        response = requests.get(URL + "/queue", timeout=(0.8, 1.5), allow_redirects=False)
+        response.raise_for_status()
+        data = response.json()
+        return (isinstance(data, dict) and data.get("queue_running") == []
+                and data.get("queue_pending") == [])
+    except (requests.RequestException, ValueError, TypeError):
+        return False
+
+
+def stop_when_idle():
+    """Stop only the verified portable ComfyUI listener after its queue drains."""
+    with LOCK:
+        matches = processes()
+        owners = port_owners()
+        if not matches and not owners:
+            return not port_open()
+        if len(matches) != 1 or owners != {matches[0][0]} or not queue_idle():
+            return False
+        # Recheck creation identity, port ownership and actual queue immediately before termination.
+        if processes() != matches or port_owners() != owners or not queue_idle():
+            return False
+        os.kill(matches[0][0], signal.SIGTERM)
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            if not processes() and not port_open():
+                return True
+            time.sleep(0.3)
+        return False
