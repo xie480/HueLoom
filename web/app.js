@@ -1,5 +1,7 @@
 'use strict'
 const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务']
+// 页面键由各业务入口复用；显示顺序独立于业务键，避免错误跳转。
+const navigationOrder = [0, 2, 3, 1, 4]
 const names = {
   lora: 'LoRA 子组合',
   full: '完整组合',
@@ -1444,10 +1446,10 @@ async function importCandidateFile(file){
 // 按页面组织操作，保留工作台内存状态。
 function render() {
   saveWorkbench()
-  $('nav').innerHTML = pages
+  $('nav').innerHTML = navigationOrder
     .map(
-      (p, i) =>
-        `<button data-op="page" data-key="${i}" class="${selected === i ? 'active' : ''}"><small>0${i + 1}</small>${p}</button>`,
+      (pageIndex, displayIndex) =>
+        `<button data-op="page" data-key="${pageIndex}" class="${selected === pageIndex ? 'active' : ''}"><small>0${displayIndex + 1}</small>${pages[pageIndex]}</button>`,
     )
     .join('') + '<button data-op="comic"><small>06</small>漫画编辑</button>'
   const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
