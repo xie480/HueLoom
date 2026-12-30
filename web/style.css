@@ -896,14 +896,14 @@ a[data-image-preview] { cursor: zoom-in; }
 .candidate-panels {padding-left:22px;}
 .candidate-panels li {padding:8px;}
 .candidate-prompt-count {color:var(--muted);font-size:12px;}
-.candidate-gemini {margin:10px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#fffdf8;}
-.candidate-gemini-head {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
-.candidate-gemini-head > span {flex:1;font-size:13px;font-weight:600;color:#80503d;}
-.candidate-gemini-head button {font-size:12px;padding:6px 9px;white-space:nowrap;}
+.candidate-ai {margin:10px 0 4px;padding:10px 12px;border:1px solid var(--line);border-radius:6px;background:#fffdf8;}
+.candidate-ai-head {display:flex;align-items:center;gap:8px;flex-wrap:wrap;}
+.candidate-ai-head > span {flex:1;font-size:13px;font-weight:600;color:#80503d;}
+.candidate-ai-head button {font-size:12px;padding:6px 9px;white-space:nowrap;}
 .candidate-copy-status {color:var(--muted);font-size:12px;}
 .candidate-copy-status:empty {display:none;}
-.candidate-gemini details {margin-top:7px;}
-.candidate-gemini summary {font-size:12px;cursor:pointer;color:var(--muted);}
+.candidate-ai details {margin-top:7px;}
+.candidate-ai summary {font-size:12px;cursor:pointer;color:var(--muted);}
 .candidate-prompt-text {white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;font-size:13px;line-height:1.6;margin:8px 0 0;padding:10px;background:#f6f1e8;border-radius:4px;}
 .candidate-caption {margin-top:3px;font-size:13px;color:#80503d;}
 @media(max-width:900px) {

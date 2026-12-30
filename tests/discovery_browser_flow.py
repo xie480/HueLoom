@@ -119,14 +119,14 @@ def test():
                     expect(page.locator('#sheet')).to_contain_text("博士")
                     expect(page.locator('#sheet img')).to_have_count(0)
                     expect(page.locator('#sheet a')).to_have_attribute("href","https://example.org/works/01")
-                    prompts=page.locator('#sheet .candidate-gemini')
+                    prompts=page.locator('#sheet .candidate-ai')
                     expect(prompts).to_have_count(2)
                     expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("2 份独立画面指令")
                     for index, token, excluded in [(0,"第一分镜：暖光下角色伸手","第二分镜：雨夜角色回望"),(1,"第二分镜：雨夜角色回望","第一分镜：暖光下角色伸手")]:
                         panel=prompts.nth(index)
                         panel.locator('summary').click()
                         expect(panel.locator('pre')).to_contain_text(token)
-                        panel.get_by_role('button',name="复制 Gemini 指令").click()
+                        panel.get_by_role('button',name="复制 AI 指令").click()
                         expect(panel.locator('[role="status"]')).to_have_text("已复制")
                         prompt=page.evaluate("window.__candidateClipboard")
                         assert token in prompt and excluded not in prompt and "Danbooru/Anima" in prompt
@@ -157,8 +157,8 @@ def test():
                     choose(page,"category","精美插画")
                     expect(page.locator('[data-candidate-id="test-c"]')).to_be_visible()
                     page.locator('[data-candidate-id="test-c"] [data-op="candidateDetail"]').click()
-                    expect(page.locator('#sheet .candidate-gemini')).to_have_count(1)
-                    page.locator('#sheet [data-op="copyCandidateGemini"]').click()
+                    expect(page.locator('#sheet .candidate-ai')).to_have_count(1)
+                    page.locator('#sheet [data-op="copyCandidateAi"]').click()
                     prompt=page.evaluate("window.__candidateClipboard")
                     assert "精美插画" in prompt and "第 1 / 1 张" in prompt and "博士" not in prompt
                     page.locator('[data-op="close"]').click()

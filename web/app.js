@@ -1259,7 +1259,7 @@ function candidateCard(row) {
     (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
     (c.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(c.direction)+'</p>':'')+
     (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
-    (c.panels?.length ? '<small class="candidate-prompt-count">Gemini → Anima · '+c.panels.length+' 份独立画面指令</small>':'')+
+    (c.panels?.length ? '<small class="candidate-prompt-count">AI → Anima · '+c.panels.length+' 份独立画面指令</small>':'')+
     '<div class="bar candidate-actions">'+controls+'</div></article>'
 }
 function candidateResults(data) {
@@ -1341,7 +1341,7 @@ function candidateLink(url) {
   return '<span class="sub">来源链接不可用</span>'
 }
 // 从不可变候选原始分镜派生请求，不修改 JSON、去重指纹或已导入历史。
-function candidateGeminiPrompt(row, index) {
+function candidateAiPrompt(row, index) {
   const c = row.data, p = c.panels?.[index]
   if (!Number.isInteger(index) || !p) throw Error('分镜已经变化，请重新打开候选详情')
   const story = row.category === '小剧场'
@@ -1375,11 +1375,11 @@ function candidatePromptMarkup(row, panel, index) {
   const label = row.category==='小剧场'?'分镜 '+(index+1):'画面 '+(index+1)
   return '<li><p class="candidate-body">'+esc(panel.visual)+'</p>'+
     (panel.caption?'<p class="candidate-caption">'+esc(panel.caption)+'</p>':'')+
-    '<div class="candidate-gemini"><div class="candidate-gemini-head"><span>'+label+' · Gemini → Anima</span>'+
-    btn('copyCandidateGemini','复制 Gemini 指令',key,'quiet')+
+    '<div class="candidate-ai"><div class="candidate-ai-head"><span>'+label+' · AI → Anima</span>'+
+    btn('copyCandidateAi','复制 AI 指令',key,'quiet')+
     '<small class="candidate-copy-status" role="status" data-prompt-index="'+index+'"></small></div>'+
     '<details><summary>查看完整指令</summary><pre class="candidate-prompt-text">'+
-    esc(candidateGeminiPrompt(row,index))+'</pre></details></div></li>'
+    esc(candidateAiPrompt(row,index))+'</pre></details></div></li>'
 }
 function showCandidate(id) {
   const row=candidateRow(id), c=row.data
@@ -1390,7 +1390,7 @@ function showCandidate(id) {
     '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(c.direction)+'</p>'+
     (c.persona?'<p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
     '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
-    '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供独立指令，复制后粘贴给 Gemini，获取 Anima 正负向标签提示词。不会自动调用 Gemini 或生成图片。</p><ol class="candidate-panels">'+
+    '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供独立指令，复制后粘贴给任意 AI，获取 Anima 正负向标签提示词。不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
     c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section></div>'+
     (row.topic?'<p class="sub">已转为题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>':'')+
     (row.status==='pending'?'<div class="bar">'+btn('candidateAccept','转为题材',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':''),true)
@@ -1668,9 +1668,9 @@ async function action(op, key) {
   if (op === 'candidateRefresh') return refreshCandidates(true)
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
-  if (op === 'copyCandidateGemini') {
+  if (op === 'copyCandidateAi') {
     const [id,index] = JSON.parse(key)
-    await navigator.clipboard.writeText(candidateGeminiPrompt(candidateRow(id),index))
+    await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index))
     const status=$('sheet').querySelector('[data-prompt-index="'+index+'"]')
     if(status) status.textContent='已复制'
     return
