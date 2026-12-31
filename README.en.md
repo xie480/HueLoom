@@ -5,7 +5,7 @@
   <img src="docs/assets/hueloom-logo.svg" width="400" alt="HueLoom · 绘序">
 </picture>
 
-[简体中文](README.md) · [English](README.en.md)
+<p align="center"><a href="README.md">简体中文</a> · <strong>English</strong></p>
 
 ### From inspiration to finished artwork: one continuous AI creative workflow
 

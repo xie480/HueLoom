@@ -5,7 +5,7 @@
   <img src="docs/assets/hueloom-logo.svg" width="400" alt="HueLoom · 绘序">
 </picture>
 
-[简体中文](README.md) · [English](README.en.md)
+<p align="center"><strong>简体中文</strong> · <a href="README.en.md">English</a></p>
 
 ### 从灵感到作品，把 AI 创作串成一条完整工作流
 
