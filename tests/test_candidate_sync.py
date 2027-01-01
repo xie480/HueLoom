@@ -63,6 +63,22 @@ class CandidateSyncTests(unittest.TestCase):
         self.assertEqual(self.snapshot(),before)
         self.assertFalse((self.home/"untouched-home").exists())
 
+    def test_real_v2_import_and_old_packet_replay_no_other_writes(self):
+        before=self.snapshot()
+        self.call("import","--file",str(self.package))
+        from test_discovery import brief,bundle_v2
+        v2=self.home/"v2.json"
+        v2.write_text(json.dumps(bundle_v2([brief(form="多人反应集")]),ensure_ascii=False),encoding="utf8")
+        self.assertEqual(self.call("import","--file",str(v2))["imported"],1)
+        self.assertTrue(self.call("import","--file",str(v2))["replay"])
+        self.assertTrue(self.call("import","--file",str(self.package))["replay"])
+        rows=self.call("list","--date","all","--status","all")["candidates"]
+        self.assertEqual(len(rows),2)
+        self.assertEqual(rows[0]["data"]["format"],"多人反应集")
+        self.assertNotIn("panels",rows[0]["data"])
+        self.assertIn("panels",rows[1]["data"])
+        self.assertEqual(before,self.snapshot())
+
     def test_missing_and_unrelated_database_are_not_created_or_modified(self):
         missing=self.home/"absent.sqlite"
         self.call("import","--file",str(self.package),db=missing,success=False)

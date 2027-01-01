@@ -11,7 +11,9 @@ from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from studio import encode, now, record, safe_name, save
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
+SUPPORTED_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
+STORY_FORMS = ('单图情境', '多人反应集', '连续小剧场')
 GROUPS = (
     "明日方舟", "重返未来1999", "Nikke", "崩坏三", "学院偶像大师", "蔚蓝档案",
     "赛马娘", "MyGO", "Ave Mujica", "FGO", "梦限大", "热门番剧",
@@ -134,9 +136,16 @@ def normalized(value):
     return "".join(ch for ch in unicodedata.normalize("NFKC", value).casefold() if ch.isalnum())
 
 
-def normalize_candidate(item):
-    fields(item, ("id", "group", "category", "title", "summary", "characters", "direction", "source", "panels"),
-           ("persona", "intent_key", "ip"))
+def normalize_candidate(item, version=1):
+    common = ("id", "group", "category", "title", "summary", "characters", "direction", "source")
+    optional = ("persona", "intent_key", "ip")
+    if version == 1:
+        fields(item, (*common, "panels"), optional)
+    elif version == SCHEMA_VERSION:
+        required = ("format", "relationships", "conflict") if isinstance(item, dict) and item.get("category") == "小剧场" else ("popularity",)
+        fields(item, (*common, "canon", *required), optional)
+    else:
+        raise ValueError("不支持的探索候选协议版本")
     result = dict(id=ident(item["id"]), group=group(item["group"]), category=category(item["category"]),
                   title=text(item["title"], "原创标题", 160), summary=text(item["summary"], "原创简述", 3000),
                   direction=text(item["direction"], "原创方向", 1200),
@@ -158,6 +167,33 @@ def normalize_candidate(item):
                             type=text(src["type"], "来源形式", 80), evidence=text(src["evidence"], "证据范围", 3000),
                             title=text(src.get("title", ""), "原作标题", 200, empty=True),
                             published_at=text(src.get("published_at", ""), "原作发布时间", 80, empty=True))
+    if version == SCHEMA_VERSION:
+        # A v2 brief is a premise, not a storyboard or a final model prompt.
+        result["schema_version"] = version
+        if not result["characters"] or len({normalized(x) for x in result["characters"]}) != len(result["characters"]):
+            raise ValueError("需要不重复的角色列表")
+        raw_canon = item["canon"]
+        if not isinstance(raw_canon, list) or not 1 <= len(raw_canon) <= 8:
+            raise ValueError("需要 1–8 项原作设定依据")
+        result["canon"] = []
+        for entry in raw_canon:
+            fields(entry, ("url", "title", "evidence"))
+            result["canon"].append(dict(url=public_url(entry["url"]),
+                                        title=text(entry["title"], "原作依据标题", 200),
+                                        evidence=text(entry["evidence"], "原作设定依据", 3000)))
+        if result["category"] == "小剧场":
+            if item["format"] not in STORY_FORMS:
+                raise ValueError("小剧场形式无效")
+            if item["format"] == "多人反应集" and len(result["characters"]) < 2:
+                raise ValueError("多人反应集至少需要两名角色")
+            result.update(format=item["format"],
+                          relationships=text(item["relationships"], "人物关系", 3000),
+                          conflict=text(item["conflict"], "核心情绪冲突", 3000))
+        else:
+            if result["persona"]:
+                raise ValueError("精美插画不要求用户代入身份")
+            result["popularity"] = text(item["popularity"], "角色人气及热度证据", 3000)
+        return result
     panels = item["panels"]
     if not isinstance(panels, list) or not 1 <= len(panels) <= 12:
         raise ValueError("需要 1–12 项分镜或画面描述")
@@ -206,7 +242,7 @@ def normalize_coverage(raw, candidates):
 def import_candidates(c, data):
     """单事务导入一个不可变运行包；只新增待筛选候选，不创建题材或任务。"""
     fields(data, ("schema_version", "run_id", "date", "candidates"), ("coverage",))
-    if type(data["schema_version"]) is not int or data["schema_version"] != SCHEMA_VERSION:
+    if type(data["schema_version"]) is not int or data["schema_version"] not in SUPPORTED_SCHEMA_VERSIONS:
         raise ValueError("不支持的探索候选协议版本")
     if len(canonical(data).encode("utf-8")) > MAX_PAYLOAD_BYTES:
         raise ValueError("探索包超过 1 MB")
@@ -214,7 +250,7 @@ def import_candidates(c, data):
     raw = data["candidates"]
     if not isinstance(raw, list) or len(raw) > MAX_CANDIDATES:
         raise ValueError("每日最多 36 个候选")
-    candidates = [normalize_candidate(item) for item in raw]
+    candidates = [normalize_candidate(item, data["schema_version"]) for item in raw]
     ids = [item["id"] for item in candidates]
     if len(set(ids)) != len(ids):
         raise ValueError("同一运行包存在重复候选编号")

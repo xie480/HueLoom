@@ -28,6 +28,25 @@ def bundle(items=(), run_id="test-run-1", date="2026-12-27", coverage=None):
                 coverage=[] if coverage is None else coverage)
 
 
+def brief(ident="brief-01", group="明日方舟", category="小剧场",
+          form="连续小剧场", title="合成新题材", url="https://example.org/brief/01"):
+    item = candidate(ident, group, category, title, url)
+    item.pop("panels")
+    item["canon"] = [dict(url="https://example.org/canon/character",title="合成设定",
+                          evidence="合成人物设定证据")]
+    if category == "小剧场":
+        item.update(format=form, relationships="合成关系", conflict="合成冲突")
+        if form == "多人反应集":
+            item["characters"].append("测试角色乙")
+    else:
+        item["popularity"] = "合成长期人气与近期热点依据"
+    return item
+
+
+def bundle_v2(items=(), run_id="brief-run", date="2027-01-01"):
+    return dict(bundle(items,run_id,date), schema_version=2)
+
+
 class DiscoveryTests(unittest.TestCase):
     def setUp(self):
         self.db = sqlite3.connect(":memory:")
@@ -56,6 +75,62 @@ class DiscoveryTests(unittest.TestCase):
 
     def action(self, **payload):
         return self.run_tx(discovery.act, payload)
+
+    def test_v2_forms_and_v1_replay_are_independent(self):
+        old = bundle([candidate()], "old-run")
+        self.imp(old)
+        original = self.listing(date="2026-12-27")["candidates"][0]["data"]
+        new = bundle_v2([
+            brief("single",form="单图情境",title="合成单图"),
+            brief("reaction",form="多人反应集",title="合成反应集"),
+            brief("series",form="连续小剧场",title="合成连贯"),
+            brief("illustration",group="Nikke",category="精美插画",title="合成插画"),
+        ])
+        result = self.imp(new)
+        self.assertEqual(result["imported"],4)
+        listing = self.listing(date="2027-01-01")["candidates"]
+        self.assertEqual({r["data"]["format"] for r in listing if r["category"]=="小剧场"},set(discovery.STORY_FORMS))
+        self.assertTrue(all(r["data"]["schema_version"]==2 and "panels" not in r["data"] for r in listing))
+        self.assertTrue(self.imp(new)["replay"])
+        self.assertTrue(self.imp(old)["replay"])
+        self.assertEqual(self.listing(date="2026-12-27")["candidates"][0]["data"],original)
+        self.assertNotIn("schema_version",original)
+        self.assertIn("panels",original)
+        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0],0)
+        confirmed = self.action(id="reaction",action="confirm",confirmed=True,
+                                topic=dict(name="合成正式题材",binding=["combo",1],summary="合成框架"))
+        self.assertEqual(confirmed["status"],"confirmed")
+        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0],0)
+        self.assertEqual(self.db.execute("select count(*) from art").fetchone()[0],0)
+
+    def test_v2_rejects_storyboard_and_invalid_structures(self):
+        good = brief(form="多人反应集")
+        for fields_to_change in [
+            dict(panels=[]),dict(caption="禁止"),dict(prompt="禁止"),
+            dict(format="其他"),dict(characters=["甲"]),dict(characters=["甲","甲"]),
+            dict(persona=""),dict(relationships=""),dict(conflict=""),dict(canon=[]),
+            dict(canon=[dict(url="http://example.org/canon",title="合成",evidence="合成")]),
+            dict(canon=[dict(url="https://example.org/canon",title="合成",evidence="合成",prompt="禁止")]),
+        ]:
+            with self.subTest(fields=fields_to_change):
+                bad = dict(good,**fields_to_change)
+                with self.assertRaises(ValueError):
+                    self.imp(bundle_v2([bad]))
+        for changes in [dict(popularity=""),dict(characters=[]),dict(persona="博士"),dict(format="单图情境")]:
+            with self.subTest(illustration=changes):
+                bad = dict(brief(category="精美插画"),**changes)
+                with self.assertRaises(ValueError):
+                    self.imp(bundle_v2([bad]))
+        self.assertEqual(self.listing(date="all")["candidates"],[])
+
+    def test_v2_same_original_intent_dedupes_v1(self):
+        entry = candidate()
+        self.imp(bundle([entry]))
+        updated = brief(ident="new-id",title=entry["title"],url=entry["source"]["url"])
+        result = self.imp(bundle_v2([updated]))
+        self.assertEqual(result["duplicates"],1)
+        self.assertEqual(result["duplicate_items"][0]["existing_id"],entry["id"])
+        self.assertIn("panels",self.listing(date="all")["candidates"][0]["data"])
 
     def test_exact_replay_and_run_conflict(self):
         p = bundle([candidate()])

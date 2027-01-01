@@ -1,0 +1,189 @@
+"""Real Chrome + isolated service: V1/V2 candidate UI, clipboard, topic and work association."""
+import json
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+from unittest.mock import patch
+
+import requests
+import uvicorn
+from PIL import Image
+from playwright.sync_api import expect, sync_playwright
+
+ROOT=Path(__file__).resolve().parents[1]
+sys.path.insert(0,str(ROOT))
+from test_discovery import candidate, bundle, brief, bundle_v2
+import server
+import studio
+
+
+def test():
+    test_root=Path(os.environ["HUE_TEST_ROOT"]).resolve()
+    with tempfile.TemporaryDirectory(dir=test_root) as folder,socket.socket() as sock:
+        root=Path(folder); works=root/"works"; works.mkdir()
+        sock.bind(("127.0.0.1",0))
+        port=sock.getsockname()[1]
+        address=f"http://127.0.0.1:{port}"
+        with (patch.multiple(studio,HOME=root,WORKS=works,DATABASE=root/"studio.sqlite"),
+              patch.object(server,"WORKS",works),
+              patch.object(server,"HOST",f"127.0.0.1:{port}"),
+              patch.object(server,"comfy_health",return_value={"state":"offline","can_restart":False}),
+              patch.object(server,"get",side_effect=AssertionError("No real ComfyUI"))):
+            studio.init(import_combos=False)
+
+            def api(op,data=None):
+                r=requests.post(address+"/api/"+op,json=data or {},headers={"X-HueLoom":"local"},timeout=10)
+                r.raise_for_status()
+                return r.json()
+
+            service=uvicorn.Server(uvicorn.Config(server.app,host="127.0.0.1",port=port,
+                                                   log_level="error",lifespan="off"))
+            thread=threading.Thread(target=service.run,kwargs={"sockets":[sock]},daemon=True)
+            thread.start()
+            try:
+                for _ in range(100):
+                    if service.started: break
+                    time.sleep(.1)
+                assert service.started
+                cfg=api("catalog",dict(name="Anima"))
+                for key in ("groups","cards","presets","profile"): cfg.pop(key,None)
+                api("save",dict(kind="full",data=dict(name="合成完整组合",config=cfg)))
+                old=candidate("legacy",title="合成旧分镜")
+                old["panels"]=[dict(visual="第一图旧画面",caption="第一句"),dict(visual="第二图旧画面",caption="第二句")]
+                assert api("candidate-import",bundle([old]))["imported"]==1
+                for i in range(14):
+                    assert api("candidate-import",bundle([],f"historical-{i}","2026-12-26"))["imported"]==0
+                old_receipts=api("candidate-list",{"date":"all"})["runs"]
+                assert len(old_receipts)==15
+
+                items=[brief("single",form="单图情境",title="合成单图情境"),
+                       brief("reaction",form="多人反应集",title="合成多人反应"),
+                       brief("series",form="连续小剧场",title="合成连续"),
+                       brief("illustration",group="Nikke",category="精美插画",title="合成插画")]
+                fixture=root/"v2.json"
+                packet=bundle_v2(items)
+                fixture.write_text(json.dumps(packet,ensure_ascii=False),encoding="utf-8")
+                with sync_playwright() as engine:
+                    browser=engine.chromium.launch(channel="chrome",headless=True,args=["--disable-gpu"])
+                    context=browser.new_context(viewport={"width":1440,"height":950},
+                                                permissions=["clipboard-read","clipboard-write"])
+                    page=context.new_page()
+                    page.set_default_timeout(15000)
+                    errors=[]
+                    page.on("pageerror",lambda e:errors.append(str(e)))
+                    page.route("**/*",lambda route:route.continue_() if route.request.url.startswith(address+"/") else route.abort())
+                    page.goto(address)
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    page.locator('nav [data-key="4"]').click()
+                    expect(page.locator('[data-candidate-id="legacy"]')).to_be_visible()
+                    page.locator('[data-candidate-id="legacy"] [data-op="candidateDetail"]').click()
+                    expect(page.locator('#sheet .candidate-ai')).to_have_count(2)
+                    for i,token in enumerate(("第一图旧画面","第二图旧画面")):
+                        page.locator('#sheet .candidate-ai').nth(i).get_by_role("button",name="复制Anima提示词").click()
+                        copied=page.evaluate("navigator.clipboard.readText()")
+                        assert token in copied and ("第二图旧画面" if i==0 else "第一图旧画面") not in copied
+                        assert "Gemini" not in copied and "正向提示词：" in copied
+                    page.locator('#modal [data-op="close"]').click()
+                    page.locator('#candidateFileInput').set_input_files(fixture)
+                    page.locator('#hue-dialog-confirm').click()
+                    expect(page.locator('.candidate-card')).to_have_count(4)
+                    page.locator('[aria-controls="candidate-date-menu"]').click()
+                    page.locator('#candidate-date-menu').get_by_role("option",name="全部日期",exact=True).click()
+                    expect(page.locator('.candidate-card')).to_have_count(5)
+                    expect(page.locator('#candidateReceipts,.candidate-receipt')).to_have_count(0)
+                    expect(page.locator('.candidate-card').first).to_be_in_viewport()
+                    page.screenshot(path=str(test_root/"discovery-v2-inbox-no-receipts.png"),animations="disabled")
+                    receipts=api("candidate-list",{"date":"all"})["runs"]
+                    assert [r for r in receipts if r["run_id"]!="brief-run"]==old_receipts
+
+                    for item in items:
+                        key=item["id"]
+                        page.locator(f'[data-candidate-id="{key}"] [data-op="candidateDetail"]').click()
+                        expect(page.locator('#sheet')).to_contain_text("原作设定依据")
+                        expect(page.locator('#sheet .candidate-ai')).to_have_count(0)
+                        expect(page.locator('#sheet [data-model]')).to_have_count(2)
+                        if item["category"]=="小剧场":
+                            for term in (item["format"],"人物关系","核心冲突","第一人称代入","Gemini 创作委托"):
+                                expect(page.locator('#sheet')).to_contain_text(term)
+                        else:
+                            for term in ("插画情境","构图方向","人气依据"):
+                                expect(page.locator('#sheet')).to_contain_text(term)
+                        for model in ("Anima","Krea2"):
+                            model_panel=page.locator(f'#sheet [data-model="{model}"]')
+                            model_panel.locator("summary").click()
+                            model_panel.get_by_role("button",name=f"复制{model}提示词").click()
+                            expect(model_panel.locator('[role="status"]')).to_have_text("已复制")
+                            prompt=page.evaluate("navigator.clipboard.readText()")
+                            assert model in prompt and prompt.replace("\r\n","\n")==model_panel.locator("pre").text_content(), (model,repr(prompt[:90]),repr(model_panel.locator("pre").text_content()[:90]))
+                            assert item["title"] in prompt and "原作设定依据" in prompt and "OOC" in prompt
+                            if item["category"]=="小剧场":
+                                assert "禁止为用户编写任何直接或间接台词" in prompt and "Gemini" in prompt
+                                if key=="reaction":
+                                    assert "测试角色乙" in prompt and "不要求连续剧情" in prompt
+                                elif key=="single": assert "只设计一张" in prompt
+                                else: assert "不强制固定数量" in prompt
+                            else:
+                                assert "优先单角色" in prompt and "极端透视" in prompt
+                            model_panel.locator("summary").click()
+                        if key in ("reaction","illustration"):
+                            page.screenshot(path=str(test_root/f"discovery-v2-{key}.png"),animations="disabled")
+                        page.locator('#modal [data-op="close"]').click()
+                    page.locator('[data-candidate-id="reaction"] [data-op="candidateAccept"]').click()
+                    expect(page.locator('#modalTitle')).to_contain_text("核对并转为正式题材")
+                    page.locator('#sheet [aria-controls="binding-menu"]').click()
+                    page.locator('#binding-menu').get_by_role("option",name="合成完整组合 v1",exact=True).click()
+                    page.locator('#sheet [data-op="save"]').click()
+                    expect(page.locator('[data-candidate-id="reaction"]')).to_have_count(0)
+                    snapshot=api("state")
+                    topic=next(r for r in snapshot["records"] if r["kind"]=="topic")
+                    assert topic["data"]["discovery_candidate_id"]=="reaction"
+                    assert "多人反应集" in topic["data"]["summary"] and "合成冲突" in topic["data"]["summary"]
+                    assert snapshot["jobs"]==snapshot["art"]==[]
+                    page.locator('nav [data-key="1"]').click()
+                    page.locator(f'[data-op="enter"][data-key="{topic["id"]}@{topic["rev"]}"]').click()
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    page.locator('[data-param="2151:1/value"]').check()
+                    page.locator('[data-param="2151:2/value"]').fill("synthetic test")
+                    page.locator('[data-form="scenes"]').fill("")
+                    for count in ("1","2"):
+                        page.locator('[data-form="count"]').fill(count)
+                        page.locator('[data-op="generate"]').click()
+                        expected=1 if count=="1" else 3
+                        for _ in range(30):
+                            result=api("state")
+                            if len(result["jobs"])==expected: break
+                            time.sleep(.1)
+                        assert len(result["jobs"])==expected
+                    # Synthetic images only: no worker/GPU; persist fixtures against genuine UI-created jobs.
+                    for job in result["jobs"]:
+                        assert job["plan"]["topic"]==[topic["id"],topic["rev"]]
+                        assert job["plan"]["group"]=="合成多人反应"
+                    with studio.db() as conn:
+                        for i,job in enumerate(result["jobs"]):
+                            ident="fixture-"+str(i); path=works/(ident+".png")
+                            Image.new("RGB",(80,60),"pink").save(path)
+                            conn.execute("insert into art values(?,?,?,?,?,?,?,?)",
+                                        (ident,job["id"],str(path),"保留",path.stat().st_size,
+                                         studio.encode(dict(title=ident)),studio.digest(path),studio.now()))
+                            conn.execute("update jobs set state=? where id=?",("完成",job["id"]))
+                    page.reload()
+                    page.locator('nav [data-key="1"]').click()
+                    page.locator(f'[data-op="history"][data-key="{topic["id"]}@{topic["rev"]}"]').click()
+                    expect(page.locator('#artGrid .art-card:visible')).to_have_count(3)
+                    assert all(j["plan"]["topic"]==[topic["id"],topic["rev"]] for j in api("state")["jobs"])
+                    assert api("candidate-import",bundle([old]))["replay"]
+                    assert api("candidate-import",packet)["replay"]
+                    assert not errors,errors
+                    browser.close()
+                    print("Chrome: V1 original clipboard, V2 four forms, real clipboard, UI import, confirmation, 1+2 topic works")
+            finally:
+                service.should_exit=True
+                thread.join(10)
+                assert not thread.is_alive()
+
+
+if __name__=="__main__":test()

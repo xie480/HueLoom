@@ -77,9 +77,9 @@ def test():
                     }});""")
                     page.goto(loom.BASE)
                     expect(page.locator('#main')).to_contain_text("尚未加载兼容工作流")
-                    navigation=[("0","生图工作台"),("2","作品图库"),("3","组合管理"),("1","题材管理"),("4","探索与任务")]
+                    navigation=[("0","生图工作台"),("2","作品图库"),("3","组合管理"),("1","题材管理"),("4","探索与任务"),("5","发布管理")]
                     buttons=page.locator('#nav button[data-op="page"]')
-                    expect(buttons).to_have_count(5)
+                    expect(buttons).to_have_count(6)
                     for index,(key,title) in enumerate(navigation):
                         button=buttons.nth(index)
                         expect(button).to_have_attribute("data-key",key)
@@ -116,10 +116,10 @@ def test():
                     # Polling imports the actual records; no page reload is required.
                     expect(page.locator('#candidateContent .candidate-card')).to_have_count(3,timeout=15000)
                     expect(page.locator('#candidateSummary')).to_contain_text("3 待筛选")
-                    expect(page.locator('#candidateReceipts')).to_contain_text("2/12 群实际检索")
-                    page.locator('#candidateReceipts summary').first.click()
-                    expect(page.locator('#candidateReceipts')).to_contain_text("合成检索受限")
-                    page.locator('#candidateReceipts summary').first.click()
+                    expect(page.locator('#candidateReceipts,.candidate-receipt')).to_have_count(0)
+                    receipts=loom.call("candidate-list",{"date":"2026-12-27"})["runs"]
+                    assert sum(x["attempted"] is True for x in receipts[0]["coverage"])==2
+                    assert any(x["note"]=="合成检索受限" for x in receipts[0]["coverage"])
                     page.screenshot(path=str(test_root/"candidate-inbox-desktop.png"),full_page=True,animations="disabled")
                     choose(page,"group","Nikke")
                     expect(page.locator('.candidate-card')).to_have_count(1)
@@ -203,7 +203,7 @@ def test():
                     page.locator('#candidateFileInput').set_input_files(path2)
                     page.locator("#hue-dialog-confirm").click()
                     expect(page.locator('#candidateSummary')).to_contain_text("2026-12-29")
-                    expect(page.locator('#candidateReceipts')).to_contain_text("zero-run")
+                    assert loom.call('candidate-list',{'date':'2026-12-29'})['runs'][0]['run_id']=='zero-run'
                     choose(page,"date","2026-12-27")
                     choose(page,"category","小剧场 / 精美插画")
                     choose(page,"status","全部状态")
@@ -216,7 +216,7 @@ def test():
                     choose(page,"date","全部日期")
                     expect(page.locator('#candidateSummary')).to_contain_text("全部日期")
                     expect(page.locator('.candidate-card')).to_have_count(4)
-                    expect(page.locator('#candidateReceipts')).to_contain_text("2026-12-28")
+                    assert any(r['date']=='2026-12-28' for r in loom.call('candidate-list',{'date':'all'})['runs'])
                     choose(page,"group","Nikke")
                     expect(page.locator('.candidate-card')).to_have_count(2)
                     choose(page,"status","待筛选")

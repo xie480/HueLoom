@@ -1593,7 +1593,6 @@ function refreshWorkbenchResults() {
 
 
 const candidateLabels = { pending: '待筛选', confirmed: '已转题材', ignored: '已忽略', deleted: '已删除', all: '全部状态' }
-const coverageLabels = { completed: '已完成', limited: '受限', not_attempted: '未检索', unreported: '未报告' }
 const candidateFilters = { date: '', group: '', category: '', status: 'pending' }
 let candidateData = null, candidateSequence = 0, candidateControlsKey = '', candidateViewKey = ''
 let candidateFlight = false
@@ -1609,23 +1608,10 @@ function candidateFilterControls(data) {
     select('candidate-'+key,options,candidateFilters[key])+'</div>'
   ).join('')
 }
-function candidateReceipt(data) {
-  if (!data?.runs?.length) return '<p class="sub">尚无已导入的结构化探索回执。</p>'
-  return data.runs.map((run, index)=>{
-    const completed = run.coverage.filter(x=>x.status==='completed').length
-    const attempted = run.coverage.filter(x=>x.attempted===true).length
-    return '<details class="candidate-receipt"><summary>'+ (index===0?'最近导入 · ':'历史导入 · ')+
-      (data.date==='all'?esc(run.date)+' · ':'')+esc(run.run_id)+' ·  '+attempted+'/12 群实际检索、'+completed+'/12 群完成 · '+run.received+'/'+run.target+
-      ' 候选 · 新增 '+run.imported+' · 去重 '+run.duplicates+'</summary>'+
-      '<ul class="candidate-coverage">'+run.coverage.map(c=>'<li><b>'+esc(c.group)+'</b><small>'+
-        esc(coverageLabels[c.status])+' · '+c.count+'/'+c.target+'</small><p>'+esc(c.note)+'</p></li>').join('')+
-      '</ul></details>'
-  }).join('')
-}
 function candidateCard(row) {
   const c = row.data
   const title = c.title || '已删除候选'
-  const metadata = [row.group,c.ip,row.category,row.date,c.title,c.summary,c.direction,c.persona,...(c.characters||[]),c.source?.author].join(' ').toLowerCase()
+  const metadata = [row.group,c.ip,row.category,row.date,c.title,c.summary,c.direction,c.persona,c.format,c.relationships,c.conflict,c.popularity,...(c.characters||[]),c.source?.author].join(' ').toLowerCase()
   const controls = row.status === 'pending'
     ? btn('candidateDetail','详情',row.id) + btn('candidateAccept','转为题材',row.id,'primary') +
       btn('candidateIgnore','忽略',row.id,'quiet')+btn('candidateDelete','删除',row.id,'quiet')
@@ -1637,6 +1623,7 @@ function candidateCard(row) {
     (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
     (c.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(c.direction)+'</p>':'')+
     (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
+    (c.schema_version===2 ? '<small class="candidate-prompt-count">'+esc(c.format || '精美插画')+' · '+(c.format?'Gemini 创作委托':'Anima / Krea2 创作指令')+'</small>' : '')+
     (c.panels?.length ? '<small class="candidate-prompt-count">Anima / Krea2 · '+c.panels.length+' 张独立画面</small>':'')+
     '<div class="bar candidate-actions">'+controls+'</div></article>'
 }
@@ -1672,7 +1659,6 @@ function candidateWorkspace() {
     '<div id="candidateControls" class="candidate-filters">'+candidateFilterControls(candidateData)+'</div>'+
     '<div id="candidateSummary" class="candidate-summary-line" aria-live="polite">'+candidateSummary(candidateData)+'</div>'+
     '<div id="candidateFeedback" class="candidate-feedback" role="status"></div>'+
-    '<div id="candidateReceipts">'+candidateReceipt(candidateData)+'</div>'+
     '<div id="candidateContent">'+candidateResults(candidateData)+'</div></section>'
 }
 function drawCandidateData(data) {
@@ -1684,7 +1670,6 @@ function drawCandidateData(data) {
   const view=JSON.stringify([data,candidateFilters])
   if(view===candidateViewKey) return
   $('candidateSummary').innerHTML=candidateSummary(data)
-  $('candidateReceipts').innerHTML=candidateReceipt(data)
   $('candidateContent').innerHTML=candidateResults(data)
   candidateViewKey=view
   narrow()
@@ -1720,8 +1705,70 @@ function candidateLink(url) {
 }
 // 从不可变候选原始分镜派生请求，不修改 JSON、去重指纹或已导入历史。
 const CANDIDATE_PROMPT_MODELS = ['Anima','Krea2']
+// V2 只提供创作框架，故事分镜数量由 Gemini 后续创作决定。
+function candidateBriefPrompt(row, model) {
+  const c=row.data, story=row.category==='小剧场', isAnima=model==='Anima'
+  const lines=[
+    story?'请 Gemini 担任二次元小剧场编剧、分镜与生图提示词设计师。以下是选题框架，不是已定稿剧情或分镜。':
+      '请根据下列原创插画情境设计独立画面，并输出 ComfyUI 生图提示词。',
+    '作品：'+c.ip,
+    '题材：'+c.title,
+    '角色：'+c.characters.join('、'),
+    story?'小剧场形式：'+c.format:'类型：精美插画',
+    story?'第一人称代入身份：'+c.persona:'',
+    (story?'故事前提：':'插画情境：')+c.summary,
+    (story?'情绪/框架方向：':'构图方向：')+c.direction,
+    story?'人物关系：'+c.relationships:'',
+    story?'核心情绪冲突：'+c.conflict:'',
+    '原作设定依据：',
+    ...c.canon.map(item=>item.title+'：'+item.evidence+'（'+item.url+'）'),
+    '',
+    '创作要求：核对原作的人设、外观、背景、经历及关系；不确定的设定说明不确定，不擅自编造成原作事实；保留角色间的性格差异，不 OOC，不照搬原作台词或情节。',
+    story?'用户始终第一人称代入，可描述其动作、处境与镜头视角，但禁止为用户编写任何直接或间接台词。只为角色写台词。请由你完善剧情、角色台词与分镜；明确区分每张独立画面及其角色台词。':'允许日常、季节、节日、经典场景的原创诠释和幻想构图；不强求宏大场景，也不要复刻原作构图。突出角色识别度及自然的表情、动作与气氛。构图遵照 Anima 稳定生成能力，优先单角色、主体明确、自然动作、可控背景，避免复杂多人交互、极端透视、繁琐道具与过度堆叠；复杂创意简化呈现，不能稳定生成则标明限制并调整。',
+    story && c.format==='多人反应集'?'共用同一故事前提，每个角色分开呈现，不要求连续剧情或相同反应；各角色的回应必须与其人设、关系匹配。避免无关角色同框。画面数由创作需要合理决定。':
+    story && c.format==='单图情境'?'只设计一张完整、可独立理解的画面，在其中体现核心冲突。':
+    story?'设计连贯小剧场，按剧情需要决定画面数和叙述节奏，不强制固定数量。':'输出一份完整画面设计，可补充独立构图变体建议但不要拼成一张图。',
+    '对每张最终独立画面分别写明出场角色、动作表情、视角、环境与光色；台词和图像提示词分开，图像不嵌入文字（后期另加）。每张提示词均须自包含，不引用上一张。',
+    isAnima?'每张图片输出 Anima 正向和负向英文逗号分隔标签列表，优先使用可核实的 Danbooru/Anima 标签；不编造 LoRA 或独有标签。':
+      '每张图片输出 Krea2 正向英文自然语言画面描述、独立简洁英文负向排除项；不用 Danbooru 标签堆叠，不编造 LoRA。',
+    '不要输出其他模型的提示词、@触发词或 <lora:...>。不要实际生成图片。'+(story?'输出原创剧情/框架、按图列出的角色台词与独立正负向提示词。':'输出画面构图及独立正负向提示词。'),
+  ]
+  return lines.filter(Boolean).join('\n')
+}
+function candidateBriefMarkup(row) {
+  const story=row.category==='小剧场'
+  const models=CANDIDATE_PROMPT_MODELS.map(model=>{
+    const key=JSON.stringify([row.id,0,model])
+    return '<div class="candidate-model-prompt" data-model="'+model+'"><div class="candidate-ai-head">'+
+      btn('copyCandidateAi','复制'+model+'提示词',key,'quiet')+
+      '<small class="candidate-copy-status" role="status" data-prompt-index="0" data-prompt-model="'+model+'"></small></div>'+
+      '<details><summary>查看 '+model+(story?' Gemini 创作委托':' 创作指令')+'</summary><pre class="candidate-prompt-text">'+
+      esc(candidateBriefPrompt(row,model))+'</pre></details></div>'
+  }).join('')
+  return '<section><h3>'+(story?'Gemini 创作委托':'插画创作指令')+'</h3><p class="sub">'+
+    (story?'复制按钮复制的是完整选题委托，不是最终生图提示词。交给 Gemini 完善剧情、角色台词和分镜，并生成每张图独立的对应模型提示词。':
+     '复制下方创作指令交给 AI 获取对应模型的英文正负向提示词。')+
+    '</p><div class="candidate-models">'+models+'</div></section>'
+}
+function candidateBriefDetail(row) {
+  const c=row.data, story=row.category==='小剧场'
+  return '<section><h3>'+(story?'故事框架':'插画情境')+'</h3>'+
+    '<p>作品：'+esc(c.ip)+' · 角色：'+esc(c.characters.join('、'))+'</p>'+
+    (story?'<p><b>形式</b> '+esc(c.format)+'</p><p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
+    '<p class="candidate-body"><b>'+(story?'故事前提':'原创情境')+'</b>'+esc(c.summary)+'</p>'+
+    (story?'<p><b>人物关系</b> '+esc(c.relationships)+'</p><p><b>核心冲突</b> '+esc(c.conflict)+'</p><p><b>情绪方向</b> '+esc(c.direction)+'</p>':
+     '<p><b>构图方向</b> '+esc(c.direction)+'</p><p><b>人气依据</b> '+esc(c.popularity)+'</p>')+'</section>'+
+    '<section><h3>原作设定依据</h3>'+c.canon.map(item=>'<p><b><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.title)+'</a></b></p><p class="candidate-body">'+esc(item.evidence)+'</p>').join('')+'</section>'+
+    candidateBriefMarkup(row)
+}
+
 function candidateAiPrompt(row, index, model) {
-  const c = row.data, p = c.panels?.[index]
+  const c = row.data
+  if (c.schema_version===2) {
+    if (index!==0 || !CANDIDATE_PROMPT_MODELS.includes(model)) throw Error('未知创作指令')
+    return candidateBriefPrompt(row,model)
+  }
+  const p = c.panels?.[index]
   if (!Number.isInteger(index) || !p) throw Error('分镜已经变化，请重新打开候选详情')
   if (!CANDIDATE_PROMPT_MODELS.includes(model)) throw Error('未知提示词模型')
   const story = row.category === '小剧场'
@@ -1776,11 +1823,12 @@ function showCandidate(id) {
     '<p class="sub">'+esc(row.date)+' · '+esc(row.group)+' / '+esc(row.category)+' · '+esc(candidateLabels[row.status])+'</p>'+
     '<div class="candidate-detail"><section><h3>来源与实际证据</h3><p>'+esc(c.source.title||'未填写原作标题')+' · '+esc(c.source.author)+' · '+esc(c.source.type)+' · '+esc(c.source.published_at||'发布时间未核实')+'</p>'+
     candidateLink(c.source.url)+'<p class="candidate-body">'+esc(c.source.evidence)+'</p></section>'+
+    (c.schema_version===2?candidateBriefDetail(row):
     '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(c.direction)+'</p>'+
     (c.persona?'<p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
     '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
     '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供 Anima（英文标签）与 Krea2（英文自然语言）两份独立指令。复制后粘贴给任意 AI 获取对应正负向提示词，不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
-    c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section></div>'+
+    c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section>')+'</div>'+
     (row.topic?'<p class="sub">已转为题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>':'')+
     (row.status==='pending'?'<div class="bar">'+btn('candidateAccept','转为题材',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':''),true)
 }
@@ -1788,8 +1836,12 @@ function acceptCandidate(id){
   const row=candidateRow(id)
   if(row.status!=='pending') throw Error('候选已经处理')
   const c=row.data
-  const panels=c.panels.map((p,i)=>String(i+1)+'. '+p.visual+(p.caption?'\n文案：'+p.caption:'')).join('\n')
-  const summary=[c.summary,'IP：'+(c.ip||row.group),'原创方向：'+c.direction,c.persona?'第一人称：'+c.persona:'',c.characters.length?'角色：'+c.characters.join('、'):'',panels].filter(Boolean).join('\n\n')
+  const detail=c.schema_version===2?[
+    c.format?'形式：'+c.format:'',c.relationships?'人物关系：'+c.relationships:'',c.conflict?'核心冲突：'+c.conflict:'',
+    c.popularity?'人气依据：'+c.popularity:'','原作设定依据：'+c.canon.map(x=>x.title+'（'+x.url+'）').join('\n'),
+    c.format?'剧情、角色台词、分镜与每张独立提示词由 Gemini 后续完善；用户第一人称代入，不为用户写台词。':'',
+  ].filter(Boolean).join('\n\n'):c.panels.map((p,i)=>String(i+1)+'. '+p.visual+(p.caption?'\n文案：'+p.caption:'')).join('\n')
+  const summary=[c.summary,'IP：'+(c.ip||row.group),'原创方向：'+c.direction,c.persona?'第一人称：'+c.persona:'',c.characters.length?'角色：'+c.characters.join('、'):'',detail].filter(Boolean).join('\n\n')
   editor('topic',{data:{name:c.title,summary,series:row.group+' · '+row.category,rules:'保持原创，核对来源和角色设定；不自动生成或投稿。',source:c.source.url}},false)
   editing.candidate=id
   $('modalTitle').textContent='核对并转为正式题材'
@@ -1810,7 +1862,7 @@ async function importCandidateFile(file){
   if(!file) return
   if(file.size>1024*1024) throw Error('探索包不得超过 1 MB')
   const payload=JSON.parse((await file.text()).replace(/^\uFEFF/,''))
-  if(payload?.schema_version!==1 || !Array.isArray(payload?.candidates)) throw Error('请选择结构化探索 JSON（不是 Markdown 报告）')
+  if(![1,2].includes(payload?.schema_version) || !Array.isArray(payload?.candidates)) throw Error('请选择结构化探索 JSON（不是 Markdown 报告）')
   if(!await HueDialog.confirm('确认导入 '+String(payload.run_id)+' 的 '+payload.candidates.length+' 项候选？只写入待筛选收件箱，不创建题材或生图任务。', {title:'导入探索候选', confirmLabel:'导入'}))return
   const result=await api('candidate-import',payload)
   if(candidateFilters.date!=='all') candidateFilters.date=result.date
@@ -2599,7 +2651,7 @@ async function action(op, key) {
   }
   if (op === 'explore') {
     await navigator.clipboard.writeText(
-      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，按已配置题材群逐群检索，每群目标 3 项（证据不足按实际数量），输出可验证的结构化候选 JSON 和覆盖回执，在 Page 追加并核验运行报告（即使 0 候选或阻塞）。不调用 Codex、Windows 或本机浏览器；本机同步由独立授权流程完成。不得生成或发布。',
+      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，按已配置题材群逐群检索，每群目标 3 项（证据不足按实际数量），按当前 V2 契约输出可验证的结构化候选 JSON 和覆盖回执（插图核实人气与原作设定，小剧场只提供第一人称创作框架，不写角色台词、走向、分镜或最终生图提示词），在 Page 追加并核验运行报告（即使 0 候选或阻塞）。不调用 Codex、Windows 或本机浏览器；本机同步由独立授权流程完成。不得生成或发布。',
     )
     return note('已复制探索请求，粘贴到 Dots 对话执行')
   }
