@@ -16,6 +16,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 import delivery
 import studio
+import folder_focus
 
 UPLOAD = "https://creator.douyin.com/creator-micro/content/upload"
 POST = "douyin_photo"
@@ -276,9 +277,13 @@ def open_package(data):
             or pictures.resolve() != pictures or not pictures.is_dir()):
         return ["素材目录不存在或路径异常，未打开投稿页"]
     warnings = []
-    for target, label in ((str(pictures), "素材目录"), (UPLOAD, "抖音入口")):
-        try:
-            os.startfile(target)
-        except OSError:
-            warnings.append(label + "打开失败")
+    # Start the fixed posting page first, then foreground the exact picture folder.
+    try:
+        os.startfile(UPLOAD)
+    except OSError:
+        warnings.append("抖音入口打开失败")
+    try:
+        folder_focus.open_folder(pictures)
+    except OSError:
+        warnings.append("素材目录打开或前置失败")
     return warnings

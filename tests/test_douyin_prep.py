@@ -25,6 +25,7 @@ class PhotoTests(unittest.TestCase):
         self.enterContext(patch.multiple(studio, HOME=root, DATABASE=root / "test.sqlite", WORKS=works))
         self.enterContext(patch.object(delivery, "WORKS", works))
         self.opened = self.enterContext(patch.object(prep.os, "startfile", create=True))
+        self.folder_opened = self.enterContext(patch.object(prep.folder_focus, "open_folder"))
         studio.init(False)
         self.path = works / "one.png"
         Image.new("RGBA", (80, 60)).save(self.path)
@@ -86,7 +87,8 @@ class PhotoTests(unittest.TestCase):
         opened = prep.run(dict(action="open", version=version))
         self.assertEqual(opened["warnings"], [])
         version = opened["version"]
-        self.assertEqual([x.args[0] for x in self.opened.call_args_list], [str(folder), prep.UPLOAD])
+        self.assertEqual([x.args[0] for x in self.opened.call_args_list], [prep.UPLOAD])
+        self.folder_opened.assert_called_once_with(folder)
         self.fields["title"] = "新版"
         prep.run(dict(self.request, version=version))
         self.assertEqual(json.loads((folder.parent / "顺序.json").read_text(encoding="utf8"))["title"], "山水")
@@ -111,6 +113,7 @@ class PhotoTests(unittest.TestCase):
             self.assertIn(expected, result["error"])
             self.path.write_bytes(b"invalid")
         self.opened.assert_not_called()
+        self.folder_opened.assert_not_called()
 
     def test_large(self):
         """用缩小的预算分别触发像素和输出字节限制。"""
@@ -134,6 +137,7 @@ class PhotoTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             prep.run(dict(action="open", version=result["version"]))
         self.opened.assert_not_called()
+        self.folder_opened.assert_not_called()
 
     def test_escape(self):
         """拒绝作品根目录之外的同名文件和伪造目录。"""
@@ -143,6 +147,7 @@ class PhotoTests(unittest.TestCase):
             prep.run(self.request)
         self.assertTrue(prep.open_package(dict(folder=str(studio.HOME))))
         self.opened.assert_not_called()
+        self.folder_opened.assert_not_called()
 
     def test_report(self):
         """拒绝域名混淆、缺失时间及陈旧回填。"""

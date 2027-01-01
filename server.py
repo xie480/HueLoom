@@ -31,6 +31,7 @@ import workflow
 import anima_cards
 import krea_cards
 import lora_import
+import folder_focus
 import discovery
 import generation_queue
 import batch_tools
@@ -454,10 +455,6 @@ def command(c, op, data):
             transition(c, key, data["action"])
         return data["ids"]
 
-    if op == "folder":
-        _, path = asset(c, data["id"])
-        os.startfile(path.parent)
-        return str(path.parent)
     if op == "edited":
         return edited(c, **data)
     if op == "handoff":
@@ -666,6 +663,12 @@ def execute(op: str, data: dict):
     try:
         if op == "douyin":
             return douyin_prep.run(data)
+        if op == "folder":
+            with db() as c:
+                _, path = asset(c, data["id"])
+                folder = path.parent.resolve(strict=True)
+            folder_focus.open_folder(folder)
+            return str(folder)
         if op == "batch-prune":
             return batch_tools.prune(data)
         if op == "batch-clear":
