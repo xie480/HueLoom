@@ -41,6 +41,8 @@ flowchart LR
 
 ## Core features
 
+The screenshots below show the actual local GUI running in an isolated environment with synthetic sample assets and tasks, not real GPU-generated results.
+
 ### 01 · ComfyUI generation workspace
 
 Anima and Krea 2 share the workspace while retaining independent prompts, LoRAs, presets, and settings. The original workflows remain unchanged.
@@ -57,6 +59,18 @@ The redesigned GUI unifies navigation, warm colors, heading hierarchy, and card 
 | Persistent drafts | Restore the last prompts, LoRAs, presets, parameters, and collapsed-slot states for each model in the same browser, without automatically generating images |
 
 Krea 2 retains independent second-pass and negative prompts; per-line storyboard overrides do not append the extra slots again. Legacy string slots default to enabled. The first visit uses workflow defaults; drafts are separate from official presets and are lost if site data is cleared.
+
+**Anima generation workspace**
+
+![Anima generation workspace](docs/screenshots/01-anima-workbench.png)
+
+**Krea 2 generation workspace**
+
+![Krea 2 generation workspace](docs/screenshots/02-krea2-workbench.png)
+
+**LoRA management**
+
+![LoRA management](docs/screenshots/03-lora-management.png)
 
 <details>
 <summary><strong>LoRA cards and original workflow compatibility</strong></summary>
@@ -76,6 +90,10 @@ Krea 2 retains independent second-pass and negative prompts; per-line storyboard
 - Anima final upscaling keeps both versions by default. With overwrite selected, the original is removed only after the new image is successfully archived and integrity-checked; failure or cancellation preserves it. Standalone upscaling also offers a keep-or-overwrite confirmation.
 - The gallery organizes works by topic, date, title, and character. Cards show the LoRAs actually used at generation time rather than the current workspace toggles. Preview in-page, zoom with the wheel, or view original size.
 
+**Artwork gallery and review**
+
+![Artwork gallery and review](docs/screenshots/05-gallery.png)
+
 Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`, with images under `images/` and JSON task manifests under `metadata/`. Legacy flat directories stay compatible; [art_layout_migrate.py](art_layout_migrate.py) supports preview and safe migration. Artwork is not automatically uploaded to chat.
 
 ### 03 · Presets and topic management
@@ -84,6 +102,14 @@ Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`, with images un
 - Preset previews support bulk upload, gallery import, cover selection, replacement, and removal. These edits affect display metadata only, not preset versions or topic bindings.
 - Save creative direction, character settings, guidelines, quality goals, and publishing preferences for a series. Topics reference specific preset versions; changing settings or selecting a default preset requires user confirmation.
 - Reuse parameters, compare presets, and suggest the next improvements from past artwork, failures, and ratings without automatically changing active series settings.
+
+**Preset management**
+
+![Preset management](docs/screenshots/04-combination-management.png)
+
+**Topic management**
+
+![Topic management](docs/screenshots/06-topic-management.png)
 
 ### 04 · Daily topic discovery
 
@@ -94,6 +120,10 @@ Dot's independently scheduled cloud browser can discover topics while the PC is 
 - Ignored and deleted candidates do not reappear during synchronization. A candidate becomes an official topic only after user confirmation and selection of a complete preset.
 - Authorized structured candidate JSON provides incremental cloud-to-local handoff; packages are retained while offline and imported idempotently upon reconnection. See the [discovery protocol](skill/hueloom/references/discovery-task.md) and [candidate import guide](skill/hueloom/references/candidates.md).
 
+**Discovery and tasks**
+
+![Discovery and tasks](docs/screenshots/07-exploration.png)
+
 ### 05 · Comic editing and post-production
 
 Open an artwork copy from results or the gallery. Alternatively, import multiple gallery images in click order or local files in the standalone editor. It includes **127 editable assets** (22 speech bubbles, 17 text effects, 28 sound effects, 30 emotion symbols, 18 scene effects, and 12 narration decorations), plus custom transparent PNGs, safe SVGs, Chinese/Japanese/English lettering, and horizontal or vertical text.
@@ -103,6 +133,10 @@ Open an artwork copy from results or the gallery. Alternatively, import multiple
 - Download, save as, or confirm overwrite for one image. Gallery panels may be saved in the original folder as new images pending review. Batch PNG export writes ordered panels into a new folder under the chosen destination.
 - Project copies autosave in IndexedDB for the current browser and site, allowing editing to resume. Clearing site data loses projects; deleting gallery entries does not clear saved editor copies.
 - Initiate Image2 edits on explicitly selected retained works through the Codex Skill. The result is registered as a new version without overwriting the original.
+
+**Comic editor**
+
+![Comic editor](docs/screenshots/08-comic-editor.png)
 
 See the [comic editor guide](docs/comic-editor.md).
 
