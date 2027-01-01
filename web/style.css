@@ -1348,3 +1348,20 @@ button[aria-busy="true"]::after {
   .preset-list-preview {grid-template-columns:repeat(2,minmax(0,1fr))}
   .preset-pick-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
 }
+
+/* Searchable model list uses the same surface and focus styling as existing choices. */
+.model-option-list {display:grid;gap:4px;max-height:260px;overflow:auto;border:1px solid var(--line);border-radius:8px;padding:6px;background:var(--surface);min-width:0}
+.model-option-list button {width:100%;text-align:left;white-space:normal;overflow-wrap:anywhere;padding:8px 10px;border-color:transparent}
+.model-option-list button[aria-selected="true"] {background:#aa30200e;border-color:var(--accent);color:var(--accent)}
+.model-option-list button:focus-visible {outline:2px solid var(--accent);outline-offset:-2px}
+
+/* Keep narrow page toolbars from compressing title, search and actions into one row. */
+@media(max-width:480px){
+  #main > .bar:first-child {gap:8px}
+  #main > .bar:first-child h1 {flex:0 0 100%;margin-bottom:2px}
+  #main > .bar:first-child > input:not([type="checkbox"]) {flex:1 1 100%;min-width:0}
+  #main > .bar:first-child > button {min-height:34px}
+  .preset-editor > .bar {align-items:flex-end}
+  .preset-name {min-width:0;flex:1 1 100%}
+  .preset-name input {width:100%;display:block}
+}

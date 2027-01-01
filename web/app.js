@@ -949,6 +949,20 @@ function filterAnimaModels() {
   if(!select.selectedOptions.length || select.selectedOptions[0]?.hidden) select.value=first?.value || ''
   const confirm=$('modal').querySelector('[data-op="confirmAddAnimaCard"]')
   if(confirm)confirm.disabled=!select.value
+  const list=$('animaModelList')
+  if(list){
+    list.innerHTML=[...select.options].filter(option=>!option.hidden).map(option=>
+      '<button type="button" role="option" aria-selected="'+(option.value===select.value)+'" tabindex="'+(option.value===select.value?'0':'-1')+'" data-op="chooseAnimaModel" data-key="'+esc(option.value)+'">'+esc(option.value)+'</button>'
+    ).join('')||'<small class="sub">暂无匹配模型</small>'
+    list.onkeydown=event=>{
+      const options=[...list.querySelectorAll('[role="option"]')],i=options.indexOf(document.activeElement)
+      if(!['ArrowDown','ArrowUp','Home','End'].includes(event.key)||!options.length)return
+      event.preventDefault()
+      const next=event.key==='Home'?0:event.key==='End'?options.length-1:Math.max(0,Math.min(options.length-1,i+(event.key==='ArrowDown'?1:-1)))
+      options.forEach((o,index)=>o.tabIndex=index===next?0:-1)
+      options[next].focus()
+    }
+  }
 }
 
 async function refreshLoras() {
@@ -1006,7 +1020,7 @@ async function addAnimaCard(group) {
     <div class="bar">${btn('refreshLoras','刷新 LoRA 列表','','quiet')}<small id="animaModelStatus" role="status">正在读取模型列表…</small></div>
     <div class="lora-import"><div><strong>从本机导入 LoRA</strong><small>选择 .safetensors / .sft 模型，确认后剪切到 ComfyUI 的 loras 目录。</small></div>${btn('importAnimaLoras','打开文件资源管理器','','quiet')}</div>
     <label>搜索模型<input id="animaModelSearch" placeholder="输入文件名筛选"></label>
-    <label>LoRA 模型<select id="animaModel" size="6">${assetLists.loras.map(file=>`<option value="${esc(file)}">${esc(file)}</option>`).join('')}</select></label>
+    <label>LoRA 模型<select hidden id="animaModel">${assetLists.loras.map(file=>`<option value="${esc(file)}">${esc(file)}</option>`).join('')}</select></label><div id="animaModelList" class="model-option-list" role="listbox" aria-label="LoRA 模型"></div>
     ${btn('confirmAddAnimaCard','新增卡片',group,'primary')}`)
   filterAnimaModels()
   await refreshLoras()
@@ -2810,6 +2824,14 @@ async function action(op, key, button) {
   if (op === 'pickCombo') return pickCombo()
   if (op === 'pickApply') { await apply(key); $('modal').close(); return }
 
+  if (op==='chooseAnimaModel') {
+    const select=$('animaModel')
+    if(!select||![...select.options].some(o=>o.value===key&&!o.hidden))return
+    select.value=key
+    filterAnimaModels()
+    $('animaModelList')?.querySelector('[aria-selected="true"]')?.focus({preventScroll:true})
+    return
+  }
   if (op === 'refreshLoras') return refreshLoras()
   if (op === 'importAnimaLoras') return importAnimaLoras()
   if (op === 'addAnimaCard') return addAnimaCard(key)
@@ -3403,7 +3425,7 @@ function onInput({ target: el, inputType, isComposing }) {
     }
   }
 
-  if (el.id==='animaModelSearch') return filterAnimaModels()
+  if (el.id==='animaModelSearch'||el.id==='animaModel') return filterAnimaModels()
   if (el.id==='refGallerySearch' || d.refGalleryId) return refreshRefGallerySelection()
   if (d.comboRefUpload && el.files?.length) {
     const key=d.comboRefUpload,target=d.replace||null,files=[...el.files]
