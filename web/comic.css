@@ -4,7 +4,7 @@
   flex-direction: column;
   overflow: hidden;
   font-size: 13px;
-  --warm: #fffdf8;
+  --warm: #ffffff;
 }
 .comic button,
 .comic button.primary {
@@ -42,14 +42,14 @@
   text-decoration: none;
   color: var(--ink);
   font:
-    700 18px SimSun,
+    600 16px "Microsoft YaHei UI",
     serif;
   padding-right: 14px;
   border-right: 1px solid var(--line);
 }
 #back strong {
   font:
-    700 23px Georgia,
+    700 20px "Segoe UI",
     serif;
   letter-spacing: -1px;
 }
@@ -119,7 +119,7 @@
 .choices button.chosen,
 #tabs button:hover,
 .choices button:hover {
-  background: #f2dfd4;
+  background: #d9deeb;
   color: var(--red);
 }
 #tabs button.chosen {
@@ -165,7 +165,7 @@
   font-size: 16px;
 }
 #desk {
-  background: #eee8dc radial-gradient(#cfc6b6 0.7px, transparent 0.8px) 0 0/11px
+  background: #eff2f8 radial-gradient(#d9deeb 0.7px, transparent 0.8px) 0 0/11px
     11px;
 }
 .controls,
@@ -200,7 +200,7 @@
   position: relative;
   text-align: center;
   padding: 24px;
-  background: #fffdf8ef;
+  background: #ffffffef;
   border: 1px solid var(--line);
   box-shadow: 0 6px 24px #42322012;
 }
@@ -297,7 +297,7 @@
   border-bottom: 1px solid var(--line);
 }
 .layer.active {
-  background: #f2dfd4;
+  background: #d9deeb;
 }
 .layer button {
   border: 0;
@@ -447,12 +447,12 @@
   width: 100%;
   height: 132px;
   object-fit: contain;
-  background: #eee8dc;
+  background: #eff2f8;
   margin-bottom: 5px;
 }
 #artPicker button[aria-pressed=true] {
   border-color: var(--red);
-  background: #f2dfd4;
+  background: #d9deeb;
 }
 #artPicker span:not(:empty) {
   position: absolute;
@@ -510,11 +510,11 @@
 #props canvas {
   width: 100%;
   display: block;
-  background: #eee8dc;
+  background: #eff2f8;
 }
 #props .specimen {
   border-left: 3px solid var(--red);
-  background: linear-gradient(115deg, #f6eee3, #ded6c8);
+  background: linear-gradient(115deg, #eff2f8, #d9deeb);
 }
 #props .adjust {
   display: grid;
@@ -531,7 +531,7 @@
 }
 
 .tile .lightArt {
-  background: #776e61;
+  background: #59627a;
 }
 #frameOrder {
   display: flex;
@@ -544,6 +544,13 @@
   width: 46px;
   height: 38px;
   object-fit: contain;
-  background: #eee8dc;
+  background: #eff2f8;
   flex: none;
 }
+
+.comic .tools { flex-wrap: wrap; }
+.comic #desk { background-color: #e2e6f0; }
+.comic .layer.chosen, .comic button.chosen { background: #eaeaff; color: var(--accent); }
+.comic #saved[data-state="pending"] { color: var(--accent); }
+.comic #saved[data-state="error"] { color: #aa312c; font-weight: 700; }
+.comic #saved[data-state="saved"] { color: #14735f; }

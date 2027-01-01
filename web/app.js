@@ -2,6 +2,15 @@
 const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务']
 // 页面键由各业务入口复用；显示顺序独立于业务键，避免错误跳转。
 const navigationOrder = [0, 2, 3, 1, 4]
+// 图标按业务键索引，调整显示顺序时仍与对应页面一致。
+const navigationPaths = [
+  'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
+  'M4 4h16v16H4zM8 8h8M8 12h8M8 16h4',
+  'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8h2',
+  'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
+  'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2 6-6 2 2-6z',
+  'M3 3h18v18H3zM12 3v18M12 12h9',
+]
 const names = {
   lora: 'LoRA 子组合',
   full: '完整组合',
@@ -1642,12 +1651,11 @@ function render() {
     form.scenes = normalizeScenes(form.scenes)
   }
   saveWorkbench()
-  $('nav').innerHTML = navigationOrder
-    .map(
-      (pageIndex, displayIndex) =>
-        `<button data-op="page" data-key="${pageIndex}" class="${selected === pageIndex ? 'active' : ''}"><small>0${displayIndex + 1}</small>${pages[pageIndex]}</button>`,
-    )
-    .join('') + '<button data-op="comic"><small>06</small>漫画编辑</button>'
+  $('nav').innerHTML = [...navigationOrder, pages.length].map(index => {
+    const comic = index === pages.length
+    const active = index === selected
+    return `<button data-op="${comic ? 'comic' : 'page'}" data-key="${index}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${navigationPaths[index]}"/></svg>${comic ? '漫画编辑' : pages[index]}</button>`
+  }).join('')
   const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
   const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
   if (selected === 0) $('main').innerHTML = spec ? desk() : '<div class="bar"><h1>生图工作台</h1>'+btn('scan','扫描兼容工作流','', 'primary')+'</div><p class="sub">尚未加载兼容工作流。可以先使用探索与任务和漫画编辑，不会自动启动或生成图片。</p>'
@@ -1676,7 +1684,7 @@ function render() {
   if (selected === 3)
     $('main').innerHTML =
       head +
-      btn('new', '保存当前完整组合', 'full') +
+      btn('new', '保存当前完整组合', 'full', 'primary') +
       btn('new', '保存当前 LoRA', 'lora') +
       '</div><div class="grid">' +
       library(['full', 'lora']) +
@@ -1684,7 +1692,7 @@ function render() {
   if (selected === 4)
     $('main').innerHTML =
       head +
-      btn('new', '新增提案', 'proposal') +
+      btn('new', '新增提案', 'proposal', 'primary') +
       btn('cloud', '云端探索') +
       btn('explore', '手动探索指令') +
       '</div>' + candidateWorkspace() +

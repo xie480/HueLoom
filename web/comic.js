@@ -43,6 +43,7 @@ function tell(message) {
 function persist(blobs = []) {
   if (failed) return
   pending++
+  $('saved').dataset.state = 'pending'
   $('saved').textContent = '保存中…'
   const snapshot = clone(book)
   queue = queue
@@ -55,6 +56,7 @@ function persist(blobs = []) {
     })
     .finally(() => {
       pending--
+      $('saved').dataset.state = failed ? 'error' : pending ? 'pending' : 'saved'
       $('saved').textContent = failed
         ? '保存失败，请勿关闭'
         : pending
@@ -1380,6 +1382,7 @@ book = (await openBook()) ?? {
   stars: [],
 }
 project = book.projects[book.active]
+$('saved').dataset.state = 'saved'
 $('saved').textContent = '✓ 已保存'
 catalog()
 await activate()
