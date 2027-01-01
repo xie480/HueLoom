@@ -69,6 +69,8 @@ def test():
                     for source, expected in cases:
                         assert page.evaluate("(text) => stripAtTriggerTags(text, true)",source)==expected
                     assert page.evaluate("(text) => stripAtTriggerTags(text)", "@old, <lora:original:1>, portrait")=="<lora:original:1>, portrait"
+                    for source,expected in [("", ""), ("  ",""), ("tag","tag,"), ("tag,","tag,"), ("tag,  ","tag,"), ("标签，","标签,"), ("标签，英文","标签，英文,"), ("(eyes:1.25)","(eyes:1.25),")]:
+                        assert page.evaluate("(text) => withTrailingComma(text)",source)==expected
 
                     def paste_text(locator, text):
                         return locator.evaluate("""(el, text) => {
@@ -84,11 +86,19 @@ def test():
                     original_studio=page.locator('textarea[data-field]').first
                     original_text=original_studio.input_value()
                     assert paste_text(original_studio,"<lora:renh-000030:1.0>, (eyes:1.25), @style, portrait")
-                    expect(original_studio).to_have_value("(eyes:1.25), portrait")
+                    expect(original_studio).to_have_value("(eyes:1.25), portrait,")
                     assert paste_text(original_studio,"<LoRA : untouched : -.5>, @only")
-                    expect(original_studio).to_have_value("(eyes:1.25), portrait")
+                    expect(original_studio).to_have_value("(eyes:1.25), portrait,")
                     assert not paste_text(original_studio,"ordinary, (tag:1.2)")
+                    original_studio.fill("manual")
+                    expect(original_studio).to_have_value("manual")
+                    original_studio.press("End")
+                    original_studio.press("a")
+                    expect(original_studio).to_have_value("manuala")
+                    original_studio.press("Tab")
+                    expect(original_studio).to_have_value("manuala,")
                     original_studio.fill(original_text)
+                    original_studio.press("Tab")
                     # 旧版本草稿的字符串槽位在首次加载后转换为默认开启对象。
                     page.evaluate("""() => {
                         const key='hueloom-workbench-drafts-v1'
@@ -106,7 +116,7 @@ def test():
                     expect(slots).to_have_count(1)
                     expect(slots.nth(0)).to_be_visible()
                     expect(folds.nth(0)).to_have_attribute('aria-expanded','true')
-                    expect(slots.nth(0)).to_have_value("legacy draft text")
+                    expect(slots.nth(0)).to_have_value("legacy draft text,")
                     expect(slot_names.nth(0)).to_have_value("")
                     expect(slot_enabled.nth(0)).to_be_checked()
                     # 键盘折叠不会更改原配置；重新打开仍记住折叠。
@@ -125,7 +135,7 @@ def test():
                     assert draft_config("Anima")==old_config
                     page.reload()
                     expect(slots.nth(0)).to_be_hidden()
-                    expect(slots.nth(0)).to_have_value("legacy draft text")
+                    expect(slots.nth(0)).to_have_value("legacy draft text,")
                     folds.nth(0).click()
                     expect(slots.nth(0)).to_be_visible()
                     expect(folds.nth(0)).to_have_attribute("aria-label","收起正向槽位 1")
@@ -136,14 +146,42 @@ def test():
                     first=primary.locator('input[type=checkbox]').first
                     second=auxiliary.locator('input[type=checkbox]').first
                     first.set_checked(True);second.set_checked(True)
+                    trigger=auxiliary.locator('[data-param$="/trigger_words"]').first
+                    trigger.evaluate("el => el.closest('details').open=true")
+                    trigger.fill("@actual_trigger")
+                    expect(trigger).to_have_value("@actual_trigger")
+                    trigger.press("Tab")
+                    expect(trigger).to_have_value("@actual_trigger,")
+                    assert not paste_text(trigger,"@kept, <lora:literal:1>")
+                    trigger.evaluate("""el => {
+                        el.value='@actual_trigger，'
+                        el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'}))
+                    }""")
+                    expect(trigger).to_have_value("@actual_trigger,")
+                    scenes=page.locator('[data-form=scenes]')
+                    scenes.evaluate("el => {const details=el.closest('details');if(details) details.open=true}")
+                    scenes.fill("first scene\n\nsecond scene，")
+                    scenes.press("Tab")
+                    expect(scenes).to_have_value("first scene,\n\nsecond scene,")
+                    scenes.fill("")
+                    scenes.press("Tab")
                     primary.locator('[data-op=offGroup]').click()
                     expect(first).not_to_be_checked()
                     expect(second).to_be_checked()
                     page.locator('[data-param="2151:1/value"]').set_checked(True)
                     test_positive=page.locator('[data-param="2151:2/value"]')
                     assert paste_text(test_positive,"<lora:renh-000030:1.0>, first snapshot positive, @artist")
-                    expect(test_positive).to_have_value("first snapshot positive")
-                    assert not paste_text(page.locator('[data-param="2151:3/value"]'),"<lora:negative:1>, @negative")
+                    expect(test_positive).to_have_value("first snapshot positive,")
+                    test_negative=page.locator('[data-param="2151:3/value"]')
+                    old_negative=test_negative.input_value()
+                    assert not paste_text(test_negative,"<lora:negative:1>, @negative")
+                    test_negative.evaluate("""el => {
+                        el.value='blur, @negative'
+                        el.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'}))
+                    }""")
+                    expect(test_negative).to_have_value("blur, @negative,")
+                    test_negative.fill(old_negative)
+                    test_negative.press("Tab")
                     # 添加、删中间槽、空槽、粘贴过滤和即刻刷新持久化。
                     for _ in range(5):
                         page.locator('[data-op=addPositiveSlot]').click()
@@ -154,7 +192,7 @@ def test():
                     slots.nth(1).fill("remove me")
                     slots.nth(2).fill(" ")
                     assert paste_text(slots.nth(3),"<lora:slot:1>, @slot_trigger, ordered omega, <LORA : slot2 : -.5>")
-                    expect(slots.nth(3)).to_have_value("ordered omega")
+                    expect(slots.nth(3)).to_have_value("ordered omega,")
                     slots.nth(4).fill("inactive content")
                     slot_names.nth(4).fill("disabled title")
                     slot_enabled.nth(4).set_checked(False)
@@ -163,7 +201,7 @@ def test():
                     folds.nth(4).click()
                     removes.nth(1).click()
                     expect(slots).to_have_count(4)
-                    expect(slots.nth(2)).to_have_value("ordered omega")
+                    expect(slots.nth(2)).to_have_value("ordered omega,")
                     expect(slots.nth(0)).to_be_hidden()
                     expect(slots.nth(1)).to_be_visible()
                     expect(slots.nth(2)).to_be_hidden()
@@ -174,11 +212,11 @@ def test():
                     expect(slots.nth(1)).to_be_visible()
                     expect(slots.nth(2)).to_be_hidden()
                     expect(slots.nth(3)).to_be_hidden()
-                    expect(slots.nth(0)).to_have_value("ordered alpha, ")
+                    expect(slots.nth(0)).to_have_value("ordered alpha,")
                     expect(slot_names.nth(0)).to_have_value("alpha title <custom>")
                     expect(slots.nth(0)).to_have_attribute("aria-label","alpha title <custom>")
-                    expect(slots.nth(2)).to_have_value("ordered omega")
-                    expect(slots.nth(3)).to_have_value("inactive content")
+                    expect(slots.nth(2)).to_have_value("ordered omega,")
+                    expect(slots.nth(3)).to_have_value("inactive content,")
                     expect(slot_names.nth(3)).to_have_value("disabled title")
                     expect(slot_enabled.nth(3)).not_to_be_checked()
                     # 真实界面完整组合保存、回读，恢复关闭槽原始文字。
@@ -190,12 +228,14 @@ def test():
                                      if r["kind"]=="full" and r["data"]["name"]=="named and toggled test")
                     saved_record=api("record",{"id":saved_combo["id"],"rev":saved_combo["rev"]})
                     assert "positiveSlotCollapsed" not in saved_record["data"]["config"]
+                    assert saved_record["data"]["config"]["values"]["2151:2/value"]=="first snapshot positive,"
+                    assert saved_record["data"]["config"]["positive_slots"][2]["text"]=="ordered omega,"
                     folds.nth(3).click()
                     slots.nth(3).fill("temporary edit")
                     slot_enabled.nth(3).set_checked(True)
                     page.locator('[data-op=pickCombo]').click()
                     page.locator('[data-combo-search*="named and toggled test"] [data-op=pickApply]').click()
-                    expect(slots.nth(3)).to_have_value("inactive content")
+                    expect(slots.nth(3)).to_have_value("inactive content,")
                     expect(slot_enabled.nth(3)).not_to_be_checked()
                     expect(slot_names.nth(0)).to_have_value("alpha title <custom>")
                     # 载入另一完整组合默认展开，不继承上一个布局的槽位索引。
@@ -208,7 +248,7 @@ def test():
                     expect(slot_enabled.nth(0)).to_be_checked()
                     assert draft_config("Anima")==before_fold
                     page.locator('#positiveSlots').screenshot(path=str(test_root/'positive-slot-collapse.png'))
-                    expect(page.locator('[data-param="2151:2/value"]')).to_have_value("first snapshot positive")
+                    expect(page.locator('[data-param="2151:2/value"]')).to_have_value("first snapshot positive,")
                     page.locator('[data-param="2189/switch"]').set_checked(True)
                     page.locator('[data-overwrite-upscale]').set_checked(True)
                     page.locator('[data-form=title]').fill("first frozen")
@@ -219,6 +259,8 @@ def test():
                     assert api("state")["jobs"]==[]
                     first_queue=api("state")["generation_queue"][0]
                     assert "first snapshot positive, ordered alpha, ordered omega" in first_queue["prompts"][0]["positive"]
+                    assert "@actual_trigger" in first_queue["prompts"][0]["positive"]
+                    assert ",," not in first_queue["prompts"][0]["positive"]
                     assert all(t not in first_queue["prompts"][0]["positive"] for t in
                                ("remove me","inactive content","alpha title","disabled title"))
                     folds.nth(0).click()
@@ -240,16 +282,18 @@ def test():
                     expect(slots).to_have_count(0)
                     krea_positive=page.locator('[data-param="537/value"]')
                     assert paste_text(krea_positive,"second snapshot positive, <lora:krea-primary:1>")
-                    expect(krea_positive).to_have_value("second snapshot positive")
+                    expect(krea_positive).to_have_value("second snapshot positive,")
                     krea_second=page.locator('[data-param="18/text"]')
-                    second_original=krea_second.input_value()
                     assert paste_text(krea_second,"<lora:second:0.3>, independent second")
-                    expect(krea_second).to_have_value("independent second")
-                    krea_second.evaluate("(el,value) => {el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}))}",second_original)
-                    assert not paste_text(page.locator('[data-param="539/value"]'),"<lora:negative:1>, @negative")
+                    expect(krea_second).to_have_value("independent second,")
+                    krea_negative=page.locator('[data-param="539/value"]')
+                    assert not paste_text(krea_negative,"<lora:negative:1>, @negative")
+                    krea_negative.fill("bad quality，")
+                    krea_negative.press("Tab")
+                    expect(krea_negative).to_have_value("bad quality,")
                     page.locator('[data-op=addPositiveSlot]').click()
                     assert paste_text(slots.nth(0),"<LoRA:krea-slot:+0.5>, krea slot")
-                    expect(slots.nth(0)).to_have_value("krea slot")
+                    expect(slots.nth(0)).to_have_value("krea slot,")
                     slot_names.nth(0).fill("krea title")
                     page.locator('[data-op=addPositiveSlot]').click()
                     slots.nth(1).fill("krea disabled content")
@@ -269,9 +313,9 @@ def test():
                     expect(slots).to_have_count(2)
                     expect(slots.nth(0)).to_be_hidden()
                     expect(slots.nth(1)).to_be_visible()
-                    expect(slots.nth(0)).to_have_value("krea slot")
+                    expect(slots.nth(0)).to_have_value("krea slot,")
                     expect(slot_names.nth(0)).to_have_value("krea title")
-                    expect(slots.nth(1)).to_have_value("krea disabled content")
+                    expect(slots.nth(1)).to_have_value("krea disabled content,")
                     expect(slot_enabled.nth(1)).not_to_be_checked()
                     # 返回 Anima 恢复自己的槽位；再次切换仍恢复 Krea2。
                     page.locator('#workflow + .select-trigger').click()
@@ -281,7 +325,7 @@ def test():
                     expect(slots.nth(0)).to_be_hidden()
                     expect(slots.nth(1)).to_be_visible()
                     expect(slots.nth(3)).to_be_hidden()
-                    expect(slots.nth(0)).to_have_value("changed after snapshot")
+                    expect(slots.nth(0)).to_have_value("changed after snapshot,")
                     expect(slot_names.nth(0)).to_have_value("changed name")
                     expect(slot_enabled.nth(3)).to_be_checked()
                     page.locator('#workflow + .select-trigger').click()
@@ -289,7 +333,7 @@ def test():
                     expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
                     expect(slots.nth(0)).to_be_hidden()
                     expect(slots.nth(1)).to_be_visible()
-                    expect(slots.nth(0)).to_have_value("krea slot")
+                    expect(slots.nth(0)).to_have_value("krea slot,")
                     page.locator('[data-param="537/value"]').fill("unsaved current prompt")
                     page.evaluate("window.scrollTo(0, Math.min(1100,document.documentElement.scrollHeight-innerHeight))")
                     before=page.evaluate("scrollY")
@@ -312,19 +356,22 @@ def test():
                         assert "positiveSlotCollapsed" not in plan["config"]
                         if plan["config"]["name"]=="Anima":
                             assert plan["graph"]["2151:2"]["inputs"]["value"]=="first snapshot positive, ordered alpha, ordered omega"
-                            assert plan["config"]["values"]["2151:2/value"]=="first snapshot positive"
+                            assert plan["config"]["values"]["2151:2/value"]=="first snapshot positive,"
                             assert plan["config"]["positive_slots"]==[
-                                {"name":"alpha title <custom>","text":"ordered alpha, ","enabled":True},
-                                {"name":"","text":" ","enabled":True},
-                                {"name":"","text":"ordered omega","enabled":True},
-                                {"name":"disabled title","text":"inactive content","enabled":False}]
+                                {"name":"alpha title <custom>","text":"ordered alpha,","enabled":True},
+                                {"name":"","text":"","enabled":True},
+                                {"name":"","text":"ordered omega,","enabled":True},
+                                {"name":"disabled title","text":"inactive content,","enabled":False}]
                         else:
                             assert plan["graph"]["537"]["inputs"]["value"]==plan["summary"]["positive"]
                             assert "second snapshot positive, krea slot" in plan["graph"]["537"]["inputs"]["value"]
-                            assert plan["config"]["values"]["537/value"]=="second snapshot positive"
+                            assert plan["config"]["values"]["537/value"]=="second snapshot positive,"
+                            assert plan["config"]["values"]["18/text"]=="independent second,"
+                            assert "independent second," in plan["graph"]["18"]["inputs"]["text"]
+                            assert plan["config"]["values"]["539/value"]=="bad quality,"
                             assert plan["config"]["positive_slots"]==[
-                                {"name":"krea title","text":"krea slot","enabled":True},
-                                {"name":"disabled krea title","text":"krea disabled content","enabled":False}]
+                                {"name":"krea title","text":"krea slot,","enabled":True},
+                                {"name":"disabled krea title","text":"krea disabled content,","enabled":False}]
                             assert "krea disabled content" not in plan["graph"]["537"]["inputs"]["value"]
                     assert all(x["confirmed"] and x["state"]=="排队" for x in rows)
                     assert len({x["plan"]["batch"] for x in rows})==1

@@ -68,7 +68,7 @@ def check():
                   localStorage.setItem(key,JSON.stringify(drafts))
                 }""")
                 page.reload(wait_until="networkidle")
-                expect(raw_prompt).to_have_value("old draft kept")
+                expect(raw_prompt).to_have_value("old draft kept,")
                 for stage in ("首采 LoRA", "二采 LoRA"):
                     group = page.locator('[data-lora-section="'+stage+'"]')
                     n = group.locator("[data-card-id]").count()
@@ -98,7 +98,7 @@ def check():
                 assert "@test1" not in plan["graph"]["537"]["inputs"]["value"]
                 assert "@test1" in plan["graph"]["18"]["inputs"]["text"]
                 assert "@test0" not in plan["graph"]["18"]["inputs"]["text"]
-                assert snapshot["values"]["537/value"]=="old draft kept"
+                assert snapshot["values"]["537/value"]=="old draft kept,"
                 page.reload(wait_until="networkidle")
                 expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
                 expect(page.locator("[data-card-id]")).to_have_count(initial+2)
@@ -106,7 +106,7 @@ def check():
                     card = page.locator('[data-card-id="'+ident+'"]')
                     expect(card.locator(".managed-reference")).to_have_count(2)
                     expect(card.locator('[data-param="'+ident+'/on"]')).to_be_checked()
-                    expect(card.locator('[data-param="'+ident+'/trigger_words"]')).to_have_value("@test"+str(ids.index(ident)))
+                    expect(card.locator('[data-param="'+ident+'/trigger_words"]')).to_have_value("@test"+str(ids.index(ident))+",")
                 # Save and reload both full and LoRA-only combinations, not just a browser draft.
                 for kind in ("full","lora"):
                     page.locator('[data-op="new"][data-key="'+kind+'"]').first.click()
@@ -121,7 +121,7 @@ def check():
                     page.click('[data-op="pickCombo"]')
                     page.locator(".combo-picker article").filter(has_text="krea-trigger-"+kind).locator('[data-op="pickApply"]').click()
                     page.wait_for_selector("#modal",state="hidden")
-                    expect(field).to_have_value("@test0")
+                    expect(field).to_have_value("@test0,")
                 page.set_viewport_size({"width":390,"height":780})
                 for ident in ids:
                     card = page.locator('[data-card-id="'+ident+'"]')

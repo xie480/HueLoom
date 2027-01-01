@@ -82,6 +82,57 @@ function stripAtTriggerTags(prompt, removeLoraTags = false) {
   return parts.filter(tag => !isTrigger(tag)).map(tag => tag.trim()).filter(Boolean).join(', ')
 }
 
+const promptParams = new Set([
+  '537/value', '539/value', '18/text',
+  '2151:2/value', '2151:3/value', '2151:4/value',
+  '2177:2178/value', '2177:2179/value', '2177:2182/value',
+  '2129/value', '890:2101/value',
+])
+const isPromptParam = key => promptParams.has(key) || Boolean(key?.endsWith('/trigger_words'))
+
+function withTrailingComma(text) {
+  const value = text.trimEnd()
+  if (!value) return ''
+  if (value.endsWith(',')) return value
+  if (value.endsWith('，')) return value.slice(0,-1) + ','
+  return value + ','
+}
+
+function normalizeScenes(text) {
+  return text.split('\n').map(line => withTrailingComma(line)).join('\n')
+}
+
+function normalizedPromptInput(el) {
+  if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')
+    || el.disabled || el.readOnly) return el.value
+  const {param,field,positiveSlot,form:formKey} = el.dataset
+  if (formKey === 'scenes') return normalizeScenes(el.value)
+  if (isPromptParam(param) || field !== undefined || positiveSlot !== undefined)
+    return withTrailingComma(el.value)
+  return el.value
+}
+
+function finishPromptInput(el, keepSelection = false) {
+  const normalized = normalizedPromptInput(el)
+  if (normalized === el.value) return false
+  const start = el.selectionStart, end = el.selectionEnd
+  const atEnd = end === el.value.length && start === end
+  el.value = normalized
+  if (keepSelection) {
+    if (atEnd) el.setSelectionRange(normalized.length,normalized.length)
+    else el.setSelectionRange(Math.min(start,normalized.length),Math.min(end,normalized.length))
+  }
+  return true
+}
+
+function normalizedValues(source) {
+  const next = {...source}
+  for (const key of Object.keys(next)) {
+    if (isPromptParam(key) && typeof next[key] === 'string') next[key] = withTrailingComma(next[key])
+  }
+  return next
+}
+
 function onPositivePaste(event) {
   const el = event.target
   if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')) return
@@ -112,9 +163,9 @@ function saveWorkbench() {
   try {
     const saved = readDrafts()
     const snapshot = {
-      config: {...config(), values: {...values}},
+      config: config(),
       positiveSlotCollapsed: [...positiveSlotCollapsed],
-      form: {...form},
+      form: {...form, scenes:normalizeScenes(form.scenes)},
       topic: topic ? ref(topic) : null,
       combo: loadedCombo ? ref(loadedCombo) : null,
     }
@@ -489,7 +540,9 @@ async function load(name, config = null, binding = null, restore = !config) {
 // 生成可保存的完整配置，保留未显示字段。
 function config() {
   if (fields.length) values[studio] = JSON.stringify(fields)
-  return { name: spec.name, version: spec.version, values, positive_slots: positiveSlots.map(slot=>({...slot})), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
+  const snapshotValues = normalizedValues(values)
+  if (fields.length) snapshotValues[studio] = JSON.stringify(fields.map(f=>({...f,text:withTrailingComma(f.text)})))
+  return { name: spec.name, version: spec.version, values:snapshotValues, positive_slots: positiveSlots.map(slot=>({...slot,text:withTrailingComma(slot.text)})), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -1061,7 +1114,7 @@ function members() {
         id: c.id,
         file: values[file],
         strength: values[w],
-        trigger: values[t] || '',
+        trigger: withTrailingComma(values[t] || ''),
         enabled: true,
       }
     })
@@ -1282,7 +1335,7 @@ function refreshSnapshotQueue() {
   if(generate) generate.textContent=generationButtonLabel()
 }
 function currentGenerationPayload() {
-  const scenes=form.scenes.split('\n').filter(line=>line.trim())
+  const scenes=normalizeScenes(form.scenes).split('\n').filter(line=>line.trim())
   const count=Number(form.count || 1)
   if(!Number.isInteger(count)||count<1||count*Math.max(1,scenes.length)>100)
     throw Error('每批请输入 1–100 张')
@@ -1581,6 +1634,13 @@ async function importCandidateFile(file){
 
 // 按页面组织操作，保留工作台内存状态。
 function render() {
+  // No typing cursor is affected: render replaces the workbench controls.
+  if (spec && values && fields) {
+    values = normalizedValues(values)
+    fields = fields.map(f=>({...f,text:withTrailingComma(f.text)}))
+    positiveSlots = positiveSlots.map(slot=>({...slot,text:withTrailingComma(slot.text)}))
+    form.scenes = normalizeScenes(form.scenes)
+  }
   saveWorkbench()
   $('nav').innerHTML = navigationOrder
     .map(
@@ -2211,7 +2271,8 @@ async function action(op, key) {
 }
 
 // 输入时只改内存，避免重新挂载造成焦点跳动。
-function onInput({ target: el }) {
+function onInput({ target: el, inputType, isComposing }) {
+  if (inputType === 'insertFromPaste' && !isComposing) finishPromptInput(el,true)
   const d = el.dataset
   if (el.id==='candidateFileInput') {
     const file=el.files?.[0]
@@ -2576,6 +2637,9 @@ async function start() {
   installAnimaDrag()
   document.addEventListener('input', onInput)
   document.addEventListener('paste', onPositivePaste)
+  document.addEventListener('focusout', event=>{
+    if (finishPromptInput(event.target)) onInput(event)
+  })
   document.addEventListener('click', dropdownClick)
   document.addEventListener('click', assetClick)
   document.addEventListener('keydown', dropdownKey, true)
@@ -2618,7 +2682,7 @@ function showCombo(r) {
               m.enabled &&
               m.file === n.lora_name &&
               m.strength === n.strength &&
-              m.trigger === n.trigger_words,
+              withTrailingComma(m.trigger || '') === withTrailingComma(n.trigger_words || ''),
           ),
       )
     const text = studioNode

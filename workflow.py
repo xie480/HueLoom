@@ -300,7 +300,10 @@ def compile_plan(config, job):
         pos = append_positive_slots(values["2151:2/value"], slots) if test else positive
         neg = values["2151:3/value"] if test else negative
         if values["2177:2180/value"]:
-            pos += ", " + values[PROFILE["positive"]]
+            # The editor keeps a terminal comma, but concatenating model tags
+            # must not create a second delimiter at the shared boundary.
+            pos = ", ".join(part for part in
+                            (pos.rstrip(" ,\t\r\n"), values[PROFILE["positive"]].lstrip(" ,\t\r\n")) if part)
         if values[PROFILE["override_negative"]]:
             neg = values[PROFILE["negative"]]
         for card in spec["cards"]:
@@ -370,6 +373,9 @@ def compile_plan(config, job):
             graph["2151:2"]["inputs"]["value"] = append_positive_slots(values["2151:2/value"], slots)
         else:
             graph["1945"]["inputs"]["advanced_fields"] = json.dumps(fields, ensure_ascii=False)
+    if name == "Anima" and test and values["2177:2180/value"]:
+        # A native StringConcatenate node adds the model-positive delimiter.
+        graph["2151:2"]["inputs"]["value"] = graph["2151:2"]["inputs"]["value"].rstrip(" ,\t\r\n")
     if name == "Krea2":
         # Two independent model/CLIP loaders: stage 2 is not cumulative.
         pos = krea_prompt(pos, [c for c in active if not c["refine"]])

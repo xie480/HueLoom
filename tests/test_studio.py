@@ -99,6 +99,20 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 comfy_connection.port_owners()
 
+    def test_prompt_editor_comma_model_positive_boundary(self):
+        for card in workflow.catalog("Anima")["cards"]:
+            self.values[card["id"] + "/enabled"] = False
+        self.values.update({"2151:1/value": True, "2151:2/value": "base,",
+                            "2151:3/value": "negative,", "2177:2180/value": True,
+                            "2177:2178/value": "model prompt,", "2177:2181/value": False})
+        plan = workflow.compile_plan(self.config, "comma-test")
+        self.assertEqual(plan["summary"]["positive"], "base, model prompt,")
+        self.assertEqual(plan["graph"]["2151:2"]["inputs"]["value"], "base")
+        self.assertEqual(plan["graph"]["2177:2178"]["inputs"]["value"], "model prompt,")
+        self.assertEqual(plan["config"]["values"]["2151:2/value"], "base,")
+        self.assertEqual(plan["config"]["values"]["2151:3/value"], "negative,")
+        self.assertEqual(self.values["2151:2/value"], "base,")
+
     def test_positive_slots_anima(self):
         """附加槽只影响有效主正向；真实原生图、摘要与复用配置一致。"""
         import copy
