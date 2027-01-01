@@ -34,6 +34,7 @@ import lora_import
 import discovery
 import generation_queue
 import batch_tools
+import anima_picker
 import comic_export
 from starlette.concurrency import run_in_threadpool
 from comfy_connection import health as comfy_health, recover as comfy_recover, stop_when_idle
@@ -95,7 +96,30 @@ async def local(request: Request, call_next):
         # 漫画编辑器仅用本地 Blob 解码过滤后的 SVG，用 data URL 展示分镜缩略图。
         + ("; img-src 'self' blob: data:" if request.url.path == "/comic.html" else "")
     )
+    if request.url.path == "/anima-picker.html":
+        response.headers["Content-Security-Policy"] = (
+            "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
+            "connect-src 'self'; img-src 'self' data: blob: "
+            "https://cdn.jsdelivr.net/gh/nregret/AnimaTags-DB@1c4bf5bde9acba5b54396f0bdc9807f09b68bf9c/images/ "
+            "https://raw.githubusercontent.com/nregret/AnimaTags-DB/1c4bf5bde9acba5b54396f0bdc9807f09b68bf9c/images/ "
+            "https://cdn.jsdelivr.net/gh/nregret/Dressing-doll@main/images/ "
+            "https://raw.githubusercontent.com/nregret/Dressing-doll/main/images/ "
+            "https://blobs.animadex.net/Outputs/thumbs/; "
+            "frame-ancestors 'self'; object-src 'none'; base-uri 'none'; form-action 'none'"
+        )
+        response.headers["Referrer-Policy"] = "no-referrer"
+        response.headers["Cross-Origin-Embedder-Policy"] = "credentialless"
     return response
+
+
+@app.get("/anima-picker/extensions/local/{name}")
+def anima_picker_module(name: str):
+    return anima_picker.module(name)
+
+
+@app.get("/anima-tools/{name:path}")
+def anima_picker_library(name: str, request: Request):
+    return anima_picker.local_library(request, name)
 
 
 def frozen_preview_loras(plan):

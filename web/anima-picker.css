@@ -1,0 +1,6 @@
+html,body{margin:0;height:100%;color:#f3f2ef;background:#242321;font-family:system-ui,sans-serif} #pickerStatus,#pickerError{padding:1.5rem;text-align:center}.anima-sel-links{display:none!important}
+/* Keep native search/selection/filtering; hide mutation affordances on this read-only surface. */
+[data-action="card-favorite"],[data-action="detail-favorite"],[data-action="organize"],
+[data-action="group-create"],[data-action="group-rename"],[data-action="group-delete"],
+[data-action="custom-create"],[data-action="custom-delete"],[data-action="tree-add-root"],
+[data-action="detail-tool"],[data-action="nav-action"]{display:none!important}

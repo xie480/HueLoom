@@ -686,6 +686,60 @@ function positiveSlotLabel(slot, i) {
 function positiveSlotFoldLabel(i, collapsed) {
   return (collapsed?'展开':'收起') + '正向槽位 ' + (i+1)
 }
+function splitAnimaPickerTags(value) {
+  const tags=[];let start=0,depth=0,escaped=false
+  for(let i=0;i<value.length;i++){
+    const ch=value[i]
+    if(escaped){escaped=false;continue}
+    if(ch==='\\'){escaped=true;continue}
+    if(ch==='(')depth++
+    else if(ch===')'&&depth>0)depth--
+    else if(!depth&&(',\n，'.includes(ch))){tags.push(value.slice(start,i).trim());start=i+1}
+  }
+  tags.push(value.slice(start).trim())
+  return tags.filter(Boolean)
+}
+
+function openAnimaPicker(key) {
+  const target=key==='main' ? (
+    values['2151:1/value']?document.querySelector('[data-param="2151:2/value"]'):
+    document.querySelector('[data-field="'+fields.findIndex(f=>f.pane==='positive'&&f.label==='General Tags'&&f.enabled)+'"]')
+  ):document.querySelector('[data-positive-slot="'+Number(key)+'"]')
+  if(spec.name!=='Anima'||!target||target.disabled||target.readOnly)return
+  const nonce=Array.from(crypto.getRandomValues(new Uint8Array(16)),n=>n.toString(16).padStart(2,'0')).join('')
+  const dialog=document.createElement('dialog')
+  dialog.className='anima-picker-dialog'
+  dialog.setAttribute('aria-label','Anima 提示词库')
+  const close=document.createElement('button')
+  close.type='button';close.textContent='返回'
+  const notice=document.createElement('span')
+  notice.textContent='本机 Anima-Tools · 收藏与我的 Tag 仅读，部分预览可能不可用'
+  const toolbar=document.createElement('div')
+  toolbar.className='anima-picker-toolbar';toolbar.append(notice,close)
+  const frame=document.createElement('iframe')
+  frame.title='Anima-Tools';frame.sandbox='allow-scripts allow-same-origin allow-modals'
+  frame.src='/anima-picker.html#'+nonce
+  dialog.append(toolbar,frame);document.body.append(dialog)
+  const receive=event=>{
+    const message=event.data
+    if(event.origin!==location.origin||event.source!==frame.contentWindow||message?.source!=='hueloom-anima-picker'||message.nonce!==nonce)return
+    if(message.type==='apply'&&typeof message.text==='string'&&message.text.length<=100000&&target.isConnected&&spec.name==='Anima'){
+      const tokens=splitAnimaPickerTags(stripAtTriggerTags(message.text,true))
+      const present=new Set(splitAnimaPickerTags(target.value).map(tag=>tag.toLowerCase()))
+      const additions=tokens.filter(tag=>{const n=tag.toLowerCase();if(present.has(n))return false;present.add(n);return true})
+      if(additions.length){
+        target.value=withTrailingComma([withTrailingComma(target.value),additions.join(', ')].filter(Boolean).join(' '))
+        target.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))
+      }
+    }
+    if(message.type==='apply'||message.type==='cancel')dialog.close()
+  }
+  window.addEventListener('message',receive)
+  dialog.addEventListener('close',()=>{window.removeEventListener('message',receive);dialog.remove();if(target.isConnected)target.focus({preventScroll:true})},{once:true})
+  close.onclick=()=>dialog.close()
+  dialog.showModal()
+}
+
 function positiveSlotsMarkup() {
   return positiveSlots.map((slot,i) => {
     const collapsed = positiveSlotCollapsed[i]
@@ -693,6 +747,7 @@ function positiveSlotsMarkup() {
     <div class="prompt-slot-head"><button type="button" class="quiet prompt-slot-fold" data-op="togglePositiveSlot" data-key="${i}" aria-controls="positiveSlot${i}" aria-expanded="${!collapsed}" aria-label="${positiveSlotFoldLabel(i,collapsed)}" title="${positiveSlotFoldLabel(i,collapsed)}">${collapsed?'▸':'▾'}</button><input class="prompt-slot-name" type="text" data-positive-slot-name="${i}" aria-label="槽位 ${i+1} 名称" placeholder="正向槽位 ${i+1}" value="${esc(slot.name)}">
       <label class="prompt-slot-toggle">启用<input type="checkbox" data-positive-slot-enabled="${i}" aria-label="启用槽位 ${i+1}" ${slot.enabled?'checked':''}></label>
       <button type="button" class="quiet" data-op="removePositiveSlot" data-key="${i}" aria-label="移除正向槽位 ${i+1}">移除</button>
+      ${spec.name==='Anima'?btn('animaPicker','提示词库',i,'quiet'):''}
     </div><textarea id="positiveSlot${i}" aria-label="${esc(positiveSlotLabel(slot,i))}" data-positive-slot="${i}" ${collapsed?'hidden':''}>${esc(slot.text)}</textarea></div>`
   }).join('')
     + btn('addPositiveSlot','＋ 新增正向槽位','','quiet')
@@ -1068,6 +1123,7 @@ function desk() {
   const prompts = anima
     ? `${input('2151:1/value', '测试提示词模式')}
     ${values['2151:1/value'] ? input('2151:2/value', '测试正向', true) : main >= 0 ? field(fields[main], main) : '请选择有效 General Tags'}
+    ${(values['2151:1/value']||main>=0)?btn('animaPicker','提示词库','main','quiet'):''}
     ${positiveSlotsPanel()}
     ${values['2151:1/value'] ? input('2151:3/value', '测试负向', true) : ''}
     <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f, i) => (f.pane === 'negative' ? field(f, i) : '')).join('')}</details>
@@ -2370,6 +2426,7 @@ async function action(op, key) {
     return load(spec?.name || 'Anima', null, null, false)
   }
   if (op === 'backup') return note(await api('backup'))
+  if (op === 'animaPicker') return openAnimaPicker(key)
   if (op === 'togglePositiveSlot') return togglePositiveSlot(Number(key))
   if (op === 'addPositiveSlot') return changePositiveSlots(null)
   if (op === 'removePositiveSlot') return changePositiveSlots(Number(key))
