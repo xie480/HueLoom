@@ -9,7 +9,7 @@
 
 ### From inspiration to finished artwork: one continuous AI creative workflow
 
-**Cloud-based discovery · Local image generation · Preset management · Artwork review · Comic editing · Cross-platform publishing**
+**Cloud-based discovery · Local image generation · Preset management · Artwork review · Comic editing · Publishing handoff**
 
 [Product requirements](docs/PRD.md) · [Installation and startup](#installation-and-startup) · [Comic editor guide](docs/comic-editor.md) · [Skill operations](skill/hueloom/references/operations.md) · [Command reference](skill/hueloom/references/commands.md)
 
@@ -19,127 +19,104 @@
 
 ## About HueLoom
 
-HueLoom is a **local-first creative management system** for AI illustrations, fan-made short comics, and serialized content.
+HueLoom is a local-first workspace for AI illustrations, fan-made short comics, and serialized artwork. It reuses configured ComfyUI workflows directly.
 
-It provides a lightweight, unified creative workspace on top of existing ComfyUI workflows, together with a local Codex Skill and Dot-managed cloud schedules for topic discovery, creative presets, storyboarding, artwork selection, comic lettering, and publishing records. Manage LoRAs, prompts, and tasks without moving around the ComfyUI canvas; add dialogue and effects to generated images without opening another image editor.
+Manage topic discovery, prompts and LoRA presets, batch generation, artwork selection, comic lettering, and publishing handoff in one workflow. HueLoom organizes the creative process; ComfyUI generates the images.
 
-- **Quality first:** Reuse existing Anima and Krea 2 workflows without replacing your models or lowering generation settings.
-- **Plan in the cloud, execute locally:** Discover topics and retain text plans while the computer is offline, then execute when it reconnects.
-- **User control:** Model presets, approved topics, generation plans, artwork retention, and publishing require user confirmation.
+> The current main branch includes the workspace and workflow updates after v0.2.0. The v0.3.0 technical preview has not been released yet.
 
 ## Creative workflow
 
 ```mermaid
 flowchart LR
-    A["Daily topic discovery"] --> B["Topic / series settings"]
+    A["Cloud topic discovery"] --> B["Topic / series settings"]
     B --> C["Presets · prompts · storyboards"]
-    C --> D{"Review generation plan"}
+    C --> D["Review · add to batch"]
     D --> E["Local ComfyUI generation"]
-    E --> F["Candidate artwork review"]
-    F --> G["Comic lettering · Image2 editing"]
-    G --> H["Publishing handoff"]
-    H --> I["Rating · artwork review"]
-    I --> B
+    E --> F["Review · upscale · lettering"]
+    F --> G["Publishing handoff"]
+    G --> H["Rating · artwork review"]
+    H --> B
 ```
 
 ## Core features
 
-When adding Anima or Krea2 LoRA nodes, use the native Windows file picker to select multiple .safetensors / .sft files. Check the source paths and ComfyUI models/loras destination before confirming the move; duplicate names are not overwritten and the list refreshes automatically afterward.
+### 01 · ComfyUI generation workspace
 
-Select, preview, and import multiple LoRA reference images directly from the gallery without changing the original artwork files. The generation action bar stays at the lower-right corner. Unified dialog titles and close buttons do not scroll with their contents.
+Anima and Krea 2 share the workspace while retaining independent prompts, LoRAs, presets, and settings. The original workflows remain unchanged.
 
-### 01 · Daily topic discovery
-
-Find ideas worth turning into an ongoing series instead of relying solely on spontaneous inspiration.
-
-- The recommended default is **07:00 Beijing time** daily, using Dot's independently scheduled cloud browser without requiring Windows, a Codex session, or Codex quota.
-- Search and open public fan works on Douyin, Xiaohongshu, and Bilibili. Use screenshots to verify plots, captions, framing, and visible engagement data; report sign-in or access restrictions honestly.
-- Deduplicate topics, audiences, plot mechanisms, and historical leads. Notify only when an idea is worth exploring.
-- Supports manual discovery, custom discovery times, and saving proposals. Filter the daily discovery inbox by date, topic group, short comic / polished illustration category, and status; review source evidence and original storyboards. Ignored or deleted candidates are not restored during later synchronization. Only after the user approves and selects a complete preset does a candidate become an official topic.
-
-The candidate inbox supports the latest exploration day, all dates, or a specific day, independently of the topic group, category, and review status. Closing the last HueLoom tab (including the comic editor) waits about 20 seconds, then stops both local services once the HueLoom and ComfyUI queues are idle. Refreshing or leaving another tab open does not stop the services. CLI-only startup remains active if no browser page has been opened. Unverified process ownership or queue state postpones shutdown. Use the original launcher to reopen HueLoom.
-
-### 02 · ComfyUI generation workspace
-
-The initial release directly supports **Anima** and **Krea 2**, controlling existing workflows rather than reimplementing image generation.
+The redesigned GUI unifies navigation, warm colors, heading hierarchy, and card states across the workspace, preset manager, topic manager, gallery, discovery and tasks, and comic editor. The generation action bar is separate from the parameter scrolling area. LoRA groups support search, group toggles, and enabled counts. Raised cards and shadows distinguish enabled LoRAs and active batch tasks; queued, running, completed, and failed tasks retain their status icons and labels. Parameter changes and submissions avoid recreating controls that are being edited.
 
 | Capability | Details |
 | :--- | :--- |
-| Prompts | Edit positive and negative prompts and original Prompt Studio fields; supports standalone test prompts and add/remove, name, and independently enable positive prompt slots, joined in display order with disabled and empty slots skipped. Krea 2 second-stage and negative prompts remain independent. Pasting into positive prompts automatically strips @ trigger words and `<lora:name:weight>` tags; prompt and LoRA trigger fields automatically end with an ASCII comma after pasting or completing an edit, while empty fields stay empty |
-| Model presets | Browse original model presets and multiple reference images; load matching parameters in one click |
-| LoRA cards | Separate art-style and auxiliary-style categories; toggle independently, adjust weights, inspect triggers, and save display aliases |
-| Dynamic cards | Add, remove, or reorder Anima style / auxiliary-style and Krea2 first- and second-pass nodes by dragging or buttons; supports bulk reference upload, replacement, unlinking, and cover selection |
-| Visual presets | Browse preset reference images, name and save presets, load by version, and preserve the original connection order |
-| Seeds | Random, default (the original workflow seed), or custom integer. Krea 2 has independent first- and second-stage settings; each batch freezes the actual seeds. |
-| Generation controls | Original workflow switches for speed/quality mode, HighRez, face/eye refinement, and final upscaling |
-| Candidates and storyboards | Multiple candidates, multiple panels, random or fixed-seed retries, and sequential generation |
-| Automatic drafts | Anima / Krea 2 remember their last prompts, LoRA toggles and weights, presets, and parameters; restore after refresh or restart in the same browser without automatically generating images |
+| Positive prompts | Add, remove, name, toggle, and collapse additional slots. Disabled text is retained; folding does not affect generation. Enabled nonempty slots are joined in display order, including Anima test prompts |
+| Paste cleanup | Strip @ triggers and complete `<lora:name:weight>` tags when pasting positive prompts; complete prompts and LoRA triggers with an ASCII comma after paste or editing, while leaving empty fields empty |
+| Seeds | Random, default (original workflow seed), and custom integer modes. Krea 2 has independent first- and second-pass settings; each batch freezes actual seeds |
+| LoRAs and models | Add or remove Anima style / auxiliary-style and Krea 2 first- / second-pass cards dynamically, adjust weights and triggers, and load matching parameters from model previews |
+| Generation controls | Existing workflow switches for speed/quality mode, HighRez, face/eye refinement, and final upscaling; free creation does not require a topic |
+| Persistent drafts | Restore the last prompts, LoRAs, presets, parameters, and collapsed-slot states for each model in the same browser, without automatically generating images |
 
-The first visit uses the actual workflow defaults; subsequent visits restore the same browser's local drafts. Drafts are independent of official presets; clearing site data removes drafts. Rescanning or incompatible source workflow versions may restore original settings. The workspace has consistent custom menus, scrollbars, and a two-column LoRA layout. Images open in an in-page dialog, fit the window by default, and support wheel zoom and viewing at original size.
+Krea 2 retains independent second-pass and negative prompts; per-line storyboard overrides do not append the extra slots again. Legacy string slots default to enabled. The first visit uses workflow defaults; drafts are separate from official presets and are lost if site data is cleared.
 
-Everyday generation supports free creation without linking a topic; a blank title receives a random name, the default candidate count is one, and characters and storyboard panels may be left blank.
+<details>
+<summary><strong>LoRA cards and original workflow compatibility</strong></summary>
 
-Optional positive slots support inline names and independent toggles. Enabled nonempty slots are appended in display order after the main positive prompt; disabled text is retained but omitted from generation. Legacy string slots default to enabled. Each slot's text area can be collapsed without disabling it or changing the actual prompt. Workbench drafts retain collapsed state per model; loading a full combination opens slots by default. Full combinations and batch snapshots retain original slots, not fold state. Per-line storyboard overrides replace the main positive prompt, including the extra slots.
+- Use the native Windows picker to select multiple `.safetensors` / `.sft` files. Confirm source paths and the ComfyUI `models/loras` destination before moving; duplicate names are not overwritten, and the model list refreshes afterward. A manual refresh is available without restarting the service.
+- Cards support multiple references, cover selection, gallery import, replacement, and unlinking. Unlinking does not delete the original file; uploaded images are stored under ComfyUI's `input/anima_cards`.
+- Anima cards compile from the actual API graph; Krea 2 retains the native rgthree first- and second-pass loaders, with empty groups passing the model and CLIP through. Enabled cards with nonzero effective weight prepend triggers to the corresponding positive prompt without overwriting original or negative inputs. Dragging and moving cards change only display order, not load order.
+- Independent default layouts are stored in `anima-card-layout.json` and `krea-card-layout.json`. Reference metadata in `anima-card-references.json` is backed up alongside SQLite snapshots; the actual pictures remain in the local asset directory.
 
-Krea2 preserves the native rgthree first- and second-pass loaders. Dynamic cards actually add or remove their LoRA inputs; empty groups pass the model and CLIP through directly, preserving sampling chains and load order. Each card has configurable trigger words, prepended automatically to the corresponding stage's independent positive prompt when enabled with nonzero effective weight; original inputs are not overwritten and negative prompts are unaffected. Older layouts remain compatible. Anima card layouts compile from the actual API graph, automatically wiring previous links, main-chain output, and trigger ports when cards are added or removed. Original ComfyUI JSON is a read-only baseline, and saved complete presets retain their layouts. Dragging or moving cards up/down changes their display position only, not LoRA load order. The picker fetches a new model list from ComfyUI or can explicitly refresh via "Refresh LoRA list" after model file copying without restarting the service.
+</details>
 
-Reference images are independent metadata for each card and LoRA file, persisted locally in anima-card-references.json. Multiple images upload to ComfyUI's input/anima_cards; removing a reference only unlinks it and does not delete the file. Anima and Krea2 default layouts are stored separately in anima-card-layout.json and krea-card-layout.json; neither the original workflow nor the other layout is modified. Workspace backups save .anima-cards.json metadata alongside SQLite snapshots and restore the matching snapshot. Actual reference image pixels remain in the local asset directory.
+### 02 · Batch tasks and artwork review
 
-### 03 · Topic and preset management
+- Add a snapshot to the batch to freeze and persist the current model, LoRAs, prompts, parameters, dimensions, and seeds. Edit the settings and add another snapshot; Generate runs saved snapshots serially in insertion order. Unsaved current settings are not added to the batch. With no queued snapshots, generation uses current settings directly.
+- Watch node progress, preview archived results, and cancel the current batch without affecting completed artwork. The queue supports pause, resume, and verified retries; failed tasks do not automatically switch models.
+- Decide whether to keep or delete each candidate. Compare originals, upscale independently, inspect parameters, retry fixed seeds, leave ratings and notes, or copy the original positive prompt with @ triggers removed.
+- Anima final upscaling keeps both versions by default. With overwrite selected, the original is removed only after the new image is successfully archived and integrity-checked; failure or cancellation preserves it. Standalone upscaling also offers a keep-or-overwrite confirmation.
+- The gallery organizes works by topic, date, title, and character. Cards show the LoRAs actually used at generation time rather than the current workspace toggles. Preview in-page, zoom with the wheel, or view original size.
 
-Keep series consistent in style and settings instead of reconfiguring everything each time.
+Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`, with images under `images/` and JSON task manifests under `metadata/`. Legacy flat directories stay compatible; [art_layout_migrate.py](art_layout_migrate.py) supports preview and safe migration. Artwork is not automatically uploaded to chat.
 
-- Save each topic's creative direction, character settings, guidelines, quality goals, and publishing preferences.
-- Distinguish **LoRA sub-presets** from **complete generation presets**, which include models, LoRAs, and generation configuration.
-- Topics reference explicit preset versions. AI can suggest revisions to topic settings, taking effect only after user approval.
-- In preset management, complete presets and LoRA sub-presets support bulk preview uploads, import from the artwork gallery, cover selection, replacement, and removal. Only display metadata changes, not versions, generation settings, or topic bindings. Removing a preview does not delete its original image.
-- Preset cards and preset selection dialogs display the enabled LoRA node aliases and full filenames; either can be searched.
-- Review historic artwork, reuse previous parameters, and compare identical preset versions. The user explicitly chooses the default preset.
+### 03 · Presets and topic management
 
-### 04 · Artwork gallery and post-production
+- Manage LoRA sub-presets and complete generation presets separately. Complete presets include models, LoRAs, prompts, and generation settings; save and load explicit versions, display enabled node aliases and filenames, and search either name.
+- Preset previews support bulk upload, gallery import, cover selection, replacement, and removal. These edits affect display metadata only, not preset versions or topic bindings.
+- Save creative direction, character settings, guidelines, quality goals, and publishing preferences for a series. Topics reference specific preset versions; changing settings or selecting a default preset requires user confirmation.
+- Reuse parameters, compare presets, and suggest the next improvements from past artwork, failures, and ratings without automatically changing active series settings.
 
-- Manage artwork by topic, date, title, and character; each installment records its candidate and final selected assets separately.
-- Each candidate requires a keep-or-delete decision. Unreviewed results are not automatically cleaned up. Deleting artwork removes its gallery entry and corresponding metadata, leaving no empty card.
-- Add multiple frozen LoRA/prompt/workflow/parameter snapshots to the persistent batch queue; generate to run them serially in insertion order. With no queued snapshot, direct generation remains available. Each LoRA group can be disabled independently.
-- Anima final upscaling retains both versions by default; an explicit overwrite option clears the pre-upscale image only after verified successful archiving. Standalone upscaling offers a keep-or-overwrite choice. Failure or cancellation preserves the original.
-- Compare originals, upscale independently, inspect generation parameters, copy the original positive prompt in one click (stripping @ triggers without changing the source record), retry fixed seeds, and save ratings and notes.
-- Artwork cards display the LoRAs actually used from the immutable generation-time task summary. Traceable standalone upscaling inherits the original record rather than reading current generation toggles.
-- Use the Skill to initiate Image2 editing on explicitly selected, retained works, for example to add bubbles/dialogue or adjust the image. Edits are recorded as new versions without overwriting the original.
-- Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`: `images/` contains images and `metadata/` contains JSON task manifests. Legacy flat directories remain compatible; `art_layout_migrate.py` provides preview and safe migration. Local images are not automatically uploaded into chat.
+### 04 · Daily topic discovery
 
-#### Comic editor · Short comic lettering
+Dot's independently scheduled cloud browser can discover topics while the PC is offline, with a recommended 07:00 Beijing-time schedule and no dependency on a local Codex session. It searches public works in configured topic groups and verifies source screenshots, plots, framing, captions, and visible engagement. Inaccessible or insufficient evidence is reported as such.
 
-Open a copy of the current artwork using **Comic editor** in generation results or the gallery. You can also open the editor from navigation, choose images from the **Artwork gallery** in click order, or use **Local import** to select multiple files. Bottom arrows reorder panels. Autosave only writes the browser copy.
+- The candidate inbox supports the latest exploration day, all dates, or one date, with independent topic-group, short-comic / polished-illustration, and status filters. Review sources, original storyboards, and historical candidates.
+- Each candidate illustration or panel provides separate Copy Anima Prompt and Copy Krea2 Prompt AI instructions, for English tag-based and natural-language positive/negative prompts respectively; copying does not automatically browse or generate images.
+- Ignored and deleted candidates do not reappear during synchronization. A candidate becomes an official topic only after user confirmation and selection of a complete preset.
+- Authorized structured candidate JSON provides incremental cloud-to-local handoff; packages are retained while offline and imported idempotently upon reconnection. See the [discovery protocol](skill/hueloom/references/discovery-task.md) and [candidate import guide](skill/hueloom/references/candidates.md).
 
-Includes **127 editable assets**: 22 dialogue bubbles, 17 text effects, 28 sound effects, 30 emotion symbols, 18 scene effects, and 12 narration decorations. Supports Chinese, Japanese, and English lettering, horizontal and vertical writing, and custom transparent PNGs and safe SVGs.
+### 05 · Comic editing and post-production
 
-1. Search or drag in bubbles, text, sound effects, emotions, effects, and narration from the 127 built-in presets. Star a favorite, or use **Save style** to add adjusted text or graphics to custom assets.
-2. On the right, preview fonts, weight, and effects with current dialogue; enter exact numeric values beside sliders. Drag the blue dot to adjust the tail, corner handles to resize, and the top circle to rotate. Hold Shift for multiselect; Ctrl+Z undoes changes.
-3. **Script** supports line-by-line dialogue and specified panel numbers, e.g. `1 | 云朵 | 下雨啦！` and `2 | 旁白 | 第二天`. Assignment appends layers.
-4. **Export current image** can save PNG, download, or overwrite after confirmation. Gallery panels can be saved as new pending-review images in their original folder. **Batch PNG** writes numbered panels into a new folder under the selected destination. After reviewing the finished comic, select the numbered images manually in the Douyin or Xiaohongshu publishing interface.
+Open an artwork copy from results or the gallery. Alternatively, import multiple gallery images in click order or local files in the standalone editor. It includes **127 editable assets** (22 speech bubbles, 17 text effects, 28 sound effects, 30 emotion symbols, 18 scene effects, and 12 narration decorations), plus custom transparent PNGs, safe SVGs, Chinese/Japanese/English lettering, and horizontal or vertical text.
 
-Projects autosave in IndexedDB for the current browser and site, supporting multiple projects, layer operations, undo/redo, zooming/panning, and restoration after restart. Continue editing using the same address and browser profile; clearing site data loses projects. Deleting gallery artwork does not clear saved editor copies. See the [operations, limitations, and verification guide](docs/comic-editor.md).
+- Search, drag, and favorite assets; preview fonts, weight, and effects with the current dialogue. Adjust bubble tails, size, and rotation; use layers, multiselect, and undo/redo.
+- The Script tool assigns lines to panels or targets explicit panels, for example `1 | 云朵 | 下雨啦！`. Assignment appends layers.
+- Download, save as, or confirm overwrite for one image. Gallery panels may be saved in the original folder as new images pending review. Batch PNG export writes ordered panels into a new folder under the chosen destination.
+- Project copies autosave in IndexedDB for the current browser and site, allowing editing to resume. Clearing site data loses projects; deleting gallery entries does not clear saved editor copies.
+- Initiate Image2 edits on explicitly selected retained works through the Codex Skill. The result is registered as a new version without overwriting the original.
 
-### 05 · One-click cross-platform publishing handoff
+See the [comic editor guide](docs/comic-editor.md).
 
-Generate a publishing draft from selected final assets, prepare titles, descriptions, tags, asset order, target account, collections, and schedule centrally, and then open the relevant platform's submission workflow.
+### 06 · Publishing handoff and review
+
+Choose final assets, prepare the title, description, tags, asset order, target account, collection, and schedule, then enter the target platform's publishing workflow.
 
 | Platform | Publishing method |
 | :--- | :--- |
-| Douyin | Integrates with [social-auto-upload's douyin-upload Skill](https://github.com/dreammis/social-auto-upload/tree/main/skills/douyin-upload) and sau CLI. Supports confirmed MP4 video submission; image sets use the native Creator Center to verify AI disclosure |
-| Xiaohongshu | Prepare image/text materials and captions; transfer them to the authorized Creator Center in one click |
-| Bilibili | Prepare submission content and materials, then hand off to the authorized Creator Center |
+| Douyin | Integrates with [social-auto-upload's douyin-upload Skill](https://github.com/dreammis/social-auto-upload/tree/main/skills/douyin-upload) and sau CLI. MP4 submissions require confirmation; image sets are handed off to the native Creator Center |
+| Xiaohongshu | Prepare image/text materials and captions, then hand them off to the authorized Creator Center |
+| Bilibili | Prepare submission content and materials, then hand them off to the authorized Creator Center |
 
-> Publishing is confirmed by the user each time, never unattended auto-posting. Account sign-in, native AI disclosure, asset rights, and final submission must be checked; a result is recorded only after verifying the actual publication link or status.
-
-### 06 · Task queue and AI review
-
-- Freeze complete prompts, model, LoRAs, weights, sizes, seeds, and storyboard before generation; execute each confirmed plan.
-- Clicking Generate in the workspace after setting the image count submits immediately, without an extra confirmation dialog. Cancel the whole current batch without affecting completed artwork.
-- Watch generation progress live. Once results are saved, preview, retain, delete, or upscale them separately; retaining marks artwork as accepted.
-- The queue supports pause, resume, cancel, and verified retries. Failed tasks explain the cause first instead of replacing models or retrying blindly.
-- Resume offline cloud plans through unique IDs to prevent duplicate submissions.
-- Suggest improvements based on user ratings, failures, past works, and authorized actual engagement data, without automatically changing active series settings.
+Publishing requires confirmation every time, with account sign-in, AI disclosure, asset rights, and actual publication results verified. No unattended auto-posting; review uses only authorized actual engagement data.
 
 ---
 
@@ -153,7 +130,7 @@ Generate a publishing draft from selected final assets, prepare titles, descript
 
 The project reuses existing generation assets and will not download models or replace workflows automatically. HueLoom's Python environment is separate from ComfyUI.
 
-> **The first public release is a technical preview.** Anima/Krea 2 support depends on specific node layouts. The project does not bundle these workflows, models, LoRAs, or custom nodes and does not guarantee arbitrary workflows. Obtain compatible workflows and dependencies you are legally permitted to use. After initial configuration, verify the scan, directories, and cards before generating. Do not force-submit if the node layout does not match.
+> **HueLoom remains a technical preview.** Anima/Krea 2 support depends on specific node layouts. The project does not bundle these workflows, models, LoRAs, or custom nodes and does not guarantee arbitrary workflows. Obtain compatible workflows and dependencies you are legally permitted to use. After initial configuration, verify the scan, directories, and cards before generating. Do not force-submit if the node layout does not match.
 
 For a first installation, configure paths in PowerShell (replace the examples with your own authorized local installation paths):
 
@@ -184,6 +161,8 @@ Open **[Local workspace · 127.0.0.1:8177](http://127.0.0.1:8177/)**.
 By default, the HueLoom startup script starts ComfyUI if it is not running (with `--disable-auto-launch`) and opens only HueLoom, not the ComfyUI page. An existing service is reused; use `-NoComfy` to start HueLoom alone.
 
 The top ComfyUI status updates every four seconds. On disconnection, manually recheck or confirm the startup/restart of portable ComfyUI. It will not restart automatically, and restart is refused while tasks are running or queued. Recovery retains verified output paths; HUE_COMFY_OUTPUT_DIR can also be set.
+
+Closing the last HueLoom tab (including the standalone comic editor) waits about 20 seconds, then stops both services only when the HueLoom and ComfyUI queues are idle and process ownership can be verified. Refreshing or leaving another tab open does not stop them. CLI-only startup stays active if no browser page has been opened. Unverified queue state or process ownership postpones shutdown. Reopen using the original launcher.
 
 The default read path is `E:\AI\ComfyUI_windows_portable\ComfyUI`. Set `COMFY_ROOT` for another installation and check the workflow filenames in [bridge.py](bridge.py). Initial scans or workflow updates use Chrome to unfold native subgraphs in the background without modifying the original workflow.
 
@@ -302,11 +281,11 @@ $py = 'D:\AIStudio\HueLoom\runtime\Scripts\python.exe'
 & $py -B tests/comic_flow.py
 ```
 
-**Verified:** 23 backend tests, desktop and narrow-window browser regression tests; end-to-end Chrome tests for the comic editor (127 asset previews, persistent panels and layers, restart recovery, original-size individual/batch exports, and unchanged originals). Previous acceptance included actual Anima/Krea 2 generation, independent upscaling, two-candidate confirmation boundaries, versioned preset binding, reference images, and backup restoration. Tests use independent databases and ports and do not automatically submit actual generation tasks.
+**Isolated acceptance:** The redesigned GUI has been checked in Windows Chrome at desktop and narrow widths across the workspace, LoRA, presets, topics, gallery, discovery, and comic pages. Checks covered slot folding, paste cleanup, toggles, batch interaction, and preserving editing state during submission. Comic end-to-end tests covered all 127 asset previews, layer persistence, and single/batch export. UI and synthetic fixture checks do not establish real GPU generation or capacity.
 
-**Verified cloud discovery:** A manual Dot cloud-browser trial accessed publicly available Bilibili and Douyin works, analyzed screenshots, and appended verification reports. In-platform searches on Douyin and Xiaohongshu may require sign-in. The first automatic run after migration must be verified separately; access to all platforms is not guaranteed every time.
+**Previous verification:** Actual Anima / Krea 2 generation, standalone upscaling, versioned preset binding, artwork retention boundaries, reference images, and backup restoration. A manual Dot cloud-browser trial accessed public Bilibili and Douyin works and verified screenshots; Douyin and Xiaohongshu searches may require sign-in.
 
-**Not yet verified:** Complete first scheduled discovery after migration, actual platform publishing and account engagement data, Image2 editing on user-selected artwork, physical mobile devices for comic editing, native folder permission prompts, cross-device font consistency, and peak memory for large batches. Unattended cross-platform follow-up and automatic two-way cloud/local synchronization are not currently claimed as verified capabilities.
+**Still to verify:** Full real-workflow regression after this update, actual platform submission and engagement data, Image2 editing of selected artwork, physical mobile devices, native folder authorization, cross-device font consistency, and peak memory during large batches. Automatic cloud/local two-way synchronization and unattended cross-platform follow-up are not claimed as verified capabilities.
 
 <details>
 <summary><strong>Troubleshooting</strong></summary>
