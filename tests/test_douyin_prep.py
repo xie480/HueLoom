@@ -37,6 +37,42 @@ class PhotoTests(unittest.TestCase):
                            hashes={"one": digest}, ratio="1:1")
         self.request = dict(action="prepare", fields=self.fields, version=[None, 0], confirmed=True)
 
+    def test_split_export(self):
+        """验证奇数宽度无遗漏、右图封面、全图及源图摘要。"""
+        image = Image.new("RGB", (81, 60), "red")
+        image.paste("blue", (40, 0, 81, 60))
+        image.save(self.path)
+        digest = studio.digest(self.path)
+        with studio.db() as c:
+            c.execute("update art set hash=?", (digest,))
+        cuts = dict(images=["左", "右", "全图"], cover="右", split=50)
+        self.fields.update(hashes={"one": digest}, cuts=cuts, ratio="原图")
+        version = prep.run(self.request)["version"]
+        with studio.db() as c:
+            folder = Path(studio.record(c, *version)["data"]["folder"])
+        files = sorted(folder.glob("*.jpg"))
+        self.assertEqual([p.name for p in files], ["01-左.jpg", "02-右-封面.jpg", "03-全图.jpg"])
+        for path, width, channel in zip(files, (40, 41, 81), (0, 2, 0)):
+            with Image.open(path) as frame:
+                self.assertEqual(frame.size, (width, 60))
+                self.assertGreater(frame.getpixel((4, 4))[channel], 230)
+        self.assertEqual(studio.digest(self.path), digest)
+
+    def test_cut_template(self):
+        """拒绝混合轴、重复分区、越界比例、素材注入及二次裁切。"""
+        cuts = dict(images=["下", "上"], cover="下", split=45)
+        request = dict(action="cut-template", name="纵向", fields=cuts)
+        version = prep.run(request)
+        with studio.db() as c:
+            self.assertEqual(studio.record(c, *version)["data"], dict(name="纵向", cuts=cuts))
+        for change in (dict(images=["上", "右"]), dict(images=["上", "上"]), dict(split=0),
+                       dict(split=100), dict(cover="全图"), dict(path="bad")):
+            with self.assertRaises(ValueError):
+                prep.run(dict(request, fields=dict(cuts, **change)))
+        self.fields["cuts"] = cuts
+        with self.assertRaises(ValueError):
+            prep.run(self.request)
+
     def test_snapshot(self):
         """确认副本独立、透明白底和快照不随重试改变。"""
         version = prep.run(self.request)["version"]

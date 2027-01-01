@@ -20,7 +20,7 @@ from workflow import SAVERS, PRE_UPSCALE_SAVER, check_assets, compile_plan, impo
 
 WORKS = Path(os.getenv("HUE_WORKS", r"D:\AIStudio\Works"))
 DATABASE = HOME / "studio.sqlite"
-KINDS = {"topic", "full", "lora", "proposal", "draft", "release", "setting", "feedback", "douyin_photo", "douyin_template"}
+KINDS = {"topic", "full", "lora", "proposal", "draft", "release", "setting", "feedback", "douyin_photo", "douyin_template", "douyin_cut"}
 
 
 def now():

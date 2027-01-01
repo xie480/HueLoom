@@ -20,6 +20,8 @@ import studio
 UPLOAD = "https://creator.douyin.com/creator-micro/content/upload"
 POST = "douyin_photo"
 TEMPLATE = "douyin_template"
+CUT_TEMPLATE = "douyin_cut"
+FULL = "全图"
 # 数量与比例参考抖音分享 SDK，文件体积与解码预算是本地策略。
 MAX_COUNT = 35
 MAX_BYTES = 10 * 1024 ** 2
@@ -40,6 +42,23 @@ class Copy(BaseModel):
     visibility: Literal["公开", "朋友可见", "仅自己"]
 
 
+class CutPlan(BaseModel):
+    """单图分切使用比例坐标，不在模板中保存路径、账号或作品编号。"""
+
+    model_config = ConfigDict(strict=True, extra="forbid")
+    images: list[Literal["左", "右", "上", "下", "全图"]] = Field(min_length=2, max_length=3)
+    cover: str
+    split: int = Field(ge=1, le=99)
+
+    def checked(self):
+        """保证两个分区互补、封面唯一，返回可存储的设置。"""
+        parts = set(self.images)
+        if (len(parts) != len(self.images) or self.cover not in parts
+                or parts - {FULL} not in ({"左", "右"}, {"上", "下"})):
+            raise ValueError("请选择互补的两个分区和有效封面")
+        return self.model_dump()
+
+
 class Draft(Copy):
     """草稿绑定有序的作品编号、版本及本次计划。"""
 
@@ -49,6 +68,7 @@ class Draft(Copy):
     ratio: str
     plan: str
     rights: bool
+    cuts: CutPlan | None = None
 
 
 def caption(data):
@@ -70,7 +90,7 @@ def sources(c, data):
     return paths
 
 
-def export_image(path, expected, ratio, dest):
+def export_image(path, expected, ratio, dest, part=FULL, split=50):
     """从同一份已校验字节居中裁切并白底合成，返回 JPEG 字节数。"""
     if not path.is_file():
         raise ValueError("找不到源图，请核对图库")
@@ -83,6 +103,16 @@ def export_image(path, expected, ratio, dest):
         if original.width * original.height > MAX_PIXELS or getattr(original, "is_animated", False):
             raise ValueError("仅支持 4000 万像素以内的静态图片")
         image = ImageOps.exif_transpose(original).convert("RGBA")
+    if part != FULL:
+        # 两份共用同一整数边界，奇数尺寸的余像素归右侧或下侧。
+        width, height = image.size
+        x = width * split // 100
+        y = height * split // 100
+        box = {"左": (0, 0, x, height), "右": (x, 0, width, height),
+               "上": (0, 0, width, y), "下": (0, y, width, height)}[part]
+        image = image.crop(box)
+        if not min(image.size):
+            raise ValueError("分区不足一个像素，请调整分界线")
     w, h = image.size
     if ratio:
         x, y = ratio
@@ -91,6 +121,8 @@ def export_image(path, expected, ratio, dest):
             raise ValueError("图片太小，无法裁切")
         image = ImageOps.fit(image, (x * scale, y * scale))
     elif max(w, h) > 2.2 * min(w, h):
+        if part != FULL:
+            raise ValueError("分区过长，请调整分界线或分切方向")
         raise ValueError("原图过长，请选择裁切比例")
     canvas = Image.new("RGB", image.size, "white")
     canvas.paste(image, mask=image.getchannel("A"))
@@ -113,13 +145,20 @@ def package(data, paths, staging):
     pictures = work / "图片"
     pictures.mkdir()
     files = []
-    for index, (ident, path) in enumerate(zip(data["images"], paths), 1):
-        name = f"{index:02d}-作品{'-封面' if ident == data['cover'] else ''}.jpg"
+    cuts = data.get("cuts")
+    order = cuts or data
+    for index, frame in enumerate(order["images"], 1):
+        ident = data["images"][0] if cuts else frame
+        path = paths[0] if cuts else paths[index - 1]
+        part = frame if cuts else FULL
+        label = part if cuts else "作品"
+        name = f"{index:02d}-{label}{'-封面' if frame == order['cover'] else ''}.jpg"
         try:
-            size = export_image(path, data["hashes"][ident], RATIOS[data["ratio"]], pictures / name)
+            size = export_image(path, data["hashes"][ident], RATIOS[data["ratio"]], pictures / name,
+                                part, cuts["split"] if cuts else 50)
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             raise ValueError(f"第 {index} 张导出失败，请检查格式、空间和权限。{exc}") from exc
-        files.append(dict(file=name, id=ident, bytes=size))
+        files.append(dict(file=name, id=ident, bytes=size, part=part))
     (work / "文案.txt").write_text(caption(data), encoding="utf-8")
     data.update(folder=str(folder / "图片"), prepared=studio.now(), state="已准备，待人工投稿")
     (work / "顺序.json").write_text(studio.encode(dict(data, files=files)), encoding="utf-8")
@@ -159,6 +198,12 @@ def run(request):
             version = studio.save(c, POST, dict(old, requested=studio.now()), *request["version"])
         return dict(version=version, warnings=open_package(old))
     with studio.db() as c:
+        if action == "cut-template":
+            try:
+                cuts = CutPlan.model_validate(request["fields"]).checked()
+            except ValidationError as exc:
+                raise ValueError("分界线必须为 1–99% 的整数，且须包含两个分区") from exc
+            return studio.save(c, CUT_TEMPLATE, dict(name=request["name"], cuts=cuts))
         if action == "template":
             try:
                 prefs = Copy.model_validate(request["fields"]).model_dump()
@@ -183,9 +228,14 @@ def run(request):
         if action not in ("save", "prepare"):
             raise ValueError("未知投稿操作")
         try:
-            data = Draft.model_validate(request["fields"]).model_dump()
+            draft = Draft.model_validate(request["fields"])
+            data = draft.model_dump(exclude_none=True)
         except ValidationError as exc:
             raise ValueError("请检查投稿字段、裁切选项和图片数量（1–35 张）") from exc
+        if draft.cuts:
+            draft.cuts.checked()
+            if len(data["images"]) != 1 or data["ratio"] != "原图":
+                raise ValueError("分切模式仅支持单张原图，不叠加居中裁切")
         if data["ratio"] not in RATIOS:
             raise ValueError("不支持该裁切比例")
         if data["plan"]:

@@ -337,7 +337,7 @@ def command(c, op, data):
     if op == "record":
         return record(c, data["id"], data["rev"])
     if op == "save":
-        if data["kind"] in (douyin_prep.POST, douyin_prep.TEMPLATE):
+        if data["kind"] in (douyin_prep.POST, douyin_prep.TEMPLATE, douyin_prep.CUT_TEMPLATE):
             raise ValueError("请从发布管理操作")
         if data["kind"] == "release" and data["data"].get("video"):
             path = (HOME / "videos" / data["data"]["video"]).resolve()
