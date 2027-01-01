@@ -331,7 +331,7 @@ function btn(op, label, key = '', cls = '') {
 }
 
 // 打开原生对话框并把焦点移入。
-let sheetRevision=0, sheetBaseline=null, dismissingSheet=false
+let sheetRevision=0, sheetBaseline=null, dismissingSheet=false, comboGalleryReturn=null
 function sheetFields() {
   return JSON.stringify([...$('sheet').querySelectorAll('input:not([type="file"]),textarea,select')]
     .filter(el=>!el.disabled&&!el.readOnly).map(el=>el.type==='checkbox'||el.type==='radio'?el.checked:el.value))
@@ -346,6 +346,7 @@ function sheetHasEdits() {
 async function dismissSheet() {
   const modal=$('modal')
   if(!modal.open||dismissingSheet||modal.querySelector('[aria-busy="true"]:not([data-op="close"])'))return
+  if(comboGalleryReturn) return returnComboGallery()
   const revision=sheetRevision
   dismissingSheet=true
   try{
@@ -1100,7 +1101,7 @@ function refreshRefGallerySelection() {
   })
   const count=grid.querySelectorAll('input[data-ref-gallery-id]:checked').length
   $('refGalleryCount').textContent='已选 '+count+' / 20 张'+(count>20?'，请减少选择':'')
-  const confirm=$('sheet').querySelector('[data-op="confirmGalleryRefs"], [data-op="confirmComboGalleryRefs"]')
+  const confirm=$('sheet').querySelector('[data-op="confirmGalleryRefs"], [data-op="confirmComboGalleryRefs"], [data-op="confirmEditorGalleryRefs"]')
   confirm.disabled=!count || count>20
 }
 
@@ -1111,9 +1112,12 @@ async function pickAnimaRefGallery(id) {
   return pickReferenceGallery('confirmGalleryRefs',JSON.stringify([id,file]))
 }
 
-async function pickReferenceGallery(confirmOp, confirmKey) {
+async function pickReferenceGallery(confirmOp, confirmKey, draft=false) {
   await sync(true)
   const list=state.art.filter(a=>a.status!=='已删除')
+  if(draft){
+    comboGalleryReturn={title:$('modalTitle').textContent, nodes:[...$('sheet').childNodes], wide:$('modal').classList.contains('wide'), baseline:sheetBaseline, scroll:$('sheet').scrollTop}
+  }
   const rows=list.map(a=>{
     const plan=state.jobs.find(j=>j.id===a.job)?.plan
     const title=a.info?.title || plan?.title || a.id
@@ -1121,13 +1125,44 @@ async function pickReferenceGallery(confirmOp, confirmKey) {
     const terms=[title,plan?.character,plan?.date,a.status].join(' ').toLowerCase()
     return `<article class="ref-gallery-card" data-ref-gallery-card="${esc(terms)}">
       <a href="${url}" data-image-preview aria-haspopup="dialog" title="预览原图"><img loading="lazy" src="${url}?thumb=true" alt="${esc(title)}"></a>
-      <label><input type="checkbox" data-ref-gallery-id="${esc(a.id)}" aria-label="${esc('选择 '+title)}"><span>${esc(title)}<small>${esc(a.status)}</small></span></label></article>`
+      <label><input type="checkbox" data-ref-gallery-id="${esc(a.id)}" ${draft && editing.previewDraft.ids.includes(a.id)?'checked':''} aria-label="${esc('选择 '+title)}"><span>${esc(title)}<small>${esc(a.status)}</small></span></label></article>`
   }).join('')
   sheet('从作品图库选择参考图',`<p class="sub">原图不会移动或删除。最多 20 张，单张 10 MB、合计 40 MB；点击图片可放大预览。</p>
     <div class="bar ref-gallery-filter"><input id="refGallerySearch" placeholder="搜索作品名、角色、日期或状态"><small id="refGalleryCount" role="status">已选 0 / 20 张</small></div>
     <div id="refGalleryGrid" class="ref-gallery-grid">${rows||'<p class="sub">暂无可选作品</p>'}</div>
-    <div class="ref-gallery-footer">${btn(confirmOp,'导入所选参考图',confirmKey,'primary')}</div>`,true)
+    <div class="ref-gallery-footer">${btn(confirmOp,draft?'选定参考图':'导入所选参考图',confirmKey,'primary')}</div>`,true)
   refreshRefGallerySelection()
+}
+
+
+// Reuse the gallery picker without losing the unsaved editor's DOM and field values.
+function returnComboGallery(ids=null) {
+  const previous=comboGalleryReturn
+  if(!previous)return
+  comboGalleryReturn=null
+  $('modalTitle').textContent=previous.title
+  $('sheet').replaceChildren(...previous.nodes)
+  $('modal').classList.toggle('wide',previous.wide)
+  sheetRevision++
+  sheetBaseline=previous.baseline
+  $('sheet').scrollTop=previous.scroll
+  if(ids!==null){editing.previewDraft.ids=ids;renderComboDraftRefs()}
+  $('sheet').querySelector('[data-op="editorGalleryRefs"]')?.focus({preventScroll:true})
+}
+function comboDraftRefs() {
+  const draft=editing.previewDraft
+  const strip=(files,kind,op)=>files.length?'<div class="ref-strip">'+files.map(file=>{
+    const url='/media/'+kind+'/'+encodeURIComponent(file)
+    return '<div class="managed-reference"><a href="'+url+'" data-image-preview aria-haspopup="dialog"><img loading="lazy" alt="组合参考图" src="'+url+'?thumb=true"></a><div class="ref-actions">'+btn(op,'移除',file,'quiet')+'</div></div>'
+  }).join('')+'</div>':''
+  return '<small>组合参考图 · 仅用于展示</small>'+strip(draft.keep,'anima_combo_examples','removeEditorSavedRef')+
+    strip(draft.ids,'art','removeEditorGalleryRef')+
+    '<div class="ref-upload-row">'+btn('editorGalleryRefs','从作品图库选择','','quiet')+
+    (draft.keep.length||draft.ids.length?btn('clearEditorRefs','清空参考图','','quiet'):'')+'</div>'+
+    '<input type="hidden" id="editorRefsSignature" value="'+esc(JSON.stringify([draft.keep,draft.ids]))+'">'
+}
+function renderComboDraftRefs() {
+  $('editorComboRefs').innerHTML=comboDraftRefs()
 }
 
 function chooseAnimaRefs(id, replaceFile=null) {
@@ -2322,6 +2357,11 @@ function editor(kind, existing = null, copy = false) {
     ...(existing && !copy ? { key: existing.id, rev: existing.rev, ...(['full','lora'].includes(kind)?{expected_category:existing.category_id || ''}:{}) } : {}),
   }
   let extra = ''
+  if (kind === 'full') {
+    const summary=existing&&!copy?state.records.find(r=>ref(r)===ref(existing)):null
+    const expected=summary?.refs||(!copy?existing?.data?.refs?.map(r=>r.file):null)||[]
+    editing.previewDraft={expected:[...expected],keep:[...expected],ids:[]}
+  }
   if (kind === 'topic')
     extra =
       '<label>绑定完整组合版本' +
@@ -2357,6 +2397,7 @@ function editor(kind, existing = null, copy = false) {
   if (['lora', 'full'].includes(kind))
     extra =
       '<label>分类'+select('saveComboCategory',comboCategoryOptions(),existing?.category_id ?? (comboCategoryFilter==='all'?'':comboCategoryFilter))+'</label>' +
+      (kind==='full'?'<div id="editorComboRefs" class="card-ref-management">'+comboDraftRefs()+'</div>':'')+
       `<details><summary>核对参数与成员</summary><pre>${esc(JSON.stringify(data.cards || data.config, null, 2))}</pre></details>` +
       (existing && !copy
         ? '<label class="switch">使用工作台当前参数更新<input type="checkbox" id="overwrite"></label>'
@@ -2366,7 +2407,7 @@ function editor(kind, existing = null, copy = false) {
     Object.entries(labels)
       .map(
         ([k, label]) =>
-          `<label>${label}<textarea data-keyfield="${k}">${esc(data[k])}</textarea></label>`,
+          kind==='full'&&k==='name'?`<label>${label}<input type="text" data-keyfield="${k}" value="${esc(data[k])}"></label>`:`<label>${label}<textarea data-keyfield="${k}">${esc(data[k])}</textarea></label>`,
       )
       .join('') +
       extra +
@@ -2408,7 +2449,11 @@ async function persist() {
     return note('已转为正式题材；没有创建生成或投稿任务')
   }
   if (['full','lora'].includes(kind)) editing.category_id = $('saveComboCategory').value
-  const saved = await api('save', editing)
+  const {previewDraft,...payload}=editing
+  if(previewDraft&&(previewDraft.ids.length||JSON.stringify(previewDraft.keep)!==JSON.stringify(previewDraft.expected))) {
+    payload.preview={expected:previewDraft.expected,keep:previewDraft.keep,gallery_ids:previewDraft.ids}
+  }
+  const saved = await api('save', payload)
   if (['full','lora'].includes(kind) && (selected === 0 || loadedCombo?.id === editing.key)) loadedCombo = {id:saved[0],rev:saved[1],kind,data}
   $('modal').close()
   await sync()
@@ -2572,6 +2617,18 @@ async function action(op, key) {
     if (!await HueDialog.confirm('移除这张卡片及当前生成图中的对应节点，自动修复链路。不删除磁盘模型，旧完整组合仍保留原快照。',{title:'移除 LoRA 节点',confirmLabel:'移除节点',danger:true})) return
     return mutateAnimaLayout('delete',{id:key})
   }
+  if (op === 'editorGalleryRefs') return pickReferenceGallery('confirmEditorGalleryRefs','',true)
+  if (op === 'confirmEditorGalleryRefs') {
+    const ids=[...$('refGalleryGrid').querySelectorAll('input[data-ref-gallery-id]:checked')].map(el=>el.dataset.refGalleryId)
+    if(!ids.length||ids.length>20)throw Error('请选择 1–20 张作品')
+    return returnComboGallery(ids)
+  }
+  if (op === 'removeEditorSavedRef' || op === 'removeEditorGalleryRef') {
+    const field=op==='removeEditorSavedRef'?'keep':'ids'
+    editing.previewDraft[field]=editing.previewDraft[field].filter(file=>file!==key)
+    return renderComboDraftRefs()
+  }
+  if (op === 'clearEditorRefs') {editing.previewDraft.keep=[];editing.previewDraft.ids=[];return renderComboDraftRefs()}
   if (op === 'uploadComboRefs') return chooseComboRefs(key)
   if (op === 'galleryComboRefs') {currentComboForPreview(key);return pickReferenceGallery('confirmComboGalleryRefs',key)}
   if (op === 'confirmComboGalleryRefs') {

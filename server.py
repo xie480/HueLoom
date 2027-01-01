@@ -393,6 +393,9 @@ def command(c, op, data):
             if path.parent != (HOME / "videos").resolve() or path.suffix.lower() != ".mp4":
                 raise ValueError("视频必须在绘序视频目录中")
             data["data"]["videoHash"] = digest(path)
+        preview = data.pop("preview", None)
+        if preview is not None:
+            return save_combo_preview(c, data, preview)
         return save(c, **data)
     if op == "sync":
         return sync_cloud(c, data)
@@ -554,7 +557,7 @@ def edit_anima_card(data):
         return {"catalog": new_spec, "config": new_config, "changed": changed}
 
 
-def gallery_reference_images(ids):
+def gallery_reference_images(ids, c=None):
     """Resolve only real, active artwork IDs and read bounded local image bytes."""
     if not isinstance(ids, list) or not 1 <= len(ids) <= anima_cards.MAX_IMAGES:
         raise ValueError("一次最多选择 20 张图库参考图")
@@ -562,19 +565,48 @@ def gallery_reference_images(ids):
         raise ValueError("作品标识无效")
     if len(set(ids)) != len(ids):
         raise ValueError("请勿重复选择相同作品")
+    if c is None:
+        with db() as connection:
+            return gallery_reference_images(ids, connection)
     images, total = [], 0
-    with db() as c:
-        for ident in ids:
-            _, path = asset(c, ident)
-            with path.open("rb") as src:
-                raw = src.read(anima_cards.MAX_IMAGE_BYTES + 1)
-            if not raw or len(raw) > anima_cards.MAX_IMAGE_BYTES:
-                raise ValueError("单张图库参考图不得超过 10 MB")
-            total += len(raw)
-            if total > anima_cards.MAX_TOTAL_BYTES:
-                raise ValueError("本批图库参考图不得超过 40 MB")
-            images.append(base64.b64encode(raw).decode("ascii"))
+    for ident in ids:
+        _, path = asset(c, ident)
+        with path.open("rb") as src:
+            raw = src.read(anima_cards.MAX_IMAGE_BYTES + 1)
+        if not raw or len(raw) > anima_cards.MAX_IMAGE_BYTES:
+            raise ValueError("单张图库参考图不得超过 10 MB")
+        total += len(raw)
+        if total > anima_cards.MAX_TOTAL_BYTES:
+            raise ValueError("本批图库参考图不得超过 40 MB")
+        images.append(base64.b64encode(raw).decode("ascii"))
     return images
+
+
+def save_combo_preview(c, data, preview):
+    """Save a full combo version and display-only references in one transaction."""
+    if data.get("kind") != "full" or data["data"].get("archived"):
+        raise ValueError("仅有效完整组合支持保存参考图")
+    if not isinstance(preview, dict) or set(preview) != {"expected", "keep", "gallery_ids"}:
+        raise ValueError("参考图选择无效")
+    key = data.get("key")
+    before = []
+    if key:
+        item = record(c, key, data["rev"])
+        saved = c.execute("select refs from combo_previews where id=?", (key,)).fetchone()
+        before = json.loads(saved["refs"]) if saved else [x["file"] for x in item["data"].get("refs", [])]
+    keep, ids = preview["keep"], preview["gallery_ids"]
+    if preview["expected"] != before:
+        raise ValueError("参考图已变化，请刷新后再编辑")
+    if not isinstance(keep, list) or not isinstance(ids, list) or len(ids) > anima_cards.MAX_IMAGES:
+        raise ValueError("参考图选择无效")
+    if keep != [x for x in before if x in keep]:
+        raise ValueError("只能保留原有参考图")
+    encoded = gallery_reference_images(ids, c) if ids else []
+    result = save(c, **data)
+    refs = anima_cards.mutate_refs(ROOT, "anima_combo_examples", keep, "upload", encoded=encoded) if encoded else keep
+    c.execute("insert into combo_previews(id,refs) values(?,?) on conflict(id) do update set refs=excluded.refs",
+              (result[0], encode(refs)))
+    return result
 
 
 def edit_anima_card_refs(data):
