@@ -336,6 +336,78 @@ class StudioTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             workflow.positive_slot_texts({"name":"Krea2","positive_slots":[library]})
 
+    def test_composition_boost_bidirectional(self):
+        import copy
+        self.values.update({"2151:1/value":True,"2151:2/value":"base","2151:3/value":"negative",
+                            "2177:2180/value":False,"2177:2181/value":False,"890:1864/seed":123})
+        self.config["positive_slots"]=[{"kind":"anima_library","name":"提示词库","text":"library","enabled":True},"other"]
+        baseline=workflow.compile_plan(self.config,"boost")
+        boost={"enabled":False,"positive":"dynamic angle,","negative":"symmetry,"}
+        self.config["composition_boost"]=boost
+        disabled=workflow.compile_plan(self.config,"boost")
+        self.assertEqual(disabled["graph"],baseline["graph"])
+        self.assertEqual(disabled["summary"],baseline["summary"])
+        boost["enabled"]=True
+        enabled=workflow.compile_plan(self.config,"boost")
+        self.assertEqual(enabled["graph"]["2151:2"]["inputs"]["value"],"base, library, other, dynamic angle")
+        self.assertEqual(enabled["graph"]["2151:3"]["inputs"]["value"],"negative, symmetry")
+        self.assertEqual(enabled["summary"]["negative"],"negative, symmetry")
+        self.assertEqual(enabled["config"]["values"]["2151:3/value"],"negative")
+        self.assertEqual(enabled["summary"]["sampling"],baseline["summary"]["sampling"])
+        boost["negative"]="new negative"
+        self.assertEqual(enabled["config"]["composition_boost"]["negative"],"symmetry,")
+        self.assertEqual(enabled["graph"]["2151:3"]["inputs"]["value"],"negative, symmetry")
+        # Model override is the effective negative source; leave the original test text alone.
+        self.values.update({"2177:2181/value":True,"2177:2179/value":"override"})
+        override=workflow.compile_plan(self.config,"boost")
+        self.assertEqual(override["graph"]["2177:2179"]["inputs"]["value"],"override, new negative")
+        self.assertEqual(override["graph"]["2151:3"]["inputs"]["value"],"negative")
+        self.assertEqual(override["summary"]["negative"],"override, new negative")
+        # Normal prompt Studio: append ordinary negative conditioning without changing quality/AMG settings.
+        self.values.update({"2151:1/value":False,"2177:2181/value":False})
+        fields=json.loads(self.values[workflow.STUDIO])
+        for field in fields:
+            if field["pane"]=="negative":
+                field["enabled"]=field["type"]=="general"
+                field["text"]="native negative" if field["enabled"] else "native quality"
+        self.values[workflow.STUDIO]=json.dumps(fields)
+        for amg in (False,True):
+            self.values["1945/use_negative_anima_mod_guidance"]=amg
+            plain=workflow.compile_plan(dict(self.config,composition_boost={**boost,"enabled":False}),"boost")
+            actual=workflow.compile_plan(self.config,"boost")
+            extended=json.loads(actual["graph"]["1945"]["inputs"]["advanced_fields"])
+            self.assertIn("new negative",actual["summary"]["negative"])
+            self.assertEqual(actual["summary"]["guidance"],plain["summary"]["guidance"])
+            self.assertEqual(actual["summary"]["sampling"],plain["summary"]["sampling"])
+            self.assertEqual(actual["config"]["values"][workflow.STUDIO],self.values[workflow.STUDIO])
+            self.assertEqual(extended[-1]["pane"],"negative")
+            self.assertEqual(extended[-1]["type"],"general")
+            self.assertEqual(extended[-1]["text"],"new negative")
+        self.values.update({"2177:2181/value":True,"2177:2179/value":"override native"})
+        normal_override=workflow.compile_plan(self.config,"boost")
+        self.assertEqual(normal_override["summary"]["negative"],"override native, new negative")
+        self.assertEqual(normal_override["graph"]["2177:2179"]["inputs"]["value"],"override native, new negative")
+        self.assertNotIn("negative_hueloom_composition_boost",normal_override["graph"]["1945"]["inputs"]["advanced_fields"])
+        for bad in (None,[],{"enabled":1,"positive":"","negative":""},{"enabled":True,"positive":4,"negative":""}):
+            with self.assertRaises(ValueError):
+                workflow.composition_boost_texts({"name":"Anima","composition_boost":bad})
+        with self.assertRaises(ValueError):
+            workflow.composition_boost_texts({"name":"Krea2","composition_boost":boost})
+
+    def test_composition_boost_storyboard(self):
+        self.values.update({"2151:1/value":True,"2151:2/value":"base","2151:3/value":"neg","2177:2180/value":False,"2177:2181/value":False})
+        self.config["positive_slots"]=["slot old"]
+        self.config["composition_boost"]={"enabled":True,"positive":"perspective,","negative":"symmetry,"}
+        with studio.db() as c:
+            plans=server.workbench_batch(c,dict(title="boost",config=self.config,scenes=["scene one","scene two"],count=1),frozen=True)
+        for item,scene in zip(plans,["scene one","scene two"]):
+            plan=item["plan"]
+            self.assertEqual(plan["graph"]["2151:2"]["inputs"]["value"],scene+", perspective")
+            self.assertEqual(plan["graph"]["2151:3"]["inputs"]["value"],"neg, symmetry")
+            self.assertNotIn("positive_slots",plan["config"])
+        self.assertEqual(self.config["values"]["2151:2/value"],"base")
+        self.assertEqual(self.config["positive_slots"],["slot old"])
+
     def test_positive_slots_storyboard(self):
         """现有逐行分镜覆盖主正向，不会叠加普通槽位或污染当前草稿。"""
         self.values.update({"2151:1/value": True, "2151:2/value": "base"})

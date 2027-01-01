@@ -80,6 +80,10 @@ def test():
                     expect(page.locator('[data-op="generate"]')).to_contain_text("预定批次")
                     page.locator('[data-param="2151:1/value"]').check()
                     page.locator('[data-param="2151:2/value"]').fill("browser baseline first")
+                    page.locator('[data-op="toggleCompositionBoost"]').click()
+                    page.locator('[data-composition-prompt="positive"]').fill("preset boost positive")
+                    page.locator('[data-composition-prompt="negative"]').fill("preset boost negative")
+                    page.locator('[data-composition-enabled]').check()
                     page.locator('[data-form="count"]').fill("1")
                     page.locator('[data-form="scenes"]').fill("")
                     page.locator('[data-op="generate"]').click()
@@ -92,7 +96,14 @@ def test():
                     state=api("state")
                     plans=[api("job",dict(id=j["id"])) for j in reversed(state["jobs"]) if j["id"]!=job]
                     assert [p["preset_combo"]["id"] for p in plans]==[combos[1][0],combos[0][0],combos[1][0]]
-                    assert all("browser baseline first" in p["summary"]["positive"] for p in plans)
+                    assert all("browser baseline first" in p["summary"]["positive"] and "preset boost positive" in p["summary"]["positive"] and "preset boost negative" in p["summary"]["negative"] for p in plans)
+                    assert all(p["config"]["composition_boost"]["enabled"] for p in plans)
+                    page.locator('[data-composition-prompt="positive"]').fill("later unrelated boost")
+                    for j in state["jobs"]:
+                        if j["id"]==job:continue
+                        frozen=api("job",dict(id=j["id"]))
+                        assert "later unrelated boost" not in frozen["summary"]["positive"]
+                        assert frozen["config"]["composition_boost"]["positive"]=="preset boost positive,"
                     assert len({p["summary"]["seeds"][0] for p in plans})==3
                     paths={}
                     with studio.db() as c:

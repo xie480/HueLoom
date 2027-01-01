@@ -258,6 +258,30 @@ def with_anima_positive_slots(fields, slots):
     return fields
 
 
+def composition_boost_texts(config):
+    """An explicit Anima-only pair; old configs and disabled slots add nothing."""
+    if "composition_boost" not in config:
+        return "", ""
+    boost = config["composition_boost"]
+    if (config.get("name") != "Anima" or not isinstance(boost, dict)
+            or type(boost.get("enabled")) is not bool
+            or not isinstance(boost.get("positive"), str)
+            or not isinstance(boost.get("negative"), str)):
+        raise ValueError("构图强化配置格式无效")
+    if not boost["enabled"]:
+        return "", ""
+    return tuple(boost[key].strip(" ,\t\r\n") for key in ("positive", "negative"))
+
+
+def with_anima_negative_boost(fields, text):
+    """Append to ordinary negative conditioning, never the AMG quality field."""
+    ident = "negative_hueloom_composition_boost"
+    while any(f.get("id") == ident for f in fields):
+        ident += "_"
+    fields.append(dict(id=ident, pane="negative", type="general", label="General Tags",
+                       height=120, heightMode="auto", pin=False, enabled=True, text=text))
+
+
 def resolve_generation_seeds(config, values, spec):
     """Freeze selected modes and actual seeds without rewriting old snapshots."""
     keys = SEEDS[spec["name"]]
@@ -289,6 +313,11 @@ def compile_plan(config, job):
     """编译已选版本与输入；只改 API 副本，不接受客户端传入节点或连接。"""
     config = dict(config)
     slots = positive_slot_texts(config)
+    boost_positive, boost_negative = composition_boost_texts(config)
+    if boost_positive:
+        slots.append(boost_positive)
+    if "composition_boost" in config:
+        config["composition_boost"] = deepcopy(config["composition_boost"])
     if "positive_slots" in config:
         config["positive_slots"] = deepcopy(config["positive_slots"])
     name = config["name"]
@@ -320,6 +349,8 @@ def compile_plan(config, job):
         fields = json.loads(values[STUDIO])
         if not test:
             fields = with_anima_positive_slots(fields, slots)
+            if boost_negative and not values[PROFILE["override_negative"]]:
+                with_anima_negative_boost(fields, boost_negative)
         positive, negative, quality_pos, quality_neg, *_ = _build_advanced_prompts(
             fields,
             values["1945/use_anima_mod_guidance"],
@@ -334,7 +365,9 @@ def compile_plan(config, job):
             pos = ", ".join(part for part in
                             (pos.rstrip(" ,\t\r\n"), values[PROFILE["positive"]].lstrip(" ,\t\r\n")) if part)
         if values[PROFILE["override_negative"]]:
-            neg = values[PROFILE["negative"]]
+            neg = append_positive_slots(values[PROFILE["negative"]], [boost_negative]) if boost_negative else values[PROFILE["negative"]]
+        elif test and boost_negative:
+            neg = append_positive_slots(neg, [boost_negative])
         for card in spec["cards"]:
             key = card["id"] + "/"
             file = values[key + "lora_name"]
@@ -397,11 +430,16 @@ def compile_plan(config, job):
         target[path[-1]] = value
     words = [c["trigger"] for c in active if c["trigger"] and not c["refine"]]
     all_words = [c["trigger"] for c in active if c["trigger"]]
-    if name == "Anima" and slots:
-        if test:
+    if name == "Anima":
+        if slots and test:
             graph["2151:2"]["inputs"]["value"] = append_positive_slots(values["2151:2/value"], slots)
-        else:
+        elif not test and (slots or (boost_negative and not values[PROFILE["override_negative"]])):
             graph["1945"]["inputs"]["advanced_fields"] = json.dumps(fields, ensure_ascii=False)
+        if boost_negative:
+            if values[PROFILE["override_negative"]]:
+                graph["2177:2179"]["inputs"]["value"] = neg
+            elif test:
+                graph["2151:3"]["inputs"]["value"] = neg
     if name == "Anima" and test and values["2177:2180/value"]:
         # A native StringConcatenate node adds the model-positive delimiter.
         graph["2151:2"]["inputs"]["value"] = graph["2151:2"]["inputs"]["value"].rstrip(" ,\t\r\n")

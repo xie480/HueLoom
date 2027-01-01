@@ -38,6 +38,8 @@ let state,
 const animaLibraryKind='anima_library'
 const defaultAnimaLibrarySlot=()=>({kind:animaLibraryKind,name:'提示词库',text:'',enabled:true})
 let animaLibrarySlot=defaultAnimaLibrarySlot(),animaLibraryCollapsed=false
+const defaultCompositionBoost=()=>({enabled:false,positive:'dynamic composition, dynamic angle, perspective, depth of field, dramatic lighting,',negative:'symmetry,'})
+let compositionBoost=defaultCompositionBoost(),compositionBoostCollapsed=true
 let loadedCombo = null
 let comboCategoryFilter = 'all'
 let generating = false, stagingSnapshot = false, queueStageRequest = null
@@ -122,9 +124,9 @@ function normalizeScenes(text) {
 function normalizedPromptInput(el) {
   if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')
     || el.disabled || el.readOnly) return el.value
-  const {param,field,positiveSlot,librarySlot,form:formKey} = el.dataset
+  const {param,field,positiveSlot,librarySlot,compositionPrompt,form:formKey} = el.dataset
   if (formKey === 'scenes') return normalizeScenes(el.value)
-  if (isPromptParam(param) || field !== undefined || positiveSlot !== undefined || librarySlot !== undefined)
+  if (isPromptParam(param) || field !== undefined || positiveSlot !== undefined || librarySlot !== undefined || compositionPrompt !== undefined)
     return withTrailingComma(el.value)
   return el.value
 }
@@ -153,9 +155,9 @@ function normalizedValues(source) {
 function onPositivePaste(event) {
   const el = event.target
   if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')) return
-  const { param, field, positiveSlot, librarySlot } = el.dataset
+  const { param, field, positiveSlot, librarySlot, compositionPrompt } = el.dataset
   const isPositive = ['537/value', '18/text', '2151:2/value', '2177:2178/value'].includes(param)
-    || (field !== undefined && fields?.[field]?.pane === 'positive') || positiveSlot !== undefined || librarySlot !== undefined
+    || (field !== undefined && fields?.[field]?.pane === 'positive') || positiveSlot !== undefined || librarySlot !== undefined || compositionPrompt !== undefined
   if (!isPositive || !event.clipboardData || el.readOnly || el.disabled) return
   const text = event.clipboardData.getData('text/plain')
   const cleaned = stripAtTriggerTags(text, true)
@@ -183,6 +185,7 @@ function saveWorkbench() {
       config: config(),
       positiveSlotCollapsed: [...positiveSlotCollapsed],
       animaLibraryCollapsed,
+      compositionBoostCollapsed,
       form: {...form, scenes:normalizeScenes(form.scenes)},
       topic: topic ? ref(topic) : null,
       combo: loadedCombo ? ref(loadedCombo) : null,
@@ -227,6 +230,10 @@ function configPositiveSlots() {
   return slots
 }
 
+function validCompositionBoost(boost,name) {
+  return boost===undefined||(name==='Anima'&&boost&&typeof boost==='object'&&!Array.isArray(boost)&&
+    typeof boost.enabled==='boolean'&&typeof boost.positive==='string'&&typeof boost.negative==='string')
+}
 function validSeedModes(modes, name) {
   return modes === undefined || (modes && typeof modes === 'object' && !Array.isArray(modes)
     && Object.keys(modes).length === seeds[name].length
@@ -261,7 +268,7 @@ function validDraft(draft, catalog) {
   if (!draft || draft.config?.name !== catalog.name ||
       draft.config.version !== catalog.version ||
       !draft.config.values || typeof draft.config.values !== 'object' ||
-      !validPositiveSlots(draft.config.positive_slots,catalog.name) || !validSeedModes(draft.config.seed_modes,catalog.name)) return false
+      !validPositiveSlots(draft.config.positive_slots,catalog.name) || !validCompositionBoost(draft.config.composition_boost,catalog.name) || !validSeedModes(draft.config.seed_modes,catalog.name)) return false
   const saved = draft.config.values
   const defaults = catalog.values
   if (Object.keys(saved).length !== Object.keys(defaults).length) return false
@@ -608,6 +615,7 @@ async function load(name, config = null, binding = null, restore = !config) {
   }
   if (config && config.version !== next.version)
     throw Error('旧版配置与当前工作流不一致')
+  if (!validCompositionBoost(config?.composition_boost,name)) throw Error('构图强化配置格式无效')
   if (!validPositiveSlots(config?.positive_slots,name)) throw Error('正向提示词槽位格式无效')
   spec = next
   values = structuredClone(config?.values || spec.values)
@@ -616,6 +624,9 @@ async function load(name, config = null, binding = null, restore = !config) {
   animaLibrarySlot=defaultAnimaLibrarySlot()
   if(name==='Anima'&&library)Object.assign(animaLibrarySlot,{text:library.text,enabled:library.enabled})
   animaLibraryCollapsed=name==='Anima'&&restored&&draft.animaLibraryCollapsed===true
+  compositionBoost=defaultCompositionBoost()
+  if(name==='Anima'&&config?.composition_boost)Object.assign(compositionBoost,config.composition_boost)
+  compositionBoostCollapsed=!(name==='Anima'&&restored&&draft.compositionBoostCollapsed===false)
   // 折叠只属于工作台草稿，不改变组合内容或生成快照。
   const savedCollapse = restored && Array.isArray(draft.positiveSlotCollapsed) ? draft.positiveSlotCollapsed : []
   positiveSlotCollapsed = positiveSlots.map((_,i)=>savedCollapse[i] === true)
@@ -645,7 +656,7 @@ function config() {
   const snapshotValues = normalizedValues(values)
   for (const key of seeds[spec.name]) snapshotValues[key] = effectiveSeed(key)
   if (fields.length) snapshotValues[studio] = JSON.stringify(fields.map(f=>({...f,text:withTrailingComma(f.text)})))
-  return { name: spec.name, version: spec.version, values:snapshotValues, seed_modes:{...seedModes}, positive_slots: configPositiveSlots(), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
+  return { name: spec.name, version: spec.version, values:snapshotValues, seed_modes:{...seedModes}, positive_slots: configPositiveSlots(), ...(spec.name==='Anima'?{composition_boost:{enabled:compositionBoost.enabled,positive:withTrailingComma(compositionBoost.positive),negative:withTrailingComma(compositionBoost.negative)}}:{}), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -778,6 +789,30 @@ function clearAnimaLibrary() {
   if(!textarea)return
   textarea.value=''
   textarea.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertText'}))
+}
+
+function compositionBoostMarkup() {
+  const boost=compositionBoost,folded=compositionBoostCollapsed
+  return `<div class="prompt-slot composition-boost-slot" data-enabled="${boost.enabled}">
+    <div class="prompt-slot-head">
+      <button type="button" class="quiet prompt-slot-fold" data-op="toggleCompositionBoost" aria-controls="compositionBoostFields" aria-expanded="${!folded}" aria-label="${folded?'展开':'收起'}构图强化">${folded?'▶':'▼'}</button>
+      <b class="anima-library-name">构图强化</b>
+      <label class="prompt-slot-toggle">启用<input type="checkbox" data-composition-enabled aria-label="启用构图强化" ${boost.enabled?'checked':''}></label>
+    </div>
+    <div id="compositionBoostFields" ${folded?'hidden':''}>
+      <label>正向<textarea data-composition-prompt="positive" aria-label="构图强化正向">${esc(boost.positive)}</textarea></label>
+      <label>负向<textarea data-composition-prompt="negative" aria-label="构图强化负向">${esc(boost.negative)}</textarea></label>
+    </div>
+  </div>`
+}
+function toggleCompositionBoost() {
+  compositionBoostCollapsed=!compositionBoostCollapsed
+  const folded=compositionBoostCollapsed,button=document.querySelector('[data-op="toggleCompositionBoost"]')
+  $('compositionBoostFields').hidden=folded
+  button.setAttribute('aria-expanded',String(!folded))
+  button.setAttribute('aria-label',(folded?'展开':'收起')+'构图强化')
+  button.textContent=folded?'▶':'▼'
+  saveWorkbench()
 }
 
 function positiveSlotsMarkup() {
@@ -1163,6 +1198,7 @@ function desk() {
     ? `${input('2151:1/value', '测试提示词模式')}
     ${values['2151:1/value'] ? input('2151:2/value', '测试正向', true) : main >= 0 ? field(fields[main], main) : '请选择有效 General Tags'}
     ${positiveSlotsPanel()}
+    ${compositionBoostMarkup()}
     ${values['2151:1/value'] ? input('2151:3/value', '测试负向', true) : ''}
     <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f, i) => (f.pane === 'negative' ? field(f, i) : '')).join('')}</details>
     <details><summary>其余 Studio 字段</summary>${fields.map((f, i) => (f.pane === 'positive' && i !== main ? field(f, i) : '')).join('')}</details>`
@@ -2064,6 +2100,7 @@ function render() {
     fields = fields.map(f=>({...f,text:withTrailingComma(f.text)}))
     positiveSlots = positiveSlots.map(slot=>({...slot,text:withTrailingComma(slot.text)}))
     animaLibrarySlot={...animaLibrarySlot,text:withTrailingComma(animaLibrarySlot.text)}
+    compositionBoost={...compositionBoost,positive:withTrailingComma(compositionBoost.positive),negative:withTrailingComma(compositionBoost.negative)}
     form.scenes = normalizeScenes(form.scenes)
   }
   saveWorkbench()
@@ -2468,6 +2505,7 @@ async function action(op, key) {
   if (op === 'animaPicker') return openAnimaPicker()
   if (op === 'toggleAnimaLibrary') return toggleAnimaLibrary()
   if (op === 'clearAnimaLibrary') return clearAnimaLibrary()
+  if (op === 'toggleCompositionBoost') return toggleCompositionBoost()
   if (op === 'togglePositiveSlot') return togglePositiveSlot(Number(key))
   if (op === 'addPositiveSlot') return changePositiveSlots(null)
   if (op === 'removePositiveSlot') return changePositiveSlots(Number(key))
@@ -3013,6 +3051,11 @@ function onInput({ target: el, inputType, isComposing }) {
   if (d.field !== undefined) fields[d.field].text = el.value
   if (d.positiveSlot !== undefined) positiveSlots[Number(d.positiveSlot)].text = el.value
   if (d.librarySlot !== undefined) animaLibrarySlot.text=el.value
+  if (['positive','negative'].includes(d.compositionPrompt)) compositionBoost[d.compositionPrompt]=el.value
+  if (d.compositionEnabled !== undefined) {
+    compositionBoost.enabled=el.checked
+    el.closest('.prompt-slot').dataset.enabled=String(el.checked)
+  }
   if (d.libraryEnabled !== undefined) {
     animaLibrarySlot.enabled=el.checked
     el.closest('.prompt-slot').dataset.enabled=String(el.checked)
@@ -3056,7 +3099,7 @@ function onInput({ target: el, inputType, isComposing }) {
     values['2177:2180/value'] = !!preset.positive.trim()
     render()
   }
-  if (d.param || d.form || d.field !== undefined || d.positiveSlot !== undefined || d.positiveSlotName !== undefined || d.positiveSlotEnabled !== undefined || d.librarySlot !== undefined || d.libraryEnabled !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
+  if (d.param || d.form || d.field !== undefined || d.positiveSlot !== undefined || d.positiveSlotName !== undefined || d.positiveSlotEnabled !== undefined || d.librarySlot !== undefined || d.libraryEnabled !== undefined || d.compositionEnabled !== undefined || d.compositionPrompt !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
 }
 
 // 异步处理期间锁定当前按钮，避免双击重复操作。
