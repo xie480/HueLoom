@@ -236,10 +236,12 @@ textarea.hero {
 .positive-slots {display:grid;gap:8px;margin:10px 0 14px;}
 .positive-slots > button {justify-self:start;}
 .prompt-slot-head {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.prompt-slot-head .prompt-slot-fold {width:27px;min-width:27px;height:27px;padding:0;font-size:16px;line-height:1;}
 .prompt-slot-name {flex:1;min-width:0;width:auto;margin:0;font-weight:600;}
 .prompt-slot-toggle {display:flex;align-items:center;gap:6px;flex:none;margin:0;}
 .prompt-slot-head button {flex:none;}
 .prompt-slot textarea {display:block;}
+.prompt-slot textarea[hidden] {display:none;}
 .prompt-slot[data-enabled='false'] textarea {opacity:.72;}
 input[type='checkbox'] {
   appearance: none;

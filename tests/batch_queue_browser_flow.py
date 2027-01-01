@@ -62,17 +62,42 @@ def test():
                         const key='hueloom-workbench-drafts-v1'
                         const state=JSON.parse(localStorage.getItem(key))
                         state.Anima.config.positive_slots=['legacy draft text']
+                        delete state.Anima.positiveSlotCollapsed
                         localStorage.setItem(key,JSON.stringify(state))
                     }""")
                     page.reload()
                     slots=page.locator('[data-positive-slot]')
                     slot_names=page.locator('[data-positive-slot-name]')
                     slot_enabled=page.locator('[data-positive-slot-enabled]')
+                    folds=page.locator('[data-op=togglePositiveSlot]')
+                    removes=page.locator('[data-op=removePositiveSlot]')
                     expect(slots).to_have_count(1)
+                    expect(slots.nth(0)).to_be_visible()
+                    expect(folds.nth(0)).to_have_attribute('aria-expanded','true')
                     expect(slots.nth(0)).to_have_value("legacy draft text")
                     expect(slot_names.nth(0)).to_have_value("")
                     expect(slot_enabled.nth(0)).to_be_checked()
-                    page.locator('[data-op=removePositiveSlot]').nth(0).click()
+                    # 键盘折叠不会更改原配置；重新打开仍记住折叠。
+                    def draft_config(model):
+                        return page.evaluate("""name =>
+                            JSON.parse(localStorage.getItem('hueloom-workbench-drafts-v1'))[name].config""",model)
+                    old_config=draft_config("Anima")
+                    folds.nth(0).press("Enter")
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(folds.nth(0)).to_have_attribute("aria-expanded","false")
+                    expect(folds.nth(0)).to_have_attribute("aria-controls","positiveSlot0")
+                    expect(folds.nth(0)).to_have_attribute("aria-label","展开正向槽位 1")
+                    expect(slot_enabled.nth(0)).to_be_visible()
+                    expect(slot_names.nth(0)).to_be_visible()
+                    expect(removes.nth(0)).to_be_visible()
+                    assert draft_config("Anima")==old_config
+                    page.reload()
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(0)).to_have_value("legacy draft text")
+                    folds.nth(0).click()
+                    expect(slots.nth(0)).to_be_visible()
+                    expect(folds.nth(0)).to_have_attribute("aria-label","收起正向槽位 1")
+                    removes.nth(0).click()
                     expect(slots).to_have_count(0)
                     primary=page.locator('[data-lora-section="画风 LoRA"]')
                     auxiliary=page.locator('[data-lora-section="画风辅助 LoRA"]')
@@ -102,11 +127,22 @@ def test():
                     slots.nth(4).fill("inactive content")
                     slot_names.nth(4).fill("disabled title")
                     slot_enabled.nth(4).set_checked(False)
-                    page.locator('[data-op=removePositiveSlot]').nth(1).click()
+                    folds.nth(0).click()
+                    folds.nth(3).click()
+                    folds.nth(4).click()
+                    removes.nth(1).click()
                     expect(slots).to_have_count(4)
                     expect(slots.nth(2)).to_have_value("ordered omega")
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(1)).to_be_visible()
+                    expect(slots.nth(2)).to_be_hidden()
+                    expect(slots.nth(3)).to_be_hidden()
                     page.reload()
                     expect(slots).to_have_count(4)
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(1)).to_be_visible()
+                    expect(slots.nth(2)).to_be_hidden()
+                    expect(slots.nth(3)).to_be_hidden()
                     expect(slots.nth(0)).to_have_value("ordered alpha, ")
                     expect(slot_names.nth(0)).to_have_value("alpha title <custom>")
                     expect(slots.nth(0)).to_have_attribute("aria-label","alpha title <custom>")
@@ -119,6 +155,11 @@ def test():
                     page.locator('#modal [data-keyfield=name]').fill("named and toggled test")
                     page.locator('#modal [data-op=save]').click()
                     expect(page.locator('.loaded-combo')).to_contain_text("named and toggled test")
+                    saved_combo=next(r for r in api("state")["records"]
+                                     if r["kind"]=="full" and r["data"]["name"]=="named and toggled test")
+                    saved_record=api("record",{"id":saved_combo["id"],"rev":saved_combo["rev"]})
+                    assert "positiveSlotCollapsed" not in saved_record["data"]["config"]
+                    folds.nth(3).click()
                     slots.nth(3).fill("temporary edit")
                     slot_enabled.nth(3).set_checked(True)
                     page.locator('[data-op=pickCombo]').click()
@@ -126,7 +167,16 @@ def test():
                     expect(slots.nth(3)).to_have_value("inactive content")
                     expect(slot_enabled.nth(3)).not_to_be_checked()
                     expect(slot_names.nth(0)).to_have_value("alpha title <custom>")
-                    page.locator('#positiveSlots').screenshot(path=str(test_root/'positive-slot-controls.png'))
+                    # 载入另一完整组合默认展开，不继承上一个布局的槽位索引。
+                    for i in range(4):
+                        expect(slots.nth(i)).to_be_visible()
+                    before_fold=draft_config("Anima")
+                    folds.nth(0).click()
+                    folds.nth(3).click()
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slot_enabled.nth(0)).to_be_checked()
+                    assert draft_config("Anima")==before_fold
+                    page.locator('#positiveSlots').screenshot(path=str(test_root/'positive-slot-collapse.png'))
                     expect(page.locator('[data-param="2151:2/value"]')).to_have_value("first snapshot positive")
                     page.locator('[data-param="2189/switch"]').set_checked(True)
                     page.locator('[data-overwrite-upscale]').set_checked(True)
@@ -140,8 +190,11 @@ def test():
                     assert "first snapshot positive, ordered alpha, ordered omega" in first_queue["prompts"][0]["positive"]
                     assert all(t not in first_queue["prompts"][0]["positive"] for t in
                                ("remove me","inactive content","alpha title","disabled title"))
+                    folds.nth(0).click()
                     slots.nth(0).fill("changed after snapshot")
                     slot_names.nth(0).fill("changed name")
+                    folds.nth(0).click()
+                    expect(slots.nth(0)).to_be_hidden()
                     slot_enabled.nth(3).set_checked(True)
                     assert api("state")["generation_queue"][0]==first_queue
                     assert first_queue["final_upscale"] is True and first_queue["overwrite_upscale"] is True
@@ -162,6 +215,9 @@ def test():
                     slots.nth(1).fill("krea disabled content")
                     slot_names.nth(1).fill("disabled krea title")
                     slot_enabled.nth(1).set_checked(False)
+                    folds.nth(0).click()
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(1)).to_be_visible()
                     page.locator('[data-form=title]').fill("second frozen")
                     page.locator('[data-form=count]').fill("1")
                     page.locator('[data-op=queueStage]').click()
@@ -171,6 +227,8 @@ def test():
                     expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(2)
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 3 项")
                     expect(slots).to_have_count(2)
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(1)).to_be_visible()
                     expect(slots.nth(0)).to_have_value("krea slot")
                     expect(slot_names.nth(0)).to_have_value("krea title")
                     expect(slots.nth(1)).to_have_value("krea disabled content")
@@ -180,12 +238,17 @@ def test():
                     page.locator('#workflow-menu [role=option]').nth(0).click()
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
                     expect(slots).to_have_count(4)
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(1)).to_be_visible()
+                    expect(slots.nth(3)).to_be_hidden()
                     expect(slots.nth(0)).to_have_value("changed after snapshot")
                     expect(slot_names.nth(0)).to_have_value("changed name")
                     expect(slot_enabled.nth(3)).to_be_checked()
                     page.locator('#workflow + .select-trigger').click()
                     page.locator('#workflow-menu [role=option]').nth(1).click()
                     expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
+                    expect(slots.nth(0)).to_be_hidden()
+                    expect(slots.nth(1)).to_be_visible()
                     expect(slots.nth(0)).to_have_value("krea slot")
                     page.locator('[data-param="537/value"]').fill("unsaved current prompt")
                     page.evaluate("window.scrollTo(0, Math.min(1100,document.documentElement.scrollHeight-innerHeight))")
@@ -206,6 +269,7 @@ def test():
                     with studio.db() as conn:
                         stored=[json.loads(row[0]) for row in conn.execute("select plan from jobs")]
                     for plan in stored:
+                        assert "positiveSlotCollapsed" not in plan["config"]
                         if plan["config"]["name"]=="Anima":
                             assert plan["graph"]["2151:2"]["inputs"]["value"]=="first snapshot positive, ordered alpha, ordered omega"
                             assert plan["config"]["values"]["2151:2/value"]=="first snapshot positive"

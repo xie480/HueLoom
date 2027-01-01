@@ -20,6 +20,7 @@ let state,
   topic,
   fields,
   positiveSlots = [],
+  positiveSlotCollapsed = [],
   selected = 0,
   timer
 let loadedCombo = null
@@ -106,6 +107,7 @@ function saveWorkbench() {
     const saved = readDrafts()
     const snapshot = {
       config: {...config(), values: {...values}},
+      positiveSlotCollapsed: [...positiveSlotCollapsed],
       form: {...form},
       topic: topic ? ref(topic) : null,
       combo: loadedCombo ? ref(loadedCombo) : null,
@@ -456,6 +458,9 @@ async function load(name, config = null, binding = null, restore = !config) {
   spec = next
   values = structuredClone(config?.values || spec.values)
   positiveSlots = normalizePositiveSlots(config?.positive_slots)
+  // 折叠只属于工作台草稿，不改变组合内容或生成快照。
+  const savedCollapse = restored && Array.isArray(draft.positiveSlotCollapsed) ? draft.positiveSlotCollapsed : []
+  positiveSlotCollapsed = positiveSlots.map((_,i)=>savedCollapse[i] === true)
   if (!config) for (const key of seeds[name]) values[key] = null
   overwriteUpscale = name === "Anima" && Boolean(values["2189/switch"]) && restored && config?.overwrite_upscale === true
   fields = values[studio] ? JSON.parse(values[studio]) : []
@@ -513,27 +518,54 @@ function field(f, i) {
 function positiveSlotLabel(slot, i) {
   return slot.name.trim() || '正向槽位 '+(i+1)
 }
+function positiveSlotFoldLabel(i, collapsed) {
+  return (collapsed?'展开':'收起') + '正向槽位 ' + (i+1)
+}
 function positiveSlotsMarkup() {
-  return positiveSlots.map((slot,i) => `<div class="prompt-slot" data-enabled="${slot.enabled}">
-    <div class="prompt-slot-head"><input class="prompt-slot-name" type="text" data-positive-slot-name="${i}" aria-label="槽位 ${i+1} 名称" placeholder="正向槽位 ${i+1}" value="${esc(slot.name)}">
+  return positiveSlots.map((slot,i) => {
+    const collapsed = positiveSlotCollapsed[i]
+    return `<div class="prompt-slot" data-enabled="${slot.enabled}">
+    <div class="prompt-slot-head"><button type="button" class="quiet prompt-slot-fold" data-op="togglePositiveSlot" data-key="${i}" aria-controls="positiveSlot${i}" aria-expanded="${!collapsed}" aria-label="${positiveSlotFoldLabel(i,collapsed)}" title="${positiveSlotFoldLabel(i,collapsed)}">${collapsed?'▸':'▾'}</button><input class="prompt-slot-name" type="text" data-positive-slot-name="${i}" aria-label="槽位 ${i+1} 名称" placeholder="正向槽位 ${i+1}" value="${esc(slot.name)}">
       <label class="prompt-slot-toggle">启用<input type="checkbox" data-positive-slot-enabled="${i}" aria-label="启用槽位 ${i+1}" ${slot.enabled?'checked':''}></label>
       <button type="button" class="quiet" data-op="removePositiveSlot" data-key="${i}" aria-label="移除正向槽位 ${i+1}">移除</button>
-    </div><textarea id="positiveSlot${i}" aria-label="${esc(positiveSlotLabel(slot,i))}" data-positive-slot="${i}">${esc(slot.text)}</textarea></div>`).join('')
+    </div><textarea id="positiveSlot${i}" aria-label="${esc(positiveSlotLabel(slot,i))}" data-positive-slot="${i}" ${collapsed?'hidden':''}>${esc(slot.text)}</textarea></div>`
+  }).join('')
     + btn('addPositiveSlot','＋ 新增正向槽位','','quiet')
 }
 function positiveSlotsPanel() {
   return '<div id="positiveSlots" class="positive-slots">'+positiveSlotsMarkup()+'</div>'
 }
+function togglePositiveSlot(index) {
+  if (!Number.isInteger(index) || index < 0 || index >= positiveSlots.length) return
+  const collapsed = positiveSlotCollapsed[index] = !positiveSlotCollapsed[index]
+  const textarea = $('positiveSlot'+index)
+  const button = $('positiveSlots').querySelector('[data-op="togglePositiveSlot"][data-key="'+index+'"]')
+  textarea.hidden = collapsed
+  button.setAttribute('aria-expanded',String(!collapsed))
+  button.setAttribute('aria-label',positiveSlotFoldLabel(index,collapsed))
+  button.title = positiveSlotFoldLabel(index,collapsed)
+  button.textContent = collapsed?'▸':'▾'
+  saveWorkbench()
+}
 function changePositiveSlots(index) {
-  if (index === null) positiveSlots.push({name:'',text:'',enabled:true})
+  if (index === null) {
+    positiveSlots.push({name:'',text:'',enabled:true})
+    positiveSlotCollapsed.push(false)
+  }
   else {
     if (!Number.isInteger(index) || index < 0 || index >= positiveSlots.length) return
     positiveSlots.splice(index,1)
+    positiveSlotCollapsed.splice(index,1)
   }
   saveWorkbench()
   $('positiveSlots').innerHTML = positiveSlotsMarkup()
   const focusIndex = index === null ? positiveSlots.length - 1 : Math.min(index,positiveSlots.length - 1)
-  if (focusIndex >= 0) $('positiveSlot'+focusIndex).focus({preventScroll:true})
+  if (focusIndex >= 0) {
+    const target = positiveSlotCollapsed[focusIndex]
+      ? $('positiveSlots').querySelector('[data-op="togglePositiveSlot"][data-key="'+focusIndex+'"]')
+      : $('positiveSlot'+focusIndex)
+    target.focus({preventScroll:true})
+  }
   else $('positiveSlots').querySelector('[data-op="addPositiveSlot"]').focus({preventScroll:true})
 }
 
@@ -1873,6 +1905,7 @@ async function action(op, key) {
     return load(spec?.name || 'Anima', null, null, false)
   }
   if (op === 'backup') return note(await api('backup'))
+  if (op === 'togglePositiveSlot') return togglePositiveSlot(Number(key))
   if (op === 'addPositiveSlot') return changePositiveSlots(null)
   if (op === 'removePositiveSlot') return changePositiveSlots(Number(key))
   if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
