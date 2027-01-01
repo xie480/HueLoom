@@ -1370,14 +1370,28 @@ function desk() {
 }
 
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
-async function apply(key, binding = null) {
-  const r = await read(key)
-  if (r.kind === 'full') {
+async function apply(key, binding = null, onlyLora = false) {
+  const original = await read(key)
+  let r=original
+  if (r.kind === 'full' && !onlyLora) {
     await load(r.data.config.name, r.data.config, binding, false, true)
     loadedCombo = r
     render()
     return
   }
+  if(r.kind==='full'){
+    const saved=r.data.config
+    if(saved.name!==spec.name)throw Error('组合与工作流不一致')
+    const layout=layoutKey(spec.name)
+    const catalog=await api('catalog',{name:spec.name,[layout]:saved[layout]||animaEmptyLayout()})
+    if(saved.version!==catalog.version)throw Error('旧版配置与当前工作流不一致')
+    const cards=catalog.cards.map(c=>{
+      const [on,file,w,t]=keys(c)
+      return {id:c.id,file:saved.values[file]??catalog.values[file],strength:saved.values[w]??catalog.values[w],trigger:saved.values[t]||'',enabled:saved.values[on]===true}
+    })
+    r={...original,data:{name:original.data.name,workflow:saved.name,cards,[layout]:saved[layout], [layoutVersionKey(spec.name)]:saved.version}}
+  }
+  if(r.kind!=='lora'&&r.kind!=='full')throw Error('不是有效的 LoRA 组合')
   if (
     (r.data.workflow && r.data.workflow !== spec.name) ||
     (!r.data.workflow && spec.name !== 'Anima')
@@ -1390,7 +1404,14 @@ async function apply(key, binding = null) {
     if (!await HueDialog.confirm('该组合包含当前已移除的 LoRA 节点。是否在当前工作台恢复其保存时的布局？默认布局和其他组合不会被修改。',{title:'恢复历史组合布局',confirmLabel:'恢复并载入'}))return
     targetSpec=historical
   }
-  const next=Object.fromEntries(Object.entries(targetSpec.values).map(([k,v])=>[k,Object.hasOwn(values,k)?values[k]:v]))
+  // 子组合只拥有 LoRA 卡字段；历史布局如同时改变其他参数契约则拒绝，绝不回落为旧默认提示词。
+  const previousKeys=new Set(spec.cards.flatMap(keys))
+  const targetKeys=new Set(targetSpec.cards.flatMap(keys))
+  const currentOther=Object.keys(values).filter(k=>!previousKeys.has(k))
+  const targetOther=Object.keys(targetSpec.values).filter(k=>!targetKeys.has(k))
+  if(currentOther.length!==targetOther.length||targetOther.some(k=>!currentOther.includes(k)))throw Error('历史 LoRA 布局改变了非 LoRA 参数，未载入')
+  const next={...values}
+  for(const k of previousKeys)if(!targetKeys.has(k))delete next[k]
   for (const card of targetSpec.cards) {
     for (const k of keys(card)) next[k] = targetSpec.values[k]
     next[keys(card)[0]] = false
@@ -1409,18 +1430,18 @@ async function apply(key, binding = null) {
     }
     assigned.add(card.id)
     const [on, file, w, t] = keys(card)
-    next[on] = true
+    next[on] = member.enabled!==false
     next[file] = member.file
     next[w] = member.strength
     if (t) next[t] = member.trigger || ''
   }
   spec=targetSpec
   values = next
-  loadedCombo = r
+  loadedCombo = original
   selected = 0
   render()
   if ($('modal').open) $('modal').close()
-  note('已启用 ' + assigned.size + ' 张卡，已清除上一组合')
+  note('已载入 LoRA 搭配 · '+targetSpec.cards.filter(c=>next[keys(c)[0]]).length+' 张已启用')
 }
 
 // 记录当前启用卡片的完整覆盖参数。
@@ -1514,7 +1535,7 @@ function pickCombo() {
   const data = oldestCombos(['full','lora'].flatMap(kind=>latest(kind)))
   sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><div class="bar"><input id="combo-search" placeholder="搜索组合名称、模型或成员">${select('comboPickCategory',comboCategoryOptions(true),'all')}</div><div class="combo-picker grid">${data.map(r => {
     const members = loraMembers(r)
-    return `<article data-combo-category="${esc(r.category_id || '')}" data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · ${esc(comboCategoryLabel(r.category_id))} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
+    return `<article data-combo-category="${esc(r.category_id || '')}" data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · ${esc(comboCategoryLabel(r.category_id))} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${(r.kind==='full'?btn('pickApplyLora','仅载入 LoRA',ref(r))+btn('pickApply','载入完整配置',ref(r),'primary'):btn('pickApply','仅载入 LoRA',ref(r),'primary'))}</article>`
   }).join('') || '<p>尚未保存组合。</p>'}</div>`,true)
 }
 function renameCard(key) {
@@ -2822,7 +2843,7 @@ async function action(op, key, button) {
     return
   }
   if (op === 'pickCombo') return pickCombo()
-  if (op === 'pickApply') { await apply(key); $('modal').close(); return }
+  if (op === 'pickApply' || op==='pickApplyLora') { await apply(key,null,op==='pickApplyLora'); $('modal').close(); return }
 
   if (op==='chooseAnimaModel') {
     const select=$('animaModel')
