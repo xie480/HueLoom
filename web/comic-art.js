@@ -63,6 +63,20 @@ for (const name of bubbles) {
     }),
   )
 }
+// 细长的有机闭合气泡，不依赖随机抖动，尺寸和颜色仍可像普通气泡一样编辑。
+library.push(
+  preset('气泡', '手绘无尾', {
+    text: '等等！',
+    w: 168,
+    h: 350,
+    vertical: true,
+    fill: '#cfe6bd',
+    line: 4,
+    tail: false,
+    tx: -0.26,
+    ty: 0.77,
+  }),
+)
 for (const effect of effects)
   library.push(
     preset('文字', effect, {
@@ -196,7 +210,19 @@ function outline(l) {
     波纹: [14, 0.93],
     贴纸: [12, 0.85],
   }[n]
-  if (spikes) {
+  if (n === '手绘无尾') {
+    // 归一化贝塞尔轮廓：偏斜圆尖、轻微起伏和圆钝底部；缩放后保持同一形状。
+    p.moveTo(-0.23 * a, -0.99 * b)
+    p.bezierCurveTo(0.09 * a, -0.98 * b, 0.54 * a, -0.9 * b, 0.78 * a, -0.67 * b)
+    p.bezierCurveTo(0.97 * a, -0.45 * b, 0.91 * a, -0.27 * b, 0.94 * a, -0.03 * b)
+    p.bezierCurveTo(1.0 * a, 0.25 * b, 0.96 * a, 0.56 * b, 0.72 * a, 0.76 * b)
+    p.bezierCurveTo(0.49 * a, 0.97 * b, 0.05 * a, 1.0 * b, -0.25 * a, 0.94 * b)
+    p.bezierCurveTo(-0.7 * a, 0.86 * b, -0.94 * a, 0.65 * b, -0.94 * a, 0.37 * b)
+    p.bezierCurveTo(-0.95 * a, 0.15 * b, -0.83 * a, -0.06 * b, -0.9 * a, -0.31 * b)
+    p.bezierCurveTo(-0.98 * a, -0.57 * b, -0.87 * a, -0.8 * b, -0.61 * a, -0.91 * b)
+    p.bezierCurveTo(-0.43 * a, -0.99 * b, -0.32 * a, -1.0 * b, -0.23 * a, -0.99 * b)
+    p.closePath()
+  } else if (spikes) {
     const [count, r] = spikes
     for (let i = 0; i < count * 2; i++) {
       const t = (i * Math.PI) / count,

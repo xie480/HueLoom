@@ -199,7 +199,7 @@ def exercise(page, work, second):
             star.getBoundingClientRect().bottom <= canvas.getBoundingClientRect().top
         })"""), group
     print("distinct previews", len(previews), flush=True)
-    assert total == 127
+    assert total == 128
     assert len(previews) >= 100
     el("#search").fill("椭圆")
     expect(el(".tile")).to_have_count(1)
