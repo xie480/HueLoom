@@ -145,7 +145,7 @@ See the [comic editor guide](docs/comic-editor.md).
 
 The publishing page includes a local preview profile for a Douyin nickname and avatar, shown in the simulated feed and detail views. It does not change the actual account or posting draft and is not included in the exported submission package.
 
-Choose final assets, prepare the title, description, tags, asset order, target account, collection, and schedule, then enter the target platform's publishing workflow.
+Choose final assets and optionally edit the title, description, tags, and asset order. Douyin image sets can be prepared locally even with an empty caption; account, schedule, AI disclosure, visibility, and rights acknowledgement are not required for local packaging. The user completes the actual submission on the platform.
 
 | Platform | Publishing method |
 | :--- | :--- |

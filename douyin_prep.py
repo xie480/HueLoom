@@ -35,12 +35,13 @@ class Copy(BaseModel):
     """模板仅包含用户填写的偏好，不继承版权确认和提交结果。"""
 
     model_config = ConfigDict(strict=True, extra="forbid", str_max_length=12000)
-    title: str
-    body: str
-    tags: str
-    account: str
-    declaration: Literal["待核对", "含 AI 生成内容", "不含 AI 生成内容"]
-    visibility: Literal["公开", "朋友可见", "仅自己"]
+    title: str = ""
+    body: str = ""
+    tags: str = ""
+    # Kept for existing API clients and immutable historical versions only.
+    account: str = ""
+    declaration: str = "待核对"
+    visibility: str = ""
 
 
 class CutPlan(BaseModel):
@@ -67,8 +68,8 @@ class Draft(Copy):
     hashes: dict[str, str]
     cover: str
     ratio: str
-    plan: str
-    rights: bool
+    plan: str = ""
+    rights: bool = False
     cuts: CutPlan | None = None
 
 
@@ -162,6 +163,7 @@ def package(data, paths, staging):
         files.append(dict(file=name, id=ident, bytes=size, part=part))
     (work / "文案.txt").write_text(caption(data), encoding="utf-8")
     data.update(folder=str(folder / "图片"), prepared=studio.now(), state="已准备，待人工投稿")
+    data.update(local_preparation_only=True, platform_requirements_confirmed=False)
     (work / "顺序.json").write_text(studio.encode(dict(data, files=files)), encoding="utf-8")
     return work, folder
 
@@ -239,16 +241,15 @@ def run(request):
                 raise ValueError("分切模式仅支持单张原图，不叠加居中裁切")
         if data["ratio"] not in RATIOS:
             raise ValueError("不支持该裁切比例")
-        if data["plan"]:
-            local_time(data["plan"])
+        # Hidden legacy metadata remains historical; local packaging does not
+        # interpret it as rights / disclosure / platform approval.
+        for key in ("account", "plan", "declaration", "visibility", "rights"):
+            if key not in request["fields"] and key in old:
+                data[key] = old[key]
         paths = sources(c, data)
         data.update(name=data["title"].strip() or "未命名图文", state="待准备" if data["plan"] else "草稿")
         if action == "save":
             return studio.save(c, POST, data, *request["version"])
-        if request.get("confirmed") is not True or not data["rights"] or data["declaration"] == "待核对":
-            raise ValueError("请确认版权、AI 声明及未重复投稿")
-        if not data["account"].strip() or not caption(data):
-            raise ValueError("请填写账号别名和文案")
     with ExitStack() as staging:
         try:
             snapshot = data.copy()

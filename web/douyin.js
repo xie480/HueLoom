@@ -1,7 +1,7 @@
 'use strict'
 // 发布管理独立维护编辑态，轮询和预览切换不重建工作台。
 const photoKind = 'douyin_photo'
-const prefKeys = ['title','body','tags','account','declaration','visibility']
+const prefKeys = ['title','body','tags']
 let photoDraft
 let photoFocus
 let photoBusy = false
@@ -40,7 +40,7 @@ async function editPhotoProfile() {
       <div><label for="dy-profile-file">头像</label><input type="file" id="dy-profile-file" accept="image/png,image/jpeg,image/webp">
         <button type="button" id="dy-profile-clear" class="quiet">使用默认头像</button></div>
     </div>
-    <label>抖音昵称 <input id="dy-profile-nickname" maxlength="64" placeholder="未设置时使用账号备注"></label>
+    <label>抖音昵称 <input id="dy-profile-nickname" maxlength="64" placeholder="未设置时使用默认昵称"></label>
     <p id="dy-profile-error" role="alert" hidden></p>
     <div class="dy-profile-actions"><button type="button" data-profile-cancel>取消</button><button type="submit" class="primary">保存</button></div>
   </form>`
@@ -153,7 +153,7 @@ function newPhotoDraft() {
     if (!art || art.status === '已删除') throw Error('所选作品不存在或已删除')
     hashes[id] = art.hash
   }
-  photoDraft = {id:null,rev:0,data:{images, hashes, cover:images[0], ratio:'原图', declaration:'待核对',visibility:'公开'}}
+  photoDraft = {id:null,rev:0,data:{images, hashes, cover:images[0], ratio:'原图'}}
   photoDirty = true
   photoFocus = images[0]
   window.scrollTo(0,0)
@@ -211,7 +211,7 @@ function photoPage() {
   photoDraft ??= structuredClone(posts[0])
   const items = posts.map(r=>`<button data-dy="pick" data-id="${r.id}" aria-pressed="${r.id===photoDraft?.id}">
     <img loading="lazy" alt="" src="/media/art/${encodeURIComponent(r.data.cover)}?thumb=true">
-    <strong>${esc(r.data.name)}</strong><small>${esc(r.data.account||'未设账号')} · ${photoFrames(r.data).images.length} 张</small>
+    <strong>${esc(r.data.name)}</strong><small>${r.data.account?esc(r.data.account)+' · ':''}${photoFrames(r.data).images.length} 张</small>
     <span>${esc(r.data.state)}</span><small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
   $('main').innerHTML = `<div class="bar dy-head"><h1>发布管理</h1>${btn('page','去图库选图','2','quiet')}
     <button data-dy="profile">预览账号</button>
@@ -310,7 +310,6 @@ function editCuts(field) {
       if (photoFocus==='全图') photoFocus=cuts.cover
     }
   }
-  $('dy-rights').checked=false
   photoPreview()
 }
 
@@ -342,16 +341,11 @@ function photoEditor() {
       `<textarea rows="3" id="dy-body">${esc(d.body)}</textarea>`:
       `<input id="dy-${prefKeys[i]}" value="${esc(d[prefKeys[i]])}" placeholder="${i?'#话题':''}">`}</label>
       ${photoTool('copy','复制'+label,prefKeys[i])}</div>`).join('')}
-    <div class="dy-pair"><label>账号别名<input id="dy-account" value="${esc(d.account)}"></label>
-    <label>计划时间<input id="dy-plan" type="datetime-local" value="${esc(d.plan)}"></label>
-    ${photoSelect('declaration','AI 声明',['待核对','含 AI 生成内容','不含 AI 生成内容'],d.declaration)}
-    ${photoSelect('visibility','可见范围',['公开','朋友可见','仅自己'],d.visibility)}</div>
-    <div class="dy-row dy-check"><label class="switch"><input type="checkbox" id="dy-rights">已核对图片与文案版权</label>
-    <small>仅本地准备，需到抖音提交</small></div>
+    <p class="dy-preparation-hint">仅本地准备，须由你在抖音提交。</p>
     ${d.error?`<p role="alert">${esc(d.error)}</p>`:''}
     ${d.folder?`<div class="dy-result"><div class="dy-row"><strong>${esc(d.state)}</strong>
       <button data-dy="open">打开原包与投稿页</button></div>
-      <details><summary>素材包 · ${esc(d.account)} · ${esc(d.prepared.slice(0,16).replace('T',' '))}</summary>
+      <details><summary>素材包 · ${d.account?esc(d.account)+' · ':''}${esc(d.prepared.slice(0,16).replace('T',' '))}</summary>
       <p>${esc(d.folder)}</p>${d.requested?`<small>请求交接于 ${esc(d.requested)}</small>`:''}</details>
       <div class="dy-pair">${photoSelect('state','本人确认',['已提交','审核中','已发布','失败'],d.state)}
       <label>实际时间<input id="dy-actual" type="datetime-local" value="${esc(d.actual)}"></label></div>
@@ -364,7 +358,7 @@ function photoEditor() {
     </div>
     <div class="dy-preview"><div class="dy-row"><h2>观众视角</h2><small>互动数据为示例</small></div>
     ${phoneMarkup()}
-    <details><summary>导出说明</summary>按预览比例生成白底 JPEG，单张限 10 MiB。数量参考分享 SDK。计划时间和可见范围须在抖音核对。</details></div>`
+    <details><summary>导出说明</summary>按预览比例生成白底 JPEG，单张限 10 MiB。数量参考分享 SDK。正式投稿时请在抖音完成所需核对和声明。</details></div>`
 }
 
 // 读取模板字段，保留用户手填的换行与话题。
@@ -459,8 +453,8 @@ function phoneFit() {
 // 更新草稿字段和页码，避免编辑时重取原图或重置展开状态。
 function phoneUpdate() {
   const phone=$('dy-phone')
-  const {title,body,tags,account}=photoPrefs()
-  const name=photoProfile.nickname||account.trim().replace(/^@/,'')||'账号别名'
+  const {title,body,tags}=photoPrefs()
+  const name=photoProfile.nickname||(photoDraft.data.account||'').trim().replace(/^@/,'')||'预览账号'
   phone.querySelector('.dy-author strong').textContent=name
   phone.querySelector('.dy-copy strong').textContent='@'+name
   $('dy-text').textContent=photoCaption({title,body,tags})
@@ -668,22 +662,9 @@ async function photoClick(event) {
       if (selected===5) photoPage()
       return note(warnings.join('、')||'已请求打开，请核对是否已提交',!!warnings.length)
     }
-    const frames=photoFrames()
-    const fields={...prefs,images:d.images,hashes:d.hashes,cover:d.cover,cuts:d.cuts,ratio:d.cuts?'原图':$('dy-ratio').value,
-      rights:$('dy-rights').checked,plan:$('dy-plan').value}
+    const fields={...prefs,images:d.images,hashes:d.hashes,cover:d.cover,cuts:d.cuts,ratio:d.cuts?'原图':$('dy-ratio').value}
     const request={action,version,fields}
-    if (action==='prepare') {
-      if (d.cuts && !$('dy-cut-error').hidden) throw Error($('dy-cut-error').textContent)
-      const prior=state.records.find(r=>[photoKind,'release'].includes(r.kind) &&
-        (r.data.folder||r.data.state==='已发布') && r.data.images?.some(i=>d.images.includes(i)))
-      const warning=prior?`已有相同素材：${prior.data.account} · ${prior.data.state}。请先检查平台作品，避免重复投稿。\n`:''
-      if (!fields.rights || fields.declaration==='待核对') throw Error('请核对版权与 AI 声明')
-      if (!prefs.account.trim() || !photoCaption(prefs)) throw Error('请填写账号别名与文案')
-      request.confirmed=await HueDialog.confirm(warning+
-        `${prefs.account} · ${fields.visibility} · ${fields.declaration}\n${fields.plan||'立即准备'} · ${frames.images.length} 张 · 封面第 ${frames.images.indexOf(frames.cover)+1} 张 · ${d.cuts?d.cuts.images.join(' → ')+' ('+d.cuts.split+'%)':fields.ratio}\n${photoCaption(prefs)}`,
-        {title:'核对投稿内容',confirmLabel:'确认未重复，准备素材'})
-      if (!request.confirmed) return
-    }
+    if (action==='prepare' && d.cuts && !$('dy-cut-error').hidden) throw Error($('dy-cut-error').textContent)
     if (action==='report') {
       Object.assign(request,{state:$('dy-state').value,actual:$('dy-actual').value,link:$('dy-link').value.trim()})
       if (!await HueDialog.confirm(`仅回填已保存的「${d.name}」· ${d.account} 为${request.state}，未保存的编辑将丢失。`)) return
@@ -695,7 +676,7 @@ async function photoClick(event) {
     const warnings=[]
     if (action==='prepare' && !result.error) {
       try {
-        await navigator.clipboard.writeText(result.caption)
+        if(result.caption) await navigator.clipboard.writeText(result.caption)
       } catch {
         warnings.push('复制失败，请手动复制')
       }
@@ -711,7 +692,7 @@ async function photoClick(event) {
     photoDraft=structuredClone(state.records.find(r=>r.id===newVersion[0] && r.rev===newVersion[1]))
     if (selected===5) photoPage()
     photoDirty=false
-    note(result.error||warnings.join('、')||(action==='prepare'?'已准备并复制，尚未上传':'已保存'),!!result.error||!!warnings.length)
+    note(result.error||warnings.join('、')||(action==='prepare'?(result.caption?'已准备并复制，尚未上传':'已准备素材，尚未上传'):'已保存'),!!result.error||!!warnings.length)
   } catch (error) {
     note(error.message,true)
   } finally {

@@ -95,7 +95,7 @@ class PhotoTests(unittest.TestCase):
 
     def test_checks(self):
         """拒绝未确认、重复、超量、错误封面、已删除与过期稿件。"""
-        for changes in (dict(rights=False), dict(declaration="待核对"), dict(images=["one"] * 2),
+        for changes in (dict(images=["one"] * 2),
                         dict(images=["one"] * 36), dict(images=[]), dict(cover="two"),
                         dict(hashes={"one": "wrong"}), dict(ratio="../")):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
@@ -104,6 +104,40 @@ class PhotoTests(unittest.TestCase):
             c.execute("update art set status='已删除'")
         with self.assertRaises(ValueError):
             prep.run(self.request)
+
+    def test_blank_metadata_local_preparation(self):
+        # The API accepts a fresh draft without any caption or removed form fields.
+        fields={k:self.fields[k] for k in ("images","cover","hashes","ratio")}
+        result=prep.run(dict(action="prepare",fields=fields,version=[None,0]))
+        self.assertEqual(result["caption"],"")
+        with studio.db() as c:
+            data=studio.record(c,*result["version"])["data"]
+        self.assertEqual(data["title"],"")
+        self.assertEqual(data["account"],"")
+        self.assertFalse(data["rights"])
+        self.assertFalse(data["platform_requirements_confirmed"])
+        self.assertTrue(data["local_preparation_only"])
+        self.assertEqual(data["visibility"],"")
+        path=Path(data["folder"]).parent
+        self.assertEqual((path / "文案.txt").read_text(encoding="utf-8"),"")
+        self.assertEqual(len(list(Path(data["folder"]).glob("*.jpg"))),1)
+        manifest=json.loads((path / "顺序.json").read_text(encoding="utf-8"))
+        self.assertFalse(manifest["platform_requirements_confirmed"])
+        self.opened.assert_not_called()
+
+    def test_legacy_fields_preserved_without_blocking(self):
+        old_version=prep.run(dict(self.request,action="save"))
+        with studio.db() as c:
+            old=studio.record(c,*old_version)["data"]
+        fields={k:self.fields[k] for k in ("images","cover","hashes","ratio","title","body","tags")}
+        result=prep.run(dict(action="prepare",fields=fields,version=old_version))
+        with studio.db() as c:
+            self.assertEqual(studio.record(c,*old_version)["data"],old)
+            new=studio.record(c,*result["version"])["data"]
+        for key in ("account","declaration","visibility","rights","plan"):
+            self.assertEqual(new[key],old[key])
+        self.assertFalse(new["platform_requirements_confirmed"])
+        self.assertEqual(result["caption"],prep.caption(fields))
 
     def test_missing_changed(self):
         """缺失与外部修改必须记录失败。"""
