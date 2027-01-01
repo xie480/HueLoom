@@ -420,6 +420,8 @@ def command(c, op, data):
         return batch_tools.batch_preview(c,data)
     if op == "batch-hide":
         return batch_tools.hide(c,data)
+    if op == "batch-preset-manage":
+        return batch_tools.manage_preset(c,data)
     if op == "batch-preset-save":
         return batch_tools.save_preset(c,data)
     if op == "batch-preset-generate":

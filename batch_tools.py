@@ -20,6 +20,8 @@ WORKFLOWS=("Anima","Krea2")
 def setup(c):
     c.execute("create table if not exists workbench_hidden_batches(batch text primary key, stamp text not null)")
     c.execute("create table if not exists batch_presets(workflow text primary key, rev integer not null, enabled integer not null, refs text not null)")
+    c.execute("create table if not exists batch_named_presets(id text primary key, workflow text not null, name text not null, rev integer not null, refs text not null)")
+    c.execute("create table if not exists batch_preset_selection(workflow text primary key, queue_id text)")
     c.execute("create table if not exists batch_preset_runs(id text primary key, digest text not null, jobs text not null)")
     c.execute("create table if not exists batch_result_decisions(id text primary key, digest text not null, snapshot text not null, kept text not null, deleted text not null)")
 
@@ -27,7 +29,8 @@ def setup(c):
 def state(c):
     setup(c)
     return dict(hidden_batches=[r[0] for r in c.execute("select batch from workbench_hidden_batches")],
-                batch_presets={name:preset(c,name) for name in WORKFLOWS})
+                batch_presets={name:active_preset(c,name) for name in WORKFLOWS},
+                batch_preset_catalog={name:preset_catalog(c,name) for name in WORKFLOWS})
 
 
 def fingerprint(obj):
@@ -165,6 +168,87 @@ def preset(c,name):
     if name not in WORKFLOWS: raise ValueError("未知工作流")
     row=c.execute("select * from batch_presets where workflow=?",(name,)).fetchone()
     return dict(rev=row["rev"],enabled=bool(row["enabled"]),refs=json.loads(row["refs"])) if row else dict(rev=0,enabled=False,refs=[])
+
+
+def preset_catalog(c, name):
+    if name not in WORKFLOWS:
+        raise ValueError("未知工作流")
+    old=preset(c,name)
+    selection=c.execute("select queue_id from batch_preset_selection where workflow=?",(name,)).fetchone()
+    active=selection[0] if selection is not None else ("legacy" if old["enabled"] else None)
+    items=[]
+    if old["rev"]:
+        items.append(dict(id="legacy",name="原有预定队列",rev=old["rev"],refs=old["refs"]))
+    items.extend(dict(id=row["id"],name=row["name"],rev=row["rev"],refs=json.loads(row["refs"]))
+                 for row in c.execute("select * from batch_named_presets where workflow=? order by rowid",(name,)))
+    if active and not any(x["id"]==active and x["refs"] for x in items):
+        active=None
+    return dict(items=items,active=active)
+
+
+def active_preset(c,name):
+    catalog=preset_catalog(c,name)
+    current=next((x for x in catalog["items"] if x["id"]==catalog["active"]),None)
+    if current is None:
+        old=preset(c,name)
+        return dict(old,enabled=False) if not catalog["items"] or all(x["id"]=="legacy" for x in catalog["items"]) else dict(rev=0,enabled=False,refs=[])
+    if current["id"]=="legacy":
+        return dict(preset(c,name),enabled=True)
+    return dict(current,enabled=True)
+
+
+def manage_preset(c,data):
+    setup(c)
+    name=data.get("workflow")
+    catalog=preset_catalog(c,name)
+    op=data.get("action")
+    key=data.get("id")
+    current=next((x for x in catalog["items"] if x["id"]==key),None)
+    if op=="select" and key is None:
+        c.execute("insert into batch_preset_selection values(?,null) on conflict(workflow) do update set queue_id=null",(name,))
+        return preset_catalog(c,name)
+    if key is not None and (not current or data.get("expected_rev")!=current["rev"]):
+        raise ValueError("预定队列已变化，请刷新")
+    if op=="save":
+        title=data.get("name")
+        refs=data.get("refs")
+        enable=data.get("activate",False)
+        if not isinstance(title,str) or not 1<=len(title.strip())<=80 or not isinstance(refs,list) or len(refs)>queue.MAX_QUEUE_JOBS or type(enable) is not bool or (enable and not refs):
+            raise ValueError("队列名称或条目无效")
+        title=title.strip()
+        if any(x["name"].casefold()==title.casefold() and x["id"]!=key for x in catalog["items"]):
+            raise ValueError("已有同名预定队列")
+        choices=workflow.catalog(name)["presets"] if name=="Anima" and any(isinstance(ref,dict) for ref in refs) else None
+        for ref in refs:
+            validate_preset_entry(c,ref,name,choices)
+        newkey=uuid.uuid4().hex if key in (None,"legacy") else key
+        rev=1 if key in (None,"legacy") else current["rev"]+1
+        if key=="legacy":
+            # Explicit save transfers the legacy configuration to named ownership.
+            c.execute("delete from batch_presets where workflow=?",(name,))
+        c.execute("insert into batch_named_presets values(?,?,?,?,?) on conflict(id) do update set name=excluded.name,rev=excluded.rev,refs=excluded.refs",
+                  (newkey,name,title,rev,studio.encode(refs)))
+        if enable or (catalog["active"]==key and key is not None):
+            selected=newkey if refs else None
+            c.execute("insert into batch_preset_selection values(?,?) on conflict(workflow) do update set queue_id=excluded.queue_id",(name,selected))
+        result=preset_catalog(c,name)
+        return dict(next(x for x in result["items"] if x["id"]==newkey),active=result["active"])
+    if not current:
+        raise ValueError("请选择预定队列")
+    if op=="select":
+        if not current["refs"]:raise ValueError("空队列不能启用")
+        c.execute("insert into batch_preset_selection values(?,?) on conflict(workflow) do update set queue_id=excluded.queue_id",(name,key))
+    elif op=="delete":
+        if data.get("confirmed") is not True:raise ValueError("请确认删除预定队列")
+        if key=="legacy":
+            c.execute("delete from batch_presets where workflow=?",(name,))
+        else:
+            c.execute("delete from batch_named_presets where id=? and workflow=?",(key,name))
+        if catalog["active"]==key:
+            c.execute("insert into batch_preset_selection values(?,null) on conflict(workflow) do update set queue_id=null",(name,))
+    else:
+        raise ValueError("未知操作")
+    return preset_catalog(c,name)
 
 
 def combo(c,ref,name):
@@ -355,8 +439,9 @@ def generate_preset(c,data,freeze,inventory):
     base=payload["config"]
     base.pop("seed_modes_resolved",None)
     name=base["name"]
-    current=preset(c,name)
-    if not current["enabled"] or current["rev"]!=data.get("rev"):
+    current=active_preset(c,name)
+    catalog=preset_catalog(c,name)
+    if not current["enabled"] or current["rev"]!=data.get("rev") or (catalog["active"]!="legacy" and data.get("queue_id")!=catalog["active"]) or ("queue_id" in data and data["queue_id"]!=catalog["active"]):
         raise ValueError("预定批次已变化，请刷新后生成")
     if queue.drafts(c): raise ValueError("已有待生成快照，请先处理或关闭预定批次")
     refs=current["refs"]

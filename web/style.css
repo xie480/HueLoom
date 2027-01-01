@@ -1317,19 +1317,34 @@ button[aria-busy="true"]::after {
 }
 
 /* 预定批次专页沿用工作台的卡片与表单样式。 */
-.preset-workspace { display:grid;grid-template-columns:minmax(240px,340px) minmax(0,1fr);gap:18px;align-items:start }
-.preset-add { padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--surface);position:sticky;top:70px }
-.preset-add label { display:block;margin:10px 0 }
-.preset-entry { padding:14px;display:grid;gap:8px;margin:0 0 10px;min-width:0 }
-.preset-entry-head { display:flex;justify-content:space-between;align-items:start;gap:12px;flex-wrap:wrap }
-.preset-entry-head > div:first-child { min-width:0;overflow-wrap:anywhere }
+.preset-list {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,360px),1fr));gap:16px}
+.preset-list-card,.preset-editor {padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--surface);min-width:0}
+.preset-list-summary {display:flex;align-items:baseline;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.preset-list-summary h2 {overflow-wrap:anywhere;margin:0}
+.preset-list-preview {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0}
+.preset-list-member {min-width:0;display:grid;gap:4px;text-align:center}
+.preset-list-member small {overflow-wrap:anywhere}
+.preset-list-member img,.preset-list-member .preset-no-preview {aspect-ratio:1;width:100%;object-fit:contain}
+.preset-name {flex:1;max-width:480px;min-width:180px}
+.preset-entry {padding:14px;display:grid;gap:8px;margin:0 0 10px;min-width:0}
+.preset-entry-head {display:flex;justify-content:space-between;align-items:start;gap:12px;flex-wrap:wrap}
+.preset-entry-title {display:flex;align-items:center;gap:12px;min-width:0;overflow-wrap:anywhere}
+.preset-entry-preview {width:68px;flex:0 0 68px;aspect-ratio:1}
+.preset-entry-preview img,.preset-entry-preview .preset-no-preview {width:100%;height:100%;object-fit:contain}
 .preset-entry-head h3 { margin:3px 0 0 }
 .preset-file { overflow-wrap:anywhere }
-.preset-workspace .switch { width:auto;white-space:nowrap;flex:0 0 auto;gap:8px }
-.preset-workspace .switch input { flex:0 0 auto }
 .preset-lora-fields { display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px }
-@media(max-width:730px) {
-  .preset-workspace {grid-template-columns:minmax(0,1fr)}
-  .preset-add {position:static}
+.preset-pick-grid {display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px;max-height:54vh;overflow:auto;padding:4px}
+.preset-pick-card {display:grid;position:relative;gap:6px;padding:8px;min-width:0;align-content:start;border:1px solid var(--line);border-radius:8px}
+.preset-pick-card:has(input:checked) {border-color:var(--accent);background:#aa30200b}
+.preset-pick-card label {position:absolute;top:10px;right:10px;padding:3px;background:var(--surface);border-radius:5px;z-index:1}
+.preset-pick-card input {width:19px;height:19px;display:block;margin:0}
+.preset-pick-card img,.preset-pick-card .preset-no-preview {width:100%;aspect-ratio:4/5;object-fit:contain;border-radius:5px}
+.preset-no-preview {display:grid;place-items:center;background:var(--paper);color:var(--muted);font-size:12px;border:1px dashed var(--line);text-align:center}
+.preset-pick-card strong,.preset-pick-card small {overflow-wrap:anywhere}
+.preset-pick-tabs {margin-bottom:10px;flex-wrap:wrap}
+@media(max-width:650px){
   .preset-lora-fields {grid-template-columns:minmax(0,1fr)}
+  .preset-list-preview {grid-template-columns:repeat(2,minmax(0,1fr))}
+  .preset-pick-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
 }

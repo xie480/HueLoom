@@ -85,6 +85,33 @@ class BatchToolsTests(unittest.TestCase):
             self.assertEqual(self.call("state")["batch_presets"][name],preset)
             self.call("batch-preset-save",dict(workflow=name,expected_rev=0,enabled=False,refs=[]),400)
             self.call("batch-preset-save",dict(workflow=name,expected_rev=1,enabled=False,refs=[a,b]))
+    def test_named_queues_legacy_list_and_selected_version_isolation(self):
+        a,b=self.combos("Anima")
+        legacy=self.call("batch-preset-save",dict(workflow="Anima",expected_rev=0,enabled=True,refs=[a]))
+        data=dict(workflow="Anima",action="save",id=None,name="A",refs=[b])
+        one=self.call("batch-preset-manage",data)
+        two=self.call("batch-preset-manage",dict(data,name="B",refs=[a,b]))
+        self.call("batch-preset-manage",dict(data,name="a"),400)
+        self.assertEqual(self.call("state")["batch_presets"]["Anima"],legacy)
+        cat=self.call("state")["batch_preset_catalog"]["Anima"]
+        self.assertEqual([x["id"] for x in cat["items"]],["legacy",one["id"],two["id"]])
+        self.assertEqual(cat["active"],"legacy")
+        self.call("batch-preset-manage",dict(workflow="Krea2",action="select",id=one["id"],expected_rev=1),400)
+        self.call("batch-preset-manage",dict(workflow="Anima",action="select",id=one["id"],expected_rev=1))
+        req=dict(request_id=uuid.uuid4().hex,rev=1,queue_id=two["id"],confirmed=True,payload=dict(config=self.config(),count=1,scenes=[]))
+        self.call("batch-preset-generate",req,400)
+        req["queue_id"]=one["id"]
+        generated=self.call("batch-preset-generate",req)
+        self.assertEqual(self.call("job",dict(id=generated[0]["id"]))["preset_combo"]["id"],b[0])
+        self.call("batch-preset-manage",dict(data,id=one["id"],expected_rev=0),400)
+        self.call("batch-preset-manage",dict(workflow="Anima",action="delete",id=one["id"],expected_rev=1),400)
+        self.call("batch-preset-manage",dict(workflow="Anima",action="delete",id=one["id"],expected_rev=1,confirmed=True))
+        cat=self.call("state")["batch_preset_catalog"]["Anima"]
+        self.assertEqual(cat["active"],None)
+        self.assertEqual([x["id"] for x in cat["items"]],["legacy",two["id"]])
+        self.assertEqual(len(self.call("state")["jobs"]),1)
+        self.assertEqual(self.call("state")["batch_preset_catalog"]["Krea2"],dict(items=[],active=None))
+
     def test_missing_and_incompatible_preset_and_existing_drafts(self):
         a,b=self.combos("Anima")
         k,_=self.combos("Krea2")

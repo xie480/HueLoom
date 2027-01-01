@@ -62,41 +62,39 @@ def test():
                     before=api("state")["batch_presets"]["Anima"]
                     assert before["refs"]==[combos[0]]
                     page.locator('[data-op="batchPreset"]').click()
-                    expect(page.locator("#main h1")).to_have_text("预定批次")
-                    expect(page.locator("#modal")).not_to_be_visible()
+                    expect(page.locator("#main h1")).to_have_text("预定队列")
+                    expect(page.locator(".preset-list-card")).to_have_count(1)
+                    page.locator('[data-op="presetEdit"][data-key="legacy"]').click()
                     rows=page.locator("#presetRows article")
                     expect(rows).to_have_count(1)
-                    expect(rows.nth(0).locator("[data-preset-model]")).to_have_value(turbo)
+                    expect(rows.nth(0).locator("#preset-model-0")).to_have_value(turbo)
                     assert api("state")["batch_presets"]["Anima"]==before
-                    # Add a single LoRA: defaults to Turbo and independently editable weight/trigger.
-                    page.locator("#presetKind").select_option("lora")
-                    expect(page.locator("#presetAddModel")).to_have_value(turbo)
-                    options=page.locator("#presetLoraChoose option").evaluate_all("nodes=>nodes.map(n=>JSON.parse(n.value))")
-                    index=next(i for i,r in enumerate(options) if r["file"]!=file)
-                    page.locator("#presetLoraChoose").select_option(index=index)
-                    page.locator('[data-op="presetAdd"]').click()
-                    expect(rows).to_have_count(2)
+                    page.locator('[data-op="presetList"]').click()
+                    page.locator('[data-op="presetNew"]').click()
+                    page.locator("#presetName").fill("混合测试")
+                    page.locator('[data-op="presetPick"]').click()
+                    page.locator('.preset-pick-card').filter(has_text="测试组合甲").locator("input").check()
+                    page.locator('[data-op="presetPickKind"][data-key="lora"]').click()
+                    page.locator('.preset-pick-card').filter(has_not_text=file).first.locator("input").check()
+                    page.locator('[data-op="presetPickKind"][data-key="checkpoint"]').click()
+                    for model in others:
+                        page.locator('.preset-pick-card').filter(has_text=model).locator("input").check()
+                    expect(page.locator('#presetPickCount')).to_have_text("已选择 4 项")
+                    page.screenshot(path=str(base/"named-preset-picker-desktop.png"),animations="disabled")
+                    page.set_viewport_size({"width":390,"height":844})
+                    page.screenshot(path=str(base/"named-preset-picker-mobile.png"),animations="disabled")
+                    page.set_viewport_size({"width":1440,"height":950})
+                    page.locator('[data-op="presetPickConfirm"]').click()
+                    expect(rows).to_have_count(4)
                     rows.nth(1).locator("[data-preset-strength]").fill("0.42")
                     rows.nth(1).locator("[data-preset-trigger]").fill("single_test_trigger")
-                    # Checkpoint-only entries have no inherited LoRA.
-                    page.locator("#presetKind").select_option("checkpoint")
-                    for model in others:
-                        page.locator("#presetAddModel").select_option(model)
-                        page.locator('[data-op="presetAdd"]').click()
-                    expect(rows).to_have_count(4)
                     expect(rows.nth(2)).to_contain_text("不加载 LoRA")
                     expect(rows.nth(3)).to_contain_text("不加载 LoRA")
                     page.locator('[data-op="presetUp"][data-key="2"]').click()
                     expect(rows.nth(1)).to_contain_text(others[0])
-                    rows.nth(2).locator("[data-preset-model]").select_option(others[1])
-                    page.locator('[data-op="presetRemove"][data-key="3"]').click()
-                    expect(rows).to_have_count(3)
-                    page.locator("#presetAddModel").select_option(others[1])
-                    page.locator('[data-op="presetAdd"]').click()
-                    expect(rows).to_have_count(4)
-                    page.locator("#presetEnabled").check()
-                    # Navigation cancellation retains the draft.
-                    page.locator('#main [data-op="page"][data-key="0"]').click()
+                    page.locator('[aria-controls="preset-model-2-menu"]').click()
+                    page.locator('#preset-model-2-menu').get_by_role("option",name=others[1],exact=True).click()
+                    page.locator('#nav [data-op="page"][data-key="0"]').click()
                     expect(page.locator("#hue-dialog")).to_be_visible()
                     page.locator("#hue-dialog-cancel").click()
                     expect(rows).to_have_count(4)
@@ -106,12 +104,16 @@ def test():
                     assert page.locator("#main").evaluate("e=>e.scrollWidth<=innerWidth")
                     page.set_viewport_size({"width":1440,"height":950})
                     page.locator('[data-op="presetSave"]').click()
-                    expect(page.locator("[data-op=presetSave]")).to_be_enabled()
-                    expect(page.locator("#toast")).to_contain_text("已保存预定批次")
+                    expect(page.locator(".preset-list-card")).to_have_count(2)
+                    expect(page.locator("#toast")).to_contain_text("已保存预定队列")
+                    named=page.locator(".preset-list-card").filter(has_text="混合测试")
+                    named.locator('[data-op="presetSelect"]').click()
+                    expect(named).to_contain_text("当前启用")
                     saved=api("state")["batch_presets"]["Anima"]
                     assert [r["kind"] for r in saved["refs"]]==["combo","checkpoint","lora","checkpoint"]
                     assert [r["model"] for r in saved["refs"]]==[turbo,others[0],others[1],others[1]]
                     assert saved["refs"][2]["strength"]==.42 and saved["refs"][2]["trigger"]=="single_test_trigger"
+                    assert api("state")["batch_preset_catalog"]["Anima"]["items"][0]["refs"]==before["refs"]
                     page.locator('#main [data-op="page"][data-key="0"]').click()
                     page.reload()
                     expect(page.locator('[data-op="generate"]')).to_contain_text("预定批次")
@@ -123,9 +125,10 @@ def test():
                     page.locator('[data-param="2151:2/value"]').fill("shared_creation_baseline")
                     # Re-open the new page from nav, confirm persisted order, return.
                     page.locator('#nav [data-op=page][data-key="6"]').click()
+                    page.locator(".preset-list-card").filter(has_text="混合测试").locator('[data-op="presetEdit"]').click()
                     expect(rows).to_have_count(4)
                     expect(rows.nth(2).locator("[data-preset-strength]")).to_have_value("0.42")
-                    page.locator('#main [data-op=page][data-key="0"]').click()
+                    page.locator('#nav [data-op=page][data-key="0"]').click()
                     page.locator('[data-op=generate]').click()
                     expect(page.locator("#hue-dialog")).to_be_visible()
                     page.locator("#hue-dialog-confirm").click()
@@ -149,11 +152,11 @@ def test():
                         assert not any(cfg[c["id"]+"/trigger_words"] for c in spec["cards"])
                     expect(page.locator('[data-param="'+unrelated["id"]+'/enabled"]')).to_be_checked()
                     # Reject an incompatible/missing checkpoint without existing mutation.
-                    res=requests.post(addr+"/api/batch-preset-save",json={"workflow":"Anima","expected_rev":saved["rev"],"enabled":True,"refs":[{"kind":"checkpoint","model":"missing-checkpoint"}]},headers={"X-HueLoom":"local"},timeout=10)
+                    res=requests.post(addr+"/api/batch-preset-manage",json={"workflow":"Anima","action":"save","id":saved["id"],"name":saved["name"],"expected_rev":saved["rev"],"refs":[{"kind":"checkpoint","model":"missing-checkpoint"}]},headers={"X-HueLoom":"local"},timeout=10)
                     assert res.status_code==400
                     assert api("state")["batch_presets"]["Anima"]==saved
                     incompatible=dict(saved["refs"][2],file="fixture/turbo.safetensors",model=others[0])
-                    res=requests.post(addr+"/api/batch-preset-save",json={"workflow":"Anima","expected_rev":saved["rev"],"enabled":True,"refs":[incompatible]},headers={"X-HueLoom":"local"},timeout=10)
+                    res=requests.post(addr+"/api/batch-preset-manage",json={"workflow":"Anima","action":"save","id":saved["id"],"name":saved["name"],"expected_rev":saved["rev"],"refs":[incompatible]},headers={"X-HueLoom":"local"},timeout=10)
                     assert res.status_code==400 and "Turbo" in res.json()["error"]
                     # Missing later single-LoRA file rolls the entire mixed generation back.
                     missing=saved["refs"][2]["file"]
@@ -161,7 +164,7 @@ def test():
                     with studio.db() as c:
                         old_counts=(c.execute("select count(*) from jobs").fetchone()[0],c.execute("select count(*) from generation_snapshots").fetchone()[0])
                     payload=page.evaluate("currentGenerationPayload()")
-                    rejected=requests.post(addr+"/api/batch-preset-generate",json={"rev":saved["rev"],"payload":payload,"confirmed":True,"request_id":uuid.uuid4().hex},headers={"X-HueLoom":"local"},timeout=15)
+                    rejected=requests.post(addr+"/api/batch-preset-generate",json={"rev":saved["rev"],"queue_id":saved["id"],"payload":payload,"confirmed":True,"request_id":uuid.uuid4().hex},headers={"X-HueLoom":"local"},timeout=15)
                     assert rejected.status_code==400,rejected.text
                     with studio.db() as c:
                         assert old_counts==(c.execute("select count(*) from jobs").fetchone()[0],c.execute("select count(*) from generation_snapshots").fetchone()[0])
@@ -170,23 +173,25 @@ def test():
                     page.locator("#workflow-menu [role=option]").nth(1).click()
                     expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
                     page.locator('[data-op=batchPreset]').click()
-                    expect(page.locator("#presetKind option")).to_have_count(2)
-                    page.locator("#presetKind").select_option("lora")
-                    page.locator("#presetLoraChoose").select_option(index=0)
-                    page.locator('[data-op=presetAdd]').click()
+                    expect(page.locator(".preset-list-card")).to_have_count(0)
+                    page.locator('[data-op="presetNew"]').click()
+                    page.locator("#presetName").fill("Krea 测试")
+                    page.locator('[data-op="presetPick"]').click()
+                    expect(page.locator(".preset-pick-tabs button")).to_have_count(2)
+                    page.locator('[data-op="presetPickKind"][data-key="lora"]').click()
+                    page.locator('.preset-pick-card input').first.check()
+                    page.locator('[data-op="presetPickConfirm"]').click()
                     expect(rows).to_have_count(1)
+                    rows.nth(0).locator("[data-preset-strength]").fill("0.55")
+                    rows.nth(0).locator("[data-preset-trigger]").fill("krea_isolated")
                     page.locator('[data-op=presetSave]').click()
-                    expect(page.locator("[data-op=presetSave]")).to_be_enabled()
-                    expect(page.locator("#toast")).to_contain_text("已保存预定批次")
+                    expect(page.locator(".preset-list-card")).to_have_count(1)
+                    page.locator('[data-op="presetSelect"]').click()
+                    expect(page.locator(".preset-list-card")).to_contain_text("当前启用")
                     states=api("state")["batch_presets"]
                     assert states["Anima"]==saved
                     assert states["Krea2"]["refs"][0]["kind"]=="lora" and states["Krea2"]["refs"][0]["model"] is None
                     inventory.append(states["Krea2"]["refs"][0]["file"])
-                    rows.nth(0).locator("[data-preset-strength]").fill("0.55")
-                    rows.nth(0).locator("[data-preset-trigger]").fill("krea_isolated")
-                    page.locator("#presetEnabled").check()
-                    page.locator('[data-op=presetSave]').click()
-                    expect(page.locator('[data-op=presetSave]')).to_be_enabled()
                     page.locator('#main [data-op=page][data-key="0"]').click()
                     page.locator('[data-op=generate]').click();page.locator("#hue-dialog-confirm").click()
                     expect(page.locator("#workspaceProgress")).to_contain_text("1 项任务")

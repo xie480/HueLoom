@@ -1672,23 +1672,30 @@ function presetName(ref) {
   const r=state.records.find(r=>r.id===ref[0] && r.rev===ref[1])
   return r ? r.data.name+' · v'+r.rev : '组合不存在 · '+ref[0].slice(0,8)+'@'+ref[1]
 }
-function presetRevision(d) {return JSON.stringify([d.enabled,d.refs])}
+function presetCatalog() { return state?.batch_preset_catalog?.[spec?.name] || {items:[],active:null} }
+function presetRevision(d) {return JSON.stringify([d.name,d.refs])}
 function presetDirty() {return presetEditing&&presetRevision(presetEditing)!==presetEditing.baseline}
 async function leavePresetPage() {
-  if(presetSaving){note('正在保存预定批次，请稍候');return false}
+  if(presetSaving){note('正在保存预定队列，请稍候');return false}
   if(!presetDirty())return true
-  return HueDialog.confirm('预定批次还有未保存的修改，确定放弃吗？',{title:'放弃修改',confirmLabel:'放弃',danger:true})
+  return HueDialog.confirm('预定队列还有未保存的修改，确定放弃吗？',{title:'放弃修改',confirmLabel:'放弃',danger:true})
 }
 function showBatchPreset() {
   if(!spec)return note('请先加载工作流',true)
-  if(selected===6&&presetEditing)return
-  const saved=selectedPreset()
-  presetEditing={workflow:spec.name,rev:saved.rev,enabled:saved.enabled,
-    refs:saved.refs.map(ref=>Array.isArray(ref)?{kind:'combo',ref:[...ref],model:defaultPresetModel()}:structuredClone(ref)),kind:'combo',model:defaultPresetModel()}
-  presetEditing.baseline=presetRevision(presetEditing)
+  if(selected===6)return
+  presetEditing=null
   selected=6
   window.scrollTo(0,0)
   render()
+}
+function editPreset(id) {
+  const saved=id?presetCatalog().items.find(x=>x.id===id):null
+  if(id&&!saved)throw Error('预定队列已变化，请刷新')
+  presetEditing={id:saved?.id||null, workflow:spec.name,rev:saved?.rev||0,name:saved?.name||'',
+    refs:(saved?.refs||[]).map(ref=>Array.isArray(ref)?{kind:'combo',ref:[...ref],model:defaultPresetModel()}:structuredClone(ref))}
+  presetEditing.baseline=presetRevision(presetEditing)
+  redrawBatchPreset()
+  window.scrollTo(0,0)
 }
 function presetLoraChoices() {
   const cards=visibleCards(),choices=cards.map(c=>{
@@ -1701,32 +1708,69 @@ function presetLoraChoices() {
     choices.push({id:carrier.id,file,strength:1,trigger:'',label:file})
   return choices
 }
-function presetModelSelect(attr,value) {
+function presetModelSelect(index,value) {
   if(spec.name!=='Anima')return '<small>当前 Krea2 模型</small>'
-  return '<select '+attr+' aria-label="Checkpoint">'+spec.presets.map(p=>'<option value="'+esc(p.model)+'" '+(p.model===value?'selected':'')+'>'+esc(p.model)+'</option>').join('')+'</select>'
+  return select('preset-model-'+index,spec.presets.map(p=>[p.model,p.model]),value)
+}
+function presetKindName(kind) { return {combo:'LoRA 组合',lora:'单 LoRA',checkpoint:'Checkpoint'}[kind]||'LoRA 组合' }
+function presetPreview(item) {
+  const entry=Array.isArray(item)?{kind:'combo',ref:item}:item
+  let files=[],kind='',label=''
+  if(entry.kind==='combo'){
+    const record=state.records.find(r=>r.id===entry.ref[0]&&r.rev===entry.ref[1])
+    if(record){
+      files=record.refs||[];kind='anima_combo_examples';label='组合参考图'
+      if(!files.length&&!record.refs_custom){
+        files=(record.data.cards||record.preview_cards||[]).flatMap(m=>{const c=spec.cards.find(c=>c.id===m.id);return c?refsFor(c,m.file)||[]:[]})
+        kind='anima_cards';label='成员参考图'
+      }
+    }
+  }else if(entry.kind==='lora'){
+    const c=spec.cards.find(c=>c.id===entry.id)
+    files=c?refsFor(c,entry.file)||[]:[];kind='anima_cards';label='LoRA 参考图'
+  }else if(entry.kind==='checkpoint'){
+    files=spec.presets.find(p=>p.model===entry.model)?.refs||[];kind='anima_checkpoint_examples';label='模型参考图'
+  }
+  return files.length?'<img loading="lazy" decoding="async" src="/media/'+kind+'/'+encodeURIComponent(files[0])+'?thumb=true" alt="'+label+'" title="'+label+'">':'<span class="preset-no-preview">暂无预览</span>'
 }
 function renderBatchPreset() {
-  const d=presetEditing
-  if(!d)return ''
-  const records=oldestCombos([...latest('full'),...latest('lora')].filter(r=>(r.data.workflow || 'Anima')===d.workflow && !r.data.archived && !r.data.deleted))
-  const loras=presetLoraChoices(), kinds=[['combo','LoRA 组合'],['lora','单 LoRA'],...(spec.name==='Anima'?[['checkpoint','Checkpoint']]:[])]
+  const d=presetEditing,cat=presetCatalog()
+  if(!d){
+    return '<div class="bar"><h1>预定队列</h1><small>'+esc(spec.name)+'</small>'+btn('page','返回工作台','0')+btn('presetNew','新增预定队列','','primary')+'</div>'+
+      '<div class="preset-list">'+(cat.items.map(x=>'<article class="preset-list-card"><div class="preset-list-summary"><h2>'+esc(x.name)+'</h2><small>'+x.refs.length+' 项'+(x.id===cat.active?' · 当前启用':'')+'</small></div>'+
+        '<div class="preset-list-preview">'+x.refs.slice(0,4).map((r,i)=>'<div class="preset-list-member">'+presetPreview(r)+'<small>'+String(i+1)+'. '+esc(presetName(r))+'</small></div>').join('')+'</div>'+
+        '<div class="bar">'+btn('presetEdit','查看 / 编辑',x.id)+
+        (x.id===cat.active?btn('presetDisable','取消启用',x.id,'quiet'):x.refs.length?btn('presetSelect','启用',x.id,'primary'):'')+btn('presetDelete','删除',x.id,'quiet')+'</div></article>').join('')||'<p class="sub">暂无预定队列</p>')+'</div>'
+  }
   const rows=d.refs.map((r,i)=>{
-    const type=kinds.find(x=>x[0]===r.kind)?.[1]||r.kind
-    return '<article class="preset-entry"><div class="preset-entry-head"><div><small>'+esc(type)+' · '+(i+1)+'</small><h3>'+esc(presetName(r))+'</h3></div><div class="bar">'+
+    return '<article class="preset-entry"><div class="preset-entry-head"><div class="preset-entry-title"><div class="preset-entry-preview">'+presetPreview(r)+'</div><div><small>'+esc(presetKindName(r.kind))+' · '+(i+1)+'</small><h3>'+esc(presetName(r))+'</h3></div></div><div class="bar">'+
       (i?btn('presetUp','↑ 上移',String(i),'quiet'):'')+(i+1<d.refs.length?btn('presetDown','↓ 下移',String(i),'quiet'):'')+
       btn('presetRemove','移除',String(i),'quiet')+'</div></div>'+
-      '<label>模型'+presetModelSelect('data-preset-model="'+i+'"',r.model)+'</label>'+
+      '<label>模型'+presetModelSelect(i,r.model)+'</label>'+
       (r.kind==='lora'?'<small class="preset-file">'+esc(r.file)+'</small><div class="preset-lora-fields"><label>权重<input type="number" step="0.05" data-preset-strength="'+i+'" value="'+esc(r.strength)+'"></label><label>触发词<input data-preset-trigger="'+i+'" value="'+esc(r.trigger)+'"></label></div>':'')+
       (r.kind==='checkpoint'?'<small>不加载 LoRA</small>':'')+'</article>'
   }).join('')
-  const addField=d.kind==='combo'?'<label>选择组合<select id="presetChoose" aria-label="选择组合">'+records.map(r=>'<option value="'+esc(ref(r))+'">'+esc(r.data.name+' · '+names[r.kind]+' · v'+r.rev)+'</option>').join('')+'</select></label>':
-    d.kind==='lora'?'<label>选择 LoRA<select id="presetLoraChoose" aria-label="选择 LoRA">'+loras.map(r=>'<option value="'+esc(JSON.stringify(r))+'">'+esc(r.label+' · '+r.file)+'</option>').join('')+'</select></label>':'<p class="sub">仅加载所选模型，不加载任何 LoRA。</p>'
-  return '<div class="bar"><h1>预定批次</h1><small>'+esc(d.workflow)+'</small>'+btn('page','返回工作台','0')+
-    btn('presetSave','保存预定批次','','primary')+'</div><div class="preset-workspace"><section class="preset-add"><h2>新增条目</h2><label>类型<select id="presetKind">'+kinds.map(([value,label])=>'<option value="'+value+'" '+(d.kind===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+addField+
-    '<label>模型'+presetModelSelect('id="presetAddModel"',d.model)+'</label>'+
-    (d.kind==='checkpoint'||d.kind==='combo'&&records.length||d.kind==='lora'&&loras.length?btn('presetAdd','添加到队列','','primary'):'')+
-    '<p class="sub">按保存顺序生成；每项独立使用对应模型及 LoRA，其他创作内容沿用当前工作台。</p></section>'+
-    '<section><div class="bar"><h2>队列 · '+d.refs.length+' 项</h2><label class="switch"><span>启用预定批次</span><input type="checkbox" id="presetEnabled" '+(d.enabled?'checked':'')+'></label></div><div id="presetRows">'+(rows||'<p class="sub">尚未添加条目</p>')+'</div></section></div>'
+  return '<div class="bar"><h1>预定队列</h1>'+btn('presetList','返回列表')+btn('presetSave','保存队列','','primary')+'</div><section class="preset-editor">'+
+    '<div class="bar"><label class="preset-name">队列名称<input id="presetName" maxlength="80" value="'+esc(d.name)+'" placeholder="输入队列名称"></label>'+btn('presetPick','＋ 添加条目','','primary')+'</div>'+
+    '<h2>队列 · '+d.refs.length+' 项</h2><div id="presetRows">'+(rows||'<p class="sub">尚未添加条目</p>')+'</div></section>'
+}
+let presetPicker=null
+function presetPickerOptions(kind){
+  if(kind==='combo')return oldestCombos([...latest('full'),...latest('lora')].filter(r=>(r.data.workflow||'Anima')===spec.name&&!r.data.archived&&!r.data.deleted))
+    .map(r=>({kind:'combo',ref:[r.id,r.rev],model:defaultPresetModel()}))
+  if(kind==='lora')return presetLoraChoices().map(item=>({kind:'lora',...item,model:defaultPresetModel()}))
+  return spec.name==='Anima'?spec.presets.map(p=>({kind:'checkpoint',model:p.model})):[]
+}
+function renderPresetPicker(){
+  const p=presetPicker, kinds=['combo','lora',...(spec.name==='Anima'?['checkpoint']:[])]
+  const items=p.options[p.kind]
+  sheet('添加队列条目','<div class="bar preset-pick-tabs">'+kinds.map(k=>btn('presetPickKind',presetKindName(k),k,k===p.kind?'primary':'')).join('')+'</div>'+
+    '<div class="preset-pick-grid">'+items.map((r,i)=>{const key=p.kind+':'+i;return '<article class="preset-pick-card" data-select-card><label><input type="checkbox" data-preset-choice="'+key+'" '+(p.chosen.has(key)?'checked':'')+' aria-label="'+esc(presetName(r))+'"></label>'+presetPreview(r)+'<strong>'+esc(presetName(r))+'</strong>'+(r.kind==='lora'?'<small>'+esc(r.file)+'</small>':'')+'</article>'}).join('')+
+    (items.length?'':'<p class="sub">暂无可选条目</p>')+'</div><div class="bar"><small id="presetPickCount">已选择 '+p.chosen.size+' 项</small>'+btn('presetPickConfirm','加入队列','','primary')+'</div>',true)
+}
+function openPresetPicker(){
+  presetPicker={kind:'combo',chosen:new Map(),options:Object.fromEntries(['combo','lora','checkpoint'].map(k=>[k,presetPickerOptions(k)]))}
+  renderPresetPicker()
 }
 function redrawBatchPreset(){if(selected===6)$('main').innerHTML=renderBatchPreset()}
 function queuedSnapshots() {
@@ -1890,7 +1934,7 @@ function dockQueueLabel() {
 }
 function dockPresetStatus() {
   const p=selectedPreset()
-  return p.enabled?'预定已启用 · '+p.refs.length+' 组'+(queueTotal()?' · 本次优先已有快照':''):''
+  return p.enabled?'预定 · '+(p.name||'原有预定队列')+' · '+p.refs.length+' 组'+(queueTotal()?' · 本次优先已有快照':''):''
 }
 function batchDockControls() {
   const status=dockPresetStatus(),info=dockQueuePresentation()
@@ -2999,41 +3043,49 @@ async function action(op, key, button) {
     }
     return showQueueManager()
   }
-  if (['presetAdd','presetUp','presetDown','presetRemove','presetSave'].includes(op)) {
+  if(op==='presetNew'||op==='presetEdit'){editPreset(op==='presetEdit'?key:null);return}
+  if(op==='presetList'){if(await leavePresetPage()){presetEditing=null;redrawBatchPreset()}return}
+  if(['presetSelect','presetDisable','presetDelete'].includes(op)){
+    const item=presetCatalog().items.find(x=>x.id===key)
+    if(!item)throw Error('队列已变化')
+    if(op==='presetDelete'&&!await HueDialog.confirm('删除「'+item.name+'」的预定配置？不会删除生成任务或作品。',{title:'删除预定队列',confirmLabel:'删除',danger:true}))return
+    await api('batch-preset-manage',{workflow:spec.name,action:op==='presetDelete'?'delete':'select',id:op==='presetDisable'?null:key,expected_rev:item.rev,confirmed:true})
+    await sync();redrawBatchPreset();return
+  }
+  if(op==='presetPick'){openPresetPicker();return}
+  if(op==='presetPickKind'){if(presetPicker?.options[key]){presetPicker.kind=key;renderPresetPicker()}return}
+  if(op==='presetPickConfirm'){
+    if(!presetEditing||!presetPicker)throw Error('队列已变化')
+    if(!presetPicker.chosen.size)throw Error('请选择条目')
+    if(presetEditing.refs.length+presetPicker.chosen.size>100)throw Error('最多预定100项')
+    presetEditing.refs.push(...[...presetPicker.chosen.values()].map(r=>structuredClone(r)))
+    presetPicker=null
+    $('modal').close();redrawBatchPreset();return
+  }
+  if (['presetUp','presetDown','presetRemove','presetSave'].includes(op)) {
     const d=presetEditing
     if(!d||d.workflow!==spec.name)throw Error('工作流已变化')
     if(op==='presetSave'){
       if(presetSaving)return
-      const snapshot=structuredClone(d.refs),enabled=d.enabled
+      if(!d.name.trim())throw Error('请输入队列名称')
       presetSaving=true
       try{
-        const saved=await api('batch-preset-save',{workflow:d.workflow,expected_rev:d.rev,enabled,refs:snapshot})
-        d.rev=saved.rev
-        d.baseline=presetRevision({enabled,refs:snapshot})
+        const saved=await api('batch-preset-manage',{workflow:d.workflow,action:'save',id:d.id,expected_rev:d.rev,name:d.name,refs:structuredClone(d.refs)})
+        d.id=saved.id;d.rev=saved.rev;d.name=saved.name;d.baseline=presetRevision(d)
         await sync()
-        note('已保存预定批次')
+        presetEditing=null
+        redrawBatchPreset()
+        note('已保存预定队列')
       }finally{presetSaving=false}
       return
     }
-    if(op==='presetAdd'){
-      if(d.refs.length>=100)throw Error('最多预定100项')
-      if(d.kind==='combo'){
-        const [id,rev]=$('presetChoose').value.split('@')
-        d.refs.push({kind:'combo',ref:[id,Number(rev)],model:d.model})
-      }else if(d.kind==='lora'){
-        if(!$('presetLoraChoose').value)throw Error('请选择 LoRA')
-        const choice=JSON.parse($('presetLoraChoose').value)
-        d.refs.push({kind:'lora',...choice,model:d.model})
-      }else d.refs.push({kind:'checkpoint',model:d.model})
-    }else{
-      const i=Number(key)
-      if(!Number.isInteger(i)||i<0||i>=d.refs.length)throw Error('条目顺序已变化')
-      if(op==='presetRemove')d.refs.splice(i,1)
-      else{
-        const target=i+(op==='presetUp'?-1:1)
-        if(target<0||target>=d.refs.length)return
-        ;[d.refs[i],d.refs[target]]=[d.refs[target],d.refs[i]]
-      }
+    const i=Number(key)
+    if(!Number.isInteger(i)||i<0||i>=d.refs.length)throw Error('条目顺序已变化')
+    if(op==='presetRemove')d.refs.splice(i,1)
+    else{
+      const target=i+(op==='presetUp'?-1:1)
+      if(target<0||target>=d.refs.length)return
+      ;[d.refs[i],d.refs[target]]=[d.refs[target],d.refs[i]]
     }
     redrawBatchPreset()
     return
@@ -3174,7 +3226,7 @@ async function action(op, key, button) {
         const count=payload.count*Math.max(1,payload.scenes.length)*saved.refs.length
         if(count>100) throw Error('预定批次最多100项任务')
         if(!await HueDialog.confirm('使用当前工作台配置，按已保存的 '+saved.refs.length+' 组预定条目顺序生成 '+count+' 项独立请求？',{title:'生成预定批次',confirmLabel:'确认生成'}))return
-        const request={rev:saved.rev,payload,confirmed:true}
+        const request={rev:saved.rev,queue_id:presetCatalog().active,payload,confirmed:true}
         const fingerprint=JSON.stringify(request)
         if(presetRunRequest?.fingerprint!==fingerprint) presetRunRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
         plans=await api('batch-preset-generate',{...request,request_id:presetRunRequest.id})
@@ -3323,10 +3375,14 @@ function onInput({ target: el, inputType, isComposing }) {
   if (inputType === 'insertFromPaste' && !isComposing) finishPromptInput(el,true)
   const d = el.dataset
   if(presetEditing&&selected===6){
-    if(el.id==='presetKind'){presetEditing.kind=el.value;presetEditing.model=defaultPresetModel();return redrawBatchPreset()}
-    if(el.id==='presetAddModel'){presetEditing.model=el.value;return}
-    if(el.id==='presetEnabled'){presetEditing.enabled=el.checked;return}
-    if(d.presetModel!==undefined){const item=presetEditing.refs[Number(d.presetModel)];item.model=el.value;if(item.kind==='checkpoint')el.closest('.preset-entry').querySelector('h3').textContent=el.value;return}
+    if(el.id==='presetName'){presetEditing.name=el.value;return}
+    if(d.presetChoice!==undefined&&presetPicker){
+      const [kind,index]=d.presetChoice.split(':')
+      const item=presetPicker.options[kind]?.[Number(index)]
+      if(item){if(el.checked)presetPicker.chosen.set(d.presetChoice,item);else presetPicker.chosen.delete(d.presetChoice);$('presetPickCount').textContent='已选择 '+presetPicker.chosen.size+' 项'}
+      return
+    }
+    if(el.id.startsWith('preset-model-')){const item=presetEditing.refs[Number(el.id.slice(13))];item.model=el.value;if(item.kind==='checkpoint')el.closest('.preset-entry').querySelector('h3').textContent=el.value;return}
     if(d.presetStrength!==undefined){presetEditing.refs[Number(d.presetStrength)].strength=el.value===''?null:Number(el.value);return}
     if(d.presetTrigger!==undefined){presetEditing.refs[Number(d.presetTrigger)].trigger=el.value;return}
   }
