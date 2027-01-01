@@ -1309,3 +1309,21 @@ button[aria-busy="true"]::after {
   .comparison-pair { grid-template-columns:minmax(0,1fr);gap:8px }
   .comparison-pair .pic { height:auto;max-height:calc(100dvh - 100px) }
 }
+
+/* 预定批次专页沿用工作台的卡片与表单样式。 */
+.preset-workspace { display:grid;grid-template-columns:minmax(240px,340px) minmax(0,1fr);gap:18px;align-items:start }
+.preset-add { padding:16px;border:1px solid var(--line);border-radius:10px;background:var(--surface);position:sticky;top:70px }
+.preset-add label { display:block;margin:10px 0 }
+.preset-entry { padding:14px;display:grid;gap:8px;margin:0 0 10px;min-width:0 }
+.preset-entry-head { display:flex;justify-content:space-between;align-items:start;gap:12px;flex-wrap:wrap }
+.preset-entry-head > div:first-child { min-width:0;overflow-wrap:anywhere }
+.preset-entry-head h3 { margin:3px 0 0 }
+.preset-file { overflow-wrap:anywhere }
+.preset-workspace .switch { width:auto;white-space:nowrap;flex:0 0 auto;gap:8px }
+.preset-workspace .switch input { flex:0 0 auto }
+.preset-lora-fields { display:grid;grid-template-columns:120px minmax(0,1fr);gap:10px }
+@media(max-width:730px) {
+  .preset-workspace {grid-template-columns:minmax(0,1fr)}
+  .preset-add {position:static}
+  .preset-lora-fields {grid-template-columns:minmax(0,1fr)}
+}

@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import math
 import sqlite3
 import uuid
 from pathlib import Path
@@ -189,12 +190,110 @@ def save_preset(c,data):
     enabled=data.get("enabled")
     if data.get("expected_rev")!=current["rev"] or not isinstance(refs,list) or len(refs)>queue.MAX_QUEUE_JOBS or type(enabled) is not bool or (enabled and not refs):
         raise ValueError("预定批次已变化，或组合列表无效")
-    for ref in refs: combo(c,ref,name)
+    choices=workflow.catalog(name)["presets"] if name=="Anima" and any(isinstance(ref,dict) for ref in refs) else None
+    for ref in refs: validate_preset_entry(c,ref,name,choices)
     rev=current["rev"]+1
     c.execute("""insert into batch_presets values(?,?,?,?)
         on conflict(workflow) do update set rev=excluded.rev,enabled=excluded.enabled,refs=excluded.refs""",
               (name,rev,int(enabled),studio.encode(refs)))
     return preset(c,name)
+
+
+def model_preset(name, model, choices=None):
+    """验证 Anima 模型预设；Krea2 保持当前工作流模型。"""
+    if name == "Krea2":
+        if model is not None:
+            raise ValueError("Krea2 预定使用当前工作台模型")
+        return None
+    choices = workflow.catalog(name)["presets"] if choices is None else choices
+    if model is None:
+        model = next((p["model"] for p in choices if "turbo" in p["model"].lower() and not p["disable_turbo_lora"]), None)
+    preset = next((p for p in choices if p["model"] == model), None)
+    if preset is None:
+        raise ValueError("预定模型不在当前 Checkpoint 预设中")
+    return preset
+
+
+def validate_preset_entry(c, entry, name, choices=None):
+    """校验新类型和旧组合引用；旧记录保留原使用当前模型的行为。"""
+    if isinstance(entry, list):
+        combo(c, entry, name)
+        return
+    if not isinstance(entry, dict):
+        raise ValueError("预定条目无效")
+    kind = entry.get("kind")
+    fields = {"combo": {"kind", "ref", "model"}, "lora": {"kind", "id", "file", "strength", "trigger", "model", "label"},
+              "checkpoint": {"kind", "model"}}
+    if kind not in fields or set(entry) != fields[kind]:
+        raise ValueError("预定条目类型或字段无效")
+    preset = model_preset(name, entry["model"], choices)
+    if kind == "combo":
+        combo(c, entry["ref"], name)
+    elif kind == "checkpoint":
+        if not preset or not entry["model"]:
+            raise ValueError("请选择当前工作流的独立 Checkpoint 预设")
+    else:
+        if (not isinstance(entry["id"], str) or not entry["id"] or
+                not isinstance(entry["file"], str) or not entry["file"] or len(entry["file"])>500 or
+                type(entry["strength"]) not in (int,float) or not math.isfinite(entry["strength"]) or
+                not isinstance(entry["trigger"], str) or len(entry["trigger"])>8000 or
+                not isinstance(entry["label"],str) or not entry["label"].strip() or len(entry["label"])>500):
+            raise ValueError("单 LoRA 参数无效")
+        if preset and preset["disable_turbo_lora"] and workflow.is_turbo_lora(entry["file"]):
+            raise ValueError("所选 Checkpoint 不加载 Turbo 专用 LoRA，请切换 Turbo 模型")
+
+
+def config_for_entry(c, base, entry, choices=None):
+    """每项从同一独立基线开始，仅应用本项模型和 LoRA，不向下一项泄漏。"""
+    name = base["name"]
+    validate_preset_entry(c, entry, name, choices)
+    if isinstance(entry, list):
+        item = combo(c, entry, name)
+        return config_for_combo(base,item), {"id":item["id"],"rev":item["rev"],"name":item["data"]["name"]}
+    kind = entry["kind"]
+    if kind == "combo":
+        item = combo(c, entry["ref"], name)
+        cfg = config_for_combo(base,item)
+        info = {"id":item["id"],"rev":item["rev"],"name":item["data"]["name"],"kind":kind}
+    else:
+        cfg = copy.deepcopy(base)
+        layoutkey = "anima_layout" if name == "Anima" else "krea_layout"
+        catalog = workflow.catalog(name, cfg.get(layoutkey,anima_cards.empty_layout()))
+        if cfg["version"] != catalog["version"]:
+            raise ValueError("工作台版本已变化")
+        cfg["values"] = workflow.compatible_values(cfg,catalog)
+        values = cfg["values"]
+        flag, filekey = ("enabled","lora_name") if name == "Anima" else ("on","lora")
+        for card in catalog["cards"]:
+            key = card["id"] + "/"
+            values[key+flag] = False
+            values[key+"trigger_words"] = ""
+        cfg[layoutkey] = copy.deepcopy(catalog[layoutkey])
+        if kind == "lora":
+            card = next((card for card in catalog["cards"] if card["id"] == entry["id"]), None)
+            if card is None:
+                raise ValueError("单 LoRA 卡片不存在或已移除，请重新选择")
+            key = card["id"] + "/"
+            values.update({key+flag:True, key+filekey:entry["file"], key+"strength":entry["strength"],
+                           key+"trigger_words":entry["trigger"]})
+            info = {"kind":kind,"name":entry["label"],"file":entry["file"]}
+        else:
+            info = {"kind":kind,"name":entry["model"]}
+    preset = model_preset(name,entry["model"],choices)
+    if preset:
+        values = cfg["values"]
+        # 同模型保留用户当前调参；切换模型才应用插件配套采样与提示词参数。
+        if values[workflow.PROFILE["model"]] != preset["model"]:
+            workflow.apply_profile(values, preset)
+        info["model"] = preset["model"]
+        if preset["disable_turbo_lora"] and kind == "combo":
+            catalog = workflow.catalog(name,cfg["anima_layout"])
+            for card in catalog["cards"]:
+                key = card["id"] + "/"
+                if (values[key+"enabled"] and (not card["refine"] or values["2140/value"] and values["2131/use_refine"])
+                        and workflow.is_turbo_lora(values[key+"lora_name"])):
+                    raise ValueError(f"组合 {info['name']} 含 Turbo 专用 LoRA，请选择 Turbo 模型")
+    return cfg, info
 
 
 def config_for_combo(base,item):
@@ -263,27 +362,29 @@ def generate_preset(c,data,freeze,inventory):
     refs=current["refs"]
     total=payload.get("count",1)*max(1,len(payload.get("scenes") or []))*len(refs)
     if total>queue.MAX_QUEUE_JOBS: raise ValueError("预定批次最多100项任务")
-    available=inventory()
-    if not isinstance(available,list) or not all(isinstance(x,str) for x in available):
-        raise ValueError('无法核对 ComfyUI LoRA 文件清单')
-    available=set(available)
+    choices=workflow.catalog(name)["presets"] if name=="Anima" and any(isinstance(ref,dict) for ref in refs) else None
+    available=None
     for i,ref in enumerate(refs):
-        item=combo(c,ref,name)
         group=copy.deepcopy(payload)
-        group["config"]=config_for_combo(base,item)
+        group["config"], info = config_for_entry(c,base,ref,choices)
         spec=workflow.catalog(name,group["config"]["anima_layout" if name=="Anima" else "krea_layout"])
         values=group["config"]["values"]
         on="/enabled" if name=="Anima" else "/on"
         filename="/lora_name" if name=="Anima" else "/lora"
-        for card in spec["cards"]:
-            key=card["id"]
-            if values[key+on] and values[key+filename] not in available:
-                raise ValueError(f"预定组合 {item['data']['name']} 的 LoRA 文件不存在或已改名：{values[key+filename]}")
+        active_files=[values[card["id"]+filename] for card in spec["cards"] if values[card["id"]+on]]
+        if active_files and available is None:
+            available=inventory()
+            if not isinstance(available,list) or not all(isinstance(x,str) for x in available):
+                raise ValueError('无法核对 ComfyUI LoRA 文件清单')
+            available=set(available)
+        for file in active_files:
+            if file not in available:
+                raise ValueError(f"预定条目 {info['name']} 的 LoRA 文件不存在或已改名：{file}")
         group["request_id"]=uuid.uuid5(uuid.NAMESPACE_OID,request+":"+str(i)).hex
-        def freeze_named(payload,key,item=item):
+        def freeze_named(payload,key,info=info):
             plans=freeze(payload,key)
             for plan in plans:
-                plan["plan"]["preset_combo"]={"id":item["id"],"rev":item["rev"],"name":item["data"]["name"]}
+                plan["plan"]["preset_combo"]=copy.deepcopy(info)
             return plans
         queue.stage(c,group,freeze_named)
     snapshots=queue.listing(c)

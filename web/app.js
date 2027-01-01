@@ -1,7 +1,7 @@
 'use strict'
-const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务', '发布管理']
+const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务', '发布管理', '预定批次']
 // 页面键由各业务入口复用；显示顺序独立于业务键，避免错误跳转。
-const navigationOrder = [0, 2, 3, 1, 4, 5]
+const navigationOrder = [0, 6, 2, 3, 1, 4, 5]
 // 图标按业务键索引，调整显示顺序时仍与对应页面一致。
 const navigationPaths = [
   'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
@@ -10,6 +10,7 @@ const navigationPaths = [
   'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
   'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2 6-6 2 2-6z',
   'M3 12L21 3l-6 18-4-7zM11 14L21 3',
+  'M4 5h16v14H4zM8 9h8M8 13h8M8 17h5',
   'M3 3h18v18H3zM12 3v18M12 12h9',
 ]
 const names = {
@@ -67,7 +68,7 @@ try {
 let pending = [],
   editing = null,
   chosen = new Set()
-let batchChosen = new Set(), batchSelectionId = '', presetEditing = null, presetRunRequest = null, batchPruneRequest = null, batchClearRequest = null, batchDecisionBusy = false
+let batchChosen = new Set(), batchSelectionId = '', presetEditing = null, presetSaving = false, presetRunRequest = null, batchPruneRequest = null, batchClearRequest = null, batchDecisionBusy = false
 const defaultForm = { title: '', count: 1, scenes: '', character: '' }
 const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
@@ -337,10 +338,6 @@ function sheetFields() {
     .filter(el=>!el.disabled&&!el.readOnly).map(el=>el.type==='checkbox'||el.type==='radio'?el.checked:el.value))
 }
 function sheetHasEdits() {
-  if($('presetRows')&&presetEditing){
-    const saved=selectedPreset()
-    return $('presetEnabled').checked!==saved.enabled||JSON.stringify(presetEditing.refs)!==JSON.stringify(saved.refs)
-  }
   return sheetBaseline!==null&&sheetFields()!==sheetBaseline
 }
 async function dismissSheet() {
@@ -1659,27 +1656,76 @@ function syncBatchSelection() {
   for (const id of batchChosen) if (!ids.has(id)) batchChosen.delete(id)
 }
 function selectedPreset() { return state?.batch_presets?.[spec?.name] || {rev:0,enabled:false,refs:[]} }
+// 按工作流配置混合预定队列；旧组合引用只在明确保存时升级。
+function defaultPresetModel() {
+  return spec.name==='Anima'?spec.presets.find(p=>/turbo/i.test(p.model)&&!p.disable_turbo_lora)?.model||spec.presets[0]?.model:null
+}
 function presetName(ref) {
+  if(!Array.isArray(ref)){
+    if(ref.kind==='lora')return ref.label
+    if(ref.kind==='checkpoint')return ref.model
+    ref=ref.ref
+  }
   const r=state.records.find(r=>r.id===ref[0] && r.rev===ref[1])
   return r ? r.data.name+' · v'+r.rev : '组合不存在 · '+ref[0].slice(0,8)+'@'+ref[1]
 }
+function presetRevision(d) {return JSON.stringify([d.enabled,d.refs])}
+function presetDirty() {return presetEditing&&presetRevision(presetEditing)!==presetEditing.baseline}
+async function leavePresetPage() {
+  if(presetSaving){note('正在保存预定批次，请稍候');return false}
+  if(!presetDirty())return true
+  return HueDialog.confirm('预定批次还有未保存的修改，确定放弃吗？',{title:'放弃修改',confirmLabel:'放弃',danger:true})
+}
 function showBatchPreset() {
+  if(!spec)return note('请先加载工作流',true)
+  if(selected===6&&presetEditing)return
   const saved=selectedPreset()
-  presetEditing={workflow:spec.name,rev:saved.rev,enabled:saved.enabled,refs:structuredClone(saved.refs)}
-  renderBatchPreset()
+  presetEditing={workflow:spec.name,rev:saved.rev,enabled:saved.enabled,
+    refs:saved.refs.map(ref=>Array.isArray(ref)?{kind:'combo',ref:[...ref],model:defaultPresetModel()}:structuredClone(ref)),kind:'combo',model:defaultPresetModel()}
+  presetEditing.baseline=presetRevision(presetEditing)
+  selected=6
+  window.scrollTo(0,0)
+  render()
+}
+function presetLoraChoices() {
+  const cards=visibleCards(),choices=cards.map(c=>{
+    const [,file,w,t]=keys(c)
+    return {id:c.id,file:values[file],strength:values[w],trigger:values[t]||'',label:cardName(c)}
+  }).filter(c=>c.file)
+  const known=new Set(choices.map(c=>c.file))
+  const carrier=cards.find(c=>!c.refine)||cards[0]
+  if(carrier)for(const file of assetLists.loras||[])if(!known.has(file))
+    choices.push({id:carrier.id,file,strength:1,trigger:'',label:file})
+  return choices
+}
+function presetModelSelect(attr,value) {
+  if(spec.name!=='Anima')return '<small>当前 Krea2 模型</small>'
+  return '<select '+attr+' aria-label="Checkpoint">'+spec.presets.map(p=>'<option value="'+esc(p.model)+'" '+(p.model===value?'selected':'')+'>'+esc(p.model)+'</option>').join('')+'</select>'
 }
 function renderBatchPreset() {
   const d=presetEditing
-  const records=[...latest('full'),...latest('lora')].filter(r=>(r.data.workflow || 'Anima')===d.workflow && !r.data.archived && !r.data.deleted)
-  const rows=d.refs.map((r,i)=>'<article class="bar"><b>'+(i+1)+'. '+esc(presetName(r))+'</b>'+
-    (i?btn('presetUp','上移',String(i),'quiet'):'')+(i+1<d.refs.length?btn('presetDown','下移',String(i),'quiet'):'')+
-    btn('presetRemove','移除',String(i),'quiet')+'</article>').join('')
-  sheet('预定 LoRA 批次','<p class="sub">每次生成时使用当前工作台的提示词、参数和参考图，只独立应用各组合的 LoRA。列表可反复使用，按保存顺序生成，不修改工作台。</p>'+
-    '<label class="switch"><span>启用预定批次</span><input type="checkbox" id="presetEnabled" '+(d.enabled?'checked':'')+'></label>'+
-    '<div class="bar"><select id="presetChoose" aria-label="选择组合">'+records.map(r=>'<option value="'+esc(ref(r))+'">'+esc(r.data.name+' · '+names[r.kind]+' · v'+r.rev)+'</option>').join('')+'</select>'+
-    (records.length?btn('presetAdd','添加组合','','quiet'):'')+'</div>'+
-    '<div id="presetRows">'+(rows || '<p class="sub">尚未添加组合</p>')+'</div>'+btn('presetSave','保存预定批次','','primary'))
+  if(!d)return ''
+  const records=oldestCombos([...latest('full'),...latest('lora')].filter(r=>(r.data.workflow || 'Anima')===d.workflow && !r.data.archived && !r.data.deleted))
+  const loras=presetLoraChoices(), kinds=[['combo','LoRA 组合'],['lora','单 LoRA'],...(spec.name==='Anima'?[['checkpoint','Checkpoint']]:[])]
+  const rows=d.refs.map((r,i)=>{
+    const type=kinds.find(x=>x[0]===r.kind)?.[1]||r.kind
+    return '<article class="preset-entry"><div class="preset-entry-head"><div><small>'+esc(type)+' · '+(i+1)+'</small><h3>'+esc(presetName(r))+'</h3></div><div class="bar">'+
+      (i?btn('presetUp','↑ 上移',String(i),'quiet'):'')+(i+1<d.refs.length?btn('presetDown','↓ 下移',String(i),'quiet'):'')+
+      btn('presetRemove','移除',String(i),'quiet')+'</div></div>'+
+      '<label>模型'+presetModelSelect('data-preset-model="'+i+'"',r.model)+'</label>'+
+      (r.kind==='lora'?'<small class="preset-file">'+esc(r.file)+'</small><div class="preset-lora-fields"><label>权重<input type="number" step="0.05" data-preset-strength="'+i+'" value="'+esc(r.strength)+'"></label><label>触发词<input data-preset-trigger="'+i+'" value="'+esc(r.trigger)+'"></label></div>':'')+
+      (r.kind==='checkpoint'?'<small>不加载 LoRA</small>':'')+'</article>'
+  }).join('')
+  const addField=d.kind==='combo'?'<label>选择组合<select id="presetChoose" aria-label="选择组合">'+records.map(r=>'<option value="'+esc(ref(r))+'">'+esc(r.data.name+' · '+names[r.kind]+' · v'+r.rev)+'</option>').join('')+'</select></label>':
+    d.kind==='lora'?'<label>选择 LoRA<select id="presetLoraChoose" aria-label="选择 LoRA">'+loras.map(r=>'<option value="'+esc(JSON.stringify(r))+'">'+esc(r.label+' · '+r.file)+'</option>').join('')+'</select></label>':'<p class="sub">仅加载所选模型，不加载任何 LoRA。</p>'
+  return '<div class="bar"><h1>预定批次</h1><small>'+esc(d.workflow)+'</small>'+btn('page','返回工作台','0')+
+    btn('presetSave','保存预定批次','','primary')+'</div><div class="preset-workspace"><section class="preset-add"><h2>新增条目</h2><label>类型<select id="presetKind">'+kinds.map(([value,label])=>'<option value="'+value+'" '+(d.kind===value?'selected':'')+'>'+label+'</option>').join('')+'</select></label>'+addField+
+    '<label>模型'+presetModelSelect('id="presetAddModel"',d.model)+'</label>'+
+    (d.kind==='checkpoint'||d.kind==='combo'&&records.length||d.kind==='lora'&&loras.length?btn('presetAdd','添加到队列','','primary'):'')+
+    '<p class="sub">按保存顺序生成；每项独立使用对应模型及 LoRA，其他创作内容沿用当前工作台。</p></section>'+
+    '<section><div class="bar"><h2>队列 · '+d.refs.length+' 项</h2><label class="switch"><span>启用预定批次</span><input type="checkbox" id="presetEnabled" '+(d.enabled?'checked':'')+'></label></div><div id="presetRows">'+(rows||'<p class="sub">尚未添加条目</p>')+'</div></section></div>'
 }
+function redrawBatchPreset(){if(selected===6)$('main').innerHTML=renderBatchPreset()}
 function queuedSnapshots() {
   return state?.generation_queue || []
 }
@@ -1849,7 +1895,7 @@ function batchDockControls() {
     '<button type="button" id="dockQueueButton" data-op="queueManage" class="batch-dock-queue" title="'+esc(info.title)+'" aria-label="'+esc(info.aria)+'" '+(info.drawer?'aria-controls="dockLoraDrawer" aria-expanded="'+dockLoraExpanded+'"':'')+'>'+esc(info.label)+'</button>'+
     dockLoraDrawer(info)+
     '<button type="button" id="dockQueueClear" data-op="queueClear" aria-label="清空待生成请求" '+(queueTotal()?'':'hidden')+'>清空</button>'+
-    btn('batchPreset','预定 LoRA 批次')+btn('queueStageOne','追加当前 1 张')+
+    btn('batchPreset','预定批次')+btn('queueStageOne','追加当前 1 张')+
     '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small></div>'
 }
 async function showQueueManager() {
@@ -2321,6 +2367,7 @@ function render() {
       library(['full', 'lora']) +
       '</div>'
   if (selected === 5) photoPage()
+  if (selected === 6) $('main').innerHTML = renderBatchPreset()
   if (selected === 4) previousJobs = jobs()
   if (selected === 4)
     $('main').innerHTML =
@@ -2534,6 +2581,10 @@ function narrow() {
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
   if (selected === 5 && op === 'page' && !await leavePhoto()) return
+  if (selected===6&&(op==='page'&&key!=='6'||op==='comic')) {
+    if(!await leavePresetPage())return
+    presetEditing=null
+  }
   if (op === 'photo') return newPhotoDraft()
   if (op === 'close') return dismissSheet()
   if (op === 'candidateRefresh') return refreshCandidates(true)
@@ -2691,6 +2742,7 @@ async function action(op, key) {
   if (op === 'renameCard') return renameCard(key)
   if (op === 'saveAlias' || op === 'clearAlias') return saveAlias(key,op==='clearAlias')
   if (op === 'page') {
+    if(key==='6')return showBatchPreset()
     if (selected === 0 && spec && fields) config()
     selected = Number(key)
     window.scrollTo(0, 0)
@@ -2860,30 +2912,42 @@ async function action(op, key) {
   }
   if (['presetAdd','presetUp','presetDown','presetRemove','presetSave'].includes(op)) {
     const d=presetEditing
-    if (!d || d.workflow!==spec.name) throw Error('工作流已变化')
-    d.enabled=$('presetEnabled').checked
-    if (op==='presetSave') {
-      await api('batch-preset-save',{workflow:d.workflow,expected_rev:d.rev,enabled:d.enabled,refs:d.refs})
-      $('modal').close()
-      await sync(true)
-      note('已保存预定批次')
+    if(!d||d.workflow!==spec.name)throw Error('工作流已变化')
+    if(op==='presetSave'){
+      if(presetSaving)return
+      const snapshot=structuredClone(d.refs),enabled=d.enabled
+      presetSaving=true
+      try{
+        const saved=await api('batch-preset-save',{workflow:d.workflow,expected_rev:d.rev,enabled,refs:snapshot})
+        d.rev=saved.rev
+        d.baseline=presetRevision({enabled,refs:snapshot})
+        await sync()
+        note('已保存预定批次')
+      }finally{presetSaving=false}
       return
     }
-    if(op==='presetAdd') {
-      const [id,rev]=$('presetChoose').value.split('@')
-      if (d.refs.length>=100) throw Error('最多预定100组')
-      d.refs.push([id,Number(rev)])
-    } else {
+    if(op==='presetAdd'){
+      if(d.refs.length>=100)throw Error('最多预定100项')
+      if(d.kind==='combo'){
+        const [id,rev]=$('presetChoose').value.split('@')
+        d.refs.push({kind:'combo',ref:[id,Number(rev)],model:d.model})
+      }else if(d.kind==='lora'){
+        if(!$('presetLoraChoose').value)throw Error('请选择 LoRA')
+        const choice=JSON.parse($('presetLoraChoose').value)
+        d.refs.push({kind:'lora',...choice,model:d.model})
+      }else d.refs.push({kind:'checkpoint',model:d.model})
+    }else{
       const i=Number(key)
-      if (!Number.isInteger(i) || i<0 || i>=d.refs.length) throw Error('组合顺序已变化')
-      if(op==='presetRemove') d.refs.splice(i,1)
-      else {
+      if(!Number.isInteger(i)||i<0||i>=d.refs.length)throw Error('条目顺序已变化')
+      if(op==='presetRemove')d.refs.splice(i,1)
+      else{
         const target=i+(op==='presetUp'?-1:1)
-        if(target<0 || target>=d.refs.length) return
+        if(target<0||target>=d.refs.length)return
         ;[d.refs[i],d.refs[target]]=[d.refs[target],d.refs[i]]
       }
     }
-    return renderBatchPreset()
+    redrawBatchPreset()
+    return
   }
   if (op==='batchHide' || op==='batchPrune') {
     if (batchDecisionBusy || !currentBatchTerminal()) return
@@ -3020,7 +3084,7 @@ async function action(op, key) {
         const saved=selectedPreset(), payload=currentGenerationPayload()
         const count=payload.count*Math.max(1,payload.scenes.length)*saved.refs.length
         if(count>100) throw Error('预定批次最多100项任务')
-        if(!await HueDialog.confirm('使用当前工作台配置，按已保存的 '+saved.refs.length+' 组 LoRA 组合顺序生成 '+count+' 项独立请求？',{title:'生成预定批次',confirmLabel:'确认生成'}))return
+        if(!await HueDialog.confirm('使用当前工作台配置，按已保存的 '+saved.refs.length+' 组预定条目顺序生成 '+count+' 项独立请求？',{title:'生成预定批次',confirmLabel:'确认生成'}))return
         const request={rev:saved.rev,payload,confirmed:true}
         const fingerprint=JSON.stringify(request)
         if(presetRunRequest?.fingerprint!==fingerprint) presetRunRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
@@ -3169,6 +3233,14 @@ async function action(op, key) {
 function onInput({ target: el, inputType, isComposing }) {
   if (inputType === 'insertFromPaste' && !isComposing) finishPromptInput(el,true)
   const d = el.dataset
+  if(presetEditing&&selected===6){
+    if(el.id==='presetKind'){presetEditing.kind=el.value;presetEditing.model=defaultPresetModel();return redrawBatchPreset()}
+    if(el.id==='presetAddModel'){presetEditing.model=el.value;return}
+    if(el.id==='presetEnabled'){presetEditing.enabled=el.checked;return}
+    if(d.presetModel!==undefined){const item=presetEditing.refs[Number(d.presetModel)];item.model=el.value;if(item.kind==='checkpoint')el.closest('.preset-entry').querySelector('h3').textContent=el.value;return}
+    if(d.presetStrength!==undefined){presetEditing.refs[Number(d.presetStrength)].strength=el.value===''?null:Number(el.value);return}
+    if(d.presetTrigger!==undefined){presetEditing.refs[Number(d.presetTrigger)].trigger=el.value;return}
+  }
   const seedModeMatch = /^seedMode(\d+)$/.exec(el.id)
   if (seedModeMatch) return setSeedMode(Number(seedModeMatch[1]),el.value)
   if (el.id==='candidateFileInput') {

@@ -86,17 +86,17 @@ def test():
                     confirm.locator("#hue-dialog-confirm").click()
                     expect(main).not_to_be_visible()
                     assert len(api("state")["records"])==start_count
-                    # Preset draft refs are not ordinary form values; still protect on dismissal.
+                    # The new preset page retains unsaved draft protection on navigation.
                     page.locator('[data-op=batchPreset]').click()
                     page.locator("#presetChoose").select_option(combos[0][0]+"@1")
                     page.locator('[data-op=presetAdd]').click()
-                    outside()
+                    page.locator('#main [data-op=page][data-key="0"]').click()
                     expect(confirm).to_be_visible()
                     confirm.locator("#hue-dialog-cancel").click()
                     expect(page.locator("#presetRows article")).to_have_count(1)
-                    outside()
+                    page.locator('#main [data-op=page][data-key="0"]').click()
                     confirm.locator("#hue-dialog-confirm").click()
-                    expect(main).not_to_be_visible()
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
                     assert not api("state")["batch_presets"].get("Anima",{}).get("refs")
                     # Native app confirmation cannot approve a destructive action on outside click.
                     page.locator('[data-op=queueStageOne]').click()

@@ -185,6 +185,11 @@ def imports():
         )
 
 
+def is_turbo_lora(file):
+    """与 Checkpoint 卡片相同的 Turbo 专用 LoRA 文件命名规则。"""
+    return bool(re.search(r"(^|[_-])turbo([._-]|$)", Path(file).name, re.I))
+
+
 def apply_profile(values, preset):
     """按原插件规则应用模型参数及提示词路由。"""
     for field, key in PROFILE.items():
@@ -371,7 +376,7 @@ def compile_plan(config, job):
         for card in spec["cards"]:
             key = card["id"] + "/"
             file = values[key + "lora_name"]
-            if preset["disable_turbo_lora"] and re.search(r"(^|[_-])turbo([._-]|$)", Path(file).name, re.I):
+            if preset["disable_turbo_lora"] and is_turbo_lora(file):
                 values[key + "enabled"] = False
             if values[key + "enabled"] and (not card["refine"] or quality and values["2131/use_refine"]):
                 words = values[key + "trigger_words"].replace("\n", ",").split(",")

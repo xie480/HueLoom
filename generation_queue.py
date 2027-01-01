@@ -50,7 +50,9 @@ def freeze_lora_names(c, entries):
         workflow = plan["config"]["name"]
         names = []
         for member in plan["summary"]["loras"]:
-            alias = aliases.get(workflow + ":" + str(member.get("id", "")))
+            selected = plan.get("preset_combo", {})
+            alias = (selected.get("name") if selected.get("kind") == "lora" and selected.get("file") == member["file"]
+                     else aliases.get(workflow + ":" + str(member.get("id", ""))))
             names.append(alias.strip() if isinstance(alias, str) and alias.strip() else member["file"])
         entry["lora_display_names"] = names
 

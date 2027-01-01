@@ -73,9 +73,12 @@ def test():
                     page.locator("#presetEnabled").check()
                     page.screenshot(path=str(base/"preset-batch-editor.png"),animations="disabled")
                     page.locator('[data-op="presetSave"]').click()
+                    expect(page.locator('[data-op=presetSave]')).to_be_enabled()
+                    expect(page.locator('#toast')).to_contain_text('已保存预定批次')
+                    page.locator('#main [data-op="page"][data-key="0"]').click()
                     expect(page.locator('[data-op="generate"]')).to_contain_text("预定批次")
                     expect(page.locator(".generation-dock #dockPresetStatus")).to_contain_text("预定已启用 · 3 组")
-                    assert api("state")["batch_presets"]["Anima"]["refs"]==[combos[1],combos[0],combos[1]]
+                    assert [x["ref"] for x in api("state")["batch_presets"]["Anima"]["refs"]]==[combos[1],combos[0],combos[1]]
                     page.reload()
                     expect(page.locator('[data-op="generate"]')).to_contain_text("预定批次")
                     page.locator('[data-param="2151:1/value"]').check()
@@ -195,6 +198,9 @@ def test():
                     page.locator('[data-op="batchPreset"]').click()
                     page.locator("#presetEnabled").uncheck()
                     page.locator('[data-op="presetSave"]').click()
+                    expect(page.locator('[data-op=presetSave]')).to_be_enabled()
+                    expect(page.locator('#toast')).to_contain_text('已保存预定批次')
+                    page.locator('#main [data-op="page"][data-key="0"]').click()
                     expect(page.locator('[data-op="generate"]')).to_have_text("生成")
                     page.locator('[data-op="generate"]').click()
                     expect(page.locator("#workspaceProgress")).to_contain_text("1 项任务")
