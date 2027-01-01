@@ -610,7 +610,7 @@ async function sync(light = false) {
 }
 
 // 读取原图配置或固定的历史快照。
-async function load(name, config = null, binding = null, restore = !config) {
+async function load(name, config = null, binding = null, restore = !config, preservePromptFold = false) {
   // A saved full combination or draft keeps the topology it was created with.
   const draft = restore ? readDrafts()[name] : null
   const prior = config || draft?.config
@@ -642,18 +642,21 @@ async function load(name, config = null, binding = null, restore = !config) {
     throw Error('旧版配置与当前工作流不一致')
   if (!validCompositionBoost(config?.composition_boost,name)) throw Error('构图强化配置格式无效')
   if (!validPositiveSlots(config?.positive_slots,name)) throw Error('正向提示词槽位格式无效')
+  const keepFold=preservePromptFold&&spec?.name===name
+  const priorCollapse=keepFold?[...positiveSlotCollapsed]:[]
+  const priorLibraryFold=animaLibraryCollapsed, priorBoostFold=compositionBoostCollapsed
   spec = next
   values = structuredClone(config?.values || spec.values)
   positiveSlots = normalizePositiveSlots(config?.positive_slots)
   const library=config?.positive_slots?.find(slot=>slot?.kind===animaLibraryKind)
   animaLibrarySlot=defaultAnimaLibrarySlot()
   if(name==='Anima'&&library)Object.assign(animaLibrarySlot,{text:library.text,enabled:library.enabled})
-  animaLibraryCollapsed=name==='Anima'&&restored&&draft.animaLibraryCollapsed===true
+  animaLibraryCollapsed=name==='Anima'&&(keepFold?priorLibraryFold:restored&&draft.animaLibraryCollapsed===true)
   compositionBoost=defaultCompositionBoost()
   if(name==='Anima'&&config?.composition_boost)Object.assign(compositionBoost,config.composition_boost)
-  compositionBoostCollapsed=!(name==='Anima'&&restored&&draft.compositionBoostCollapsed===false)
+  compositionBoostCollapsed=keepFold?priorBoostFold:!(name==='Anima'&&restored&&draft.compositionBoostCollapsed===false)
   // 折叠只属于工作台草稿，不改变组合内容或生成快照。
-  const savedCollapse = restored && Array.isArray(draft.positiveSlotCollapsed) ? draft.positiveSlotCollapsed : []
+  const savedCollapse = keepFold ? priorCollapse : restored && Array.isArray(draft.positiveSlotCollapsed) ? draft.positiveSlotCollapsed : []
   positiveSlotCollapsed = positiveSlots.map((_,i)=>savedCollapse[i] === true)
   seedModes = restoreSeedModes(config,spec)
   for (const key of seeds[name]) values[key] = effectiveSeed(key)
@@ -1356,7 +1359,7 @@ function desk() {
 async function apply(key, binding = null) {
   const r = await read(key)
   if (r.kind === 'full') {
-    await load(r.data.config.name, r.data.config, binding)
+    await load(r.data.config.name, r.data.config, binding, false, true)
     loadedCombo = r
     render()
     return
