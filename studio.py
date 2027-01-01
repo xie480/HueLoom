@@ -498,6 +498,28 @@ def finish_upscale(c, key, plan):
         decide(c, original["id"], "删除")
 
 
+def validate_art_removal(c, row, path):
+    """Preflight the existing managed-art deletion safeguards."""
+    ident = row["id"]
+    if (
+        path.stat().st_nlink > 1
+        or c.execute(
+            "select 1 from jobs where state in ('待确认','排队','暂停','运行','提交中','取消中') and json_extract(plan,'$.origin')=?",
+            (ident,),
+        ).fetchone()
+    ):
+        raise ValueError("仍有共享引用")
+    if c.execute(
+        """select 1 from records r,json_each(r.data,'$.images') i
+            where kind='release' and i.value=? and r.rev=(select max(rev) from records where id=r.id)
+            and not coalesce(json_extract(r.data,'$.archived'),0)""",
+        (ident,),
+    ).fetchone():
+        raise ValueError("作品仍被发布记录引用")
+    # Verify the owned metadata before unlinking the image, then remove its row.
+    manifest_file(row["job"], path.parent)
+
+
 def decide(c, ident, action, info=None):
     """保留、标记成片或按文件身份删除，返回释放的逻辑字节数。"""
     row = c.execute("select * from art where id=?", (ident,)).fetchone()
@@ -512,23 +534,7 @@ def decide(c, ident, action, info=None):
     meta.update(info or {})
     released = 0
     if action == "删除":
-        if (
-            path.stat().st_nlink > 1
-            or c.execute(
-                "select 1 from jobs where state in ('排队','暂停','运行','提交中','取消中') and json_extract(plan,'$.origin')=?",
-                (ident,),
-            ).fetchone()
-        ):
-            raise ValueError("仍有共享引用")
-        if c.execute(
-            """select 1 from records r,json_each(r.data,'$.images') i
-                where kind='release' and i.value=? and r.rev=(select max(rev) from records where id=r.id)
-                and not coalesce(json_extract(r.data,'$.archived'),0)""",
-            (ident,),
-        ).fetchone():
-            raise ValueError("作品仍被发布记录引用")
-        # Verify the owned metadata before unlinking the image, then remove its row.
-        manifest_file(row["job"], path.parent)
+        validate_art_removal(c, row, path)
         path.unlink()
         released = row["size"]
         c.execute("delete from art where id=?", (ident,))

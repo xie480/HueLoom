@@ -62,6 +62,7 @@ try {
 let pending = [],
   editing = null,
   chosen = new Set()
+let batchChosen = new Set(), batchSelectionId = '', presetEditing = null, presetRunRequest = null, batchPruneRequest = null, batchDecisionBusy = false
 const defaultForm = { title: '', count: 1, scenes: '', character: '' }
 const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
@@ -1378,7 +1379,7 @@ function gallery(items = state.art, compact = false) {
           loraSearch(loras.workflow,loras.members),
         ].join(' ')
         return `<article class="art-card" data-text="${esc(text.toLowerCase())}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date}${upscaleLabel}${compact?'':photoPublished(id)}</small>
-    ${compact ? '' : `<label class="art-select" title="选择对比或批处理"><input type="checkbox" data-art="${id}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${chosen.has(id) ? 'checked' : ''}></label>`}</div>
+    <label class="art-select" title="${compact?'保留此成果':'选择对比或批处理'}"><input type="checkbox" ${compact?'data-batch-art':'data-art'}="${esc(id)}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${(compact?batchChosen:chosen).has(id) ? 'checked' : ''}></label></div>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
       a.status === '已删除'
@@ -1422,7 +1423,7 @@ function jobs(entries = state.jobs) {
         (
           j,
         ) => `<article data-state="${esc(j.state)}"><div class="job-heading"><b>${esc(j.plan.title)}</b>${jobStateLabel(j.state)}</div>
-    <small>${esc(j.stamp)} · ${esc(j.id.slice(0, 8))}</small>
+    <small>${esc(j.stamp)} · ${esc(j.id.slice(0, 8))}${j.plan.preset_combo?' · '+esc(j.plan.preset_combo.name):''}</small>
     <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p>${jobProgress(j)}<div class="bar">${btn('trace', '详情', j.id)}
     ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
     ${['暂停', '排队', '待确认', '运行', '提交中'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
@@ -1444,13 +1445,48 @@ function jobProgress(j) {
 }
 
 // Retain confirmed jobs across refreshes, independently of the current form.
+const batchTerminal = ['完成','失败','取消']
+function batchKey(job) { return job?.plan.batch || job?.id || '' }
 function currentBatchJobs() {
-  const liveArtJobs = new Set(state.art.filter(a=>a.status!=='已删除').map(a=>a.job))
-  const visible = state.jobs.filter(j=>j.state!=='完成' || liveArtJobs.has(j.id))
-  if (watchedJobs.length) return visible.filter(j=>watchedJobs.includes(j.id)).reverse()
-  const latest = visible.find(j=>j.confirmed)
-  if (!latest) return []
-  return visible.filter(j=>j.id===latest.id || (latest.plan.batch && j.plan.batch===latest.plan.batch)).reverse()
+  const latest = watchedJobs.length ? state.jobs.find(j=>watchedJobs.includes(j.id)) : state.jobs.find(j=>j.confirmed)
+  if (!latest || (state.hidden_batches || []).includes(batchKey(latest))) return []
+  return state.jobs.filter(j=>batchKey(j)===batchKey(latest)).reverse()
+}
+function currentBatchItems() {
+  const ids=new Set(currentBatchJobs().map(j=>j.id))
+  return state.art.filter(a=>ids.has(a.job) && a.status!=='已删除').reverse()
+}
+function currentBatchTerminal() {
+  const list=currentBatchJobs()
+  return list.length && list.every(j=>batchTerminal.includes(j.state))
+}
+function syncBatchSelection() {
+  const key=batchKey(currentBatchJobs()[0])
+  const ids=new Set(currentBatchItems().map(a=>a.id))
+  if (key!==batchSelectionId) {batchSelectionId=key;batchChosen.clear()}
+  for (const id of batchChosen) if (!ids.has(id)) batchChosen.delete(id)
+}
+function selectedPreset() { return state?.batch_presets?.[spec?.name] || {rev:0,enabled:false,refs:[]} }
+function presetName(ref) {
+  const r=state.records.find(r=>r.id===ref[0] && r.rev===ref[1])
+  return r ? r.data.name+' · v'+r.rev : '组合不存在 · '+ref[0].slice(0,8)+'@'+ref[1]
+}
+function showBatchPreset() {
+  const saved=selectedPreset()
+  presetEditing={workflow:spec.name,rev:saved.rev,enabled:saved.enabled,refs:structuredClone(saved.refs)}
+  renderBatchPreset()
+}
+function renderBatchPreset() {
+  const d=presetEditing
+  const records=[...latest('full'),...latest('lora')].filter(r=>(r.data.workflow || 'Anima')===d.workflow && !r.data.archived && !r.data.deleted)
+  const rows=d.refs.map((r,i)=>'<article class="bar"><b>'+(i+1)+'. '+esc(presetName(r))+'</b>'+
+    (i?btn('presetUp','上移',String(i),'quiet'):'')+(i+1<d.refs.length?btn('presetDown','下移',String(i),'quiet'):'')+
+    btn('presetRemove','移除',String(i),'quiet')+'</article>').join('')
+  sheet('预定 LoRA 批次','<p class="sub">每次生成时使用当前工作台的提示词、参数和参考图，只独立应用各组合的 LoRA。列表可反复使用，按保存顺序生成，不修改工作台。</p>'+
+    '<label class="switch"><span>启用预定批次</span><input type="checkbox" id="presetEnabled" '+(d.enabled?'checked':'')+'></label>'+
+    '<div class="bar"><select id="presetChoose" aria-label="选择组合">'+records.map(r=>'<option value="'+esc(ref(r))+'">'+esc(r.data.name+' · '+names[r.kind]+' · v'+r.rev)+'</option>').join('')+'</select>'+
+    (records.length?btn('presetAdd','添加组合','','quiet'):'')+'</div>'+
+    '<div id="presetRows">'+(rows || '<p class="sub">尚未添加组合</p>')+'</div>'+btn('presetSave','保存预定批次','','primary'))
 }
 function queuedSnapshots() {
   return state?.generation_queue || []
@@ -1459,7 +1495,7 @@ function queueTotal() {
   return queuedSnapshots().reduce((count,snapshot)=>count+snapshot.count,0)
 }
 function generationButtonLabel() {
-  return queueTotal()?'生成队列 · '+queueTotal()+' 项':'生成'
+  return queueTotal()?'生成队列 · '+queueTotal()+' 项':selectedPreset().enabled?'生成预定批次 · '+selectedPreset().refs.length+' 组':'生成'
 }
 // 按需展开具体冻结请求，不在高频进度轮询中传递完整生成图。
 function showQueueRequests(detail) {
@@ -1482,9 +1518,11 @@ function showQueueRequests(detail) {
 
 function snapshotQueueContent() {
   const queue=queuedSnapshots()
-  const actions='<div class="bar">'+btn('queueStageOne','追加当前 1 张','','quiet')+
+  const saved=selectedPreset()
+  const actions='<div class="bar">'+btn('batchPreset','预定 LoRA 批次','','quiet')+
+    (saved.enabled?'<small>预定已启用 · '+saved.refs.length+' 组'+(queue.length?' · 本次先执行已有快照':'')+'</small>':'')+btn('queueStageOne','追加当前 1 张','','quiet')+
     (queue.length?btn('queueClear','清空待生成请求','','quiet'):'')+'</div>'
-  if (!queue.length) return actions+'<p class="sub">还没有快照。生成队列只使用已加入的配置。</p>'
+  if (!queue.length) return actions+'<p class="sub">'+(saved.enabled?'点击生成时，按预定组合冻结当前配置。':'还没有快照。生成队列只使用已加入的配置。')+'</p>'
   return actions+'<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多 100 项），按加入顺序串行生成。</p>'+
     queue.map((item,index)=>{
       const loras=item.loras.map(l=>esc(l.file)+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
@@ -1496,7 +1534,7 @@ function snapshotQueueContent() {
     }).join('')
 }
 function snapshotQueuePanel() {
-  previousQueue=JSON.stringify(queuedSnapshots())
+  previousQueue=JSON.stringify([queuedSnapshots(),selectedPreset()])
   return '<section class="snapshot-queue"><h3>待生成快照</h3><div id="snapshotQueueContent">'+snapshotQueueContent()+'</div></section>'
 }
 // 提交期间同步禁用冲突操作，重绘后的按钮也遵守同一状态。
@@ -1510,7 +1548,7 @@ function updateQueueControls() {
 function refreshSnapshotQueue() {
   const panel=$('snapshotQueueContent')
   if(!panel) return
-  const next=JSON.stringify(queuedSnapshots())
+  const next=JSON.stringify([queuedSnapshots(),selectedPreset()])
   if (next!==previousQueue) {
     panel.innerHTML=snapshotQueueContent()
     previousQueue=next
@@ -1518,6 +1556,8 @@ function refreshSnapshotQueue() {
   }
   const generate=document.querySelector('.generation-dock [data-op="generate"]')
   if(generate) generate.textContent=generationButtonLabel()
+  if ($('batchCountLabel')) $('batchCountLabel').textContent=batchCountLabel()
+  if ($('batchCountTotal')) $('batchCountTotal').textContent=batchCountTotal()
 }
 function currentGenerationPayload(single = false) {
   assertSeedInputs()
@@ -1529,13 +1569,16 @@ function currentGenerationPayload(single = false) {
   return {...form,count,config:structuredClone(config()),topic:topic?[topic.id,topic.rev]:null,scenes}
 }
 function batchCountLabel() {
-  return form.scenes.split('\n').some(line=>line.trim()) ? '每个分镜生成张数' : '本批生成张数'
+  const group=selectedPreset().enabled&&!queueTotal()?'每组':'本批'
+  return form.scenes.split('\n').some(line=>line.trim()) ? group+'每个分镜生成张数' : group+'生成张数'
 }
 function batchCountTotal() {
   const scenes = Math.max(1, form.scenes.split('\n').filter(line=>line.trim()).length)
   const count = Number(form.count || 1)
-  return Number.isInteger(count) && count >= 1 && count*scenes <= 100
-    ? '本批共 ' + count*scenes + (spec.name==='Krea2' ? ' 个候选（每个保存两阶段图）' : ' 张')
+  const groups=selectedPreset().enabled&&!queueTotal()?selectedPreset().refs.length:1
+  const total=count*scenes*groups
+  return Number.isInteger(count) && count >= 1 && total <= 100
+    ? '本批共'+total+(spec.name==='Krea2'?' 个候选（每个保存两阶段图片）':' 张')
     : '每批请输入 1–100 张'
 }
 function batchCancelButton() {
@@ -1549,14 +1592,16 @@ function currentBatchProgress() {
   const counts = ['完成','运行','提交中','排队','暂停','取消中','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
   const snapshots = new Set(list.map(j=>j.plan.queue_snapshot).filter(Boolean))
   const title = snapshots.size ? '批次队列 · '+snapshots.size+' 组' : list[0].plan.title
-  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span data-state="${esc(name)}">${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
+  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small>${currentBatchTerminal()?btn('batchHide','清理批次记录','','quiet'):''}<div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span data-state="${esc(name)}">${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
 }
 function currentBatchArt() {
-  const list = currentBatchJobs()
+  const list=currentBatchJobs()
   if(!list.length) return ''
-  const ids=new Set(list.map(j=>j.id))
-  const items=state.art.filter(a=>ids.has(a.job)).reverse()
-  return `<div class="bar batch-art-heading"><h3>当前批次候选图</h3><small>${items.filter(a=>a.status!=='已删除').length} 张</small></div>${items.length?`<div class="grid batch-art">${gallery(items,true)}</div>`:'<p class="sub">生成结果保存后，可直接在这里预览和验收。</p>'}`
+  syncBatchSelection()
+  const items=currentBatchItems()
+  return '<div class="bar batch-art-heading"><h3>当前批次候选图</h3><small>'+items.length+' 张</small>'+
+   (items.length && currentBatchTerminal()?'<small id="batchSelectionCount">已选 '+batchChosen.size+' / '+items.length+' 张</small>'+btn('batchPrune','选择成果','','primary'):'')+'</div>'+
+   (items.length?'<div class="grid batch-art">'+gallery(items,true)+'</div>':'<p class="sub">生成结果保存后，可直接在这里预览和验收。</p>')
 }
 function workbenchResults() {
   previousProgress=currentBatchProgress()
@@ -2456,6 +2501,66 @@ async function action(op, key) {
           })
         ).exit,
     )
+  if (op === 'batchPreset') return showBatchPreset()
+  if (['presetAdd','presetUp','presetDown','presetRemove','presetSave'].includes(op)) {
+    const d=presetEditing
+    if (!d || d.workflow!==spec.name) throw Error('工作流已变化')
+    d.enabled=$('presetEnabled').checked
+    if (op==='presetSave') {
+      await api('batch-preset-save',{workflow:d.workflow,expected_rev:d.rev,enabled:d.enabled,refs:d.refs})
+      $('modal').close()
+      await sync(true)
+      note('已保存预定批次')
+      return
+    }
+    if(op==='presetAdd') {
+      const [id,rev]=$('presetChoose').value.split('@')
+      if (d.refs.length>=100) throw Error('最多预定100组')
+      d.refs.push([id,Number(rev)])
+    } else {
+      const i=Number(key)
+      if (!Number.isInteger(i) || i<0 || i>=d.refs.length) throw Error('组合顺序已变化')
+      if(op==='presetRemove') d.refs.splice(i,1)
+      else {
+        const target=i+(op==='presetUp'?-1:1)
+        if(target<0 || target>=d.refs.length) return
+        ;[d.refs[i],d.refs[target]]=[d.refs[target],d.refs[i]]
+      }
+    }
+    return renderBatchPreset()
+  }
+  if (op==='batchHide' || op==='batchPrune') {
+    if (batchDecisionBusy || !currentBatchTerminal()) return
+    syncBatchSelection()
+    const list=currentBatchJobs()
+    const batch=batchKey(list[0]), items=currentBatchItems(), keep=[...batchChosen]
+    if(op==='batchPrune' && !keep.length) throw Error('请至少勾选一张要保留的成果')
+    batchDecisionBusy=true
+    try {
+      const preview=await api('batch-preview',{batch})
+      const same=(a,b)=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort())
+      if(!same(preview.job_ids,list.map(j=>j.id)) || !same(preview.arts.map(a=>a.id),items.map(a=>a.id))) throw Error('批次内容已变化，请刷新后确认')
+      if(op==='batchHide') {
+        if(!await HueDialog.confirm('清理当前 '+preview.job_ids.length+' 项已结束任务的工作台记录？'+preview.arts.length+' 张作品、任务参数和历史关联全部保留，可从作品图库查看。',{title:'清理批次记录',confirmLabel:'清理记录'}))return
+        await api('batch-hide',{batch,token:preview.token,confirmed:true})
+        batchChosen.clear()
+        await sync(true)
+        note('已清理批次记录，作品保留')
+      } else {
+        const remove=preview.arts.filter(a=>!keep.includes(a.id))
+        if(!remove.length) return note('已勾选全部成果，无需删除')
+        if(!await HueDialog.confirm('保留当前批次 '+keep.length+' 张所选作品，永久删除其余 '+remove.length+' 张？其他批次不受影响。\n'+remove.map(a=>a.path).join('\n'),{title:'选择成果',confirmLabel:'保留所选并删除其他',danger:true}))return
+        const payload={batch,token:preview.token,keep,confirmed:true}
+        const fingerprint=JSON.stringify(payload)
+        if(batchPruneRequest?.fingerprint!==fingerprint) batchPruneRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
+        const result=await api('batch-prune',{...payload,request_id:batchPruneRequest.id})
+        batchPruneRequest=null
+        await sync(true)
+        note('已保留 '+result.kept.length+' 张；已删除 '+result.deleted.length+' 张'+(result.error?'；剩余 '+result.remaining.length+' 张未删除：'+result.error:''),!!result.error)
+      }
+    } finally {batchDecisionBusy=false}
+    return
+  }
   if (op === 'queueStage' || op === 'queueStageOne') {
     if (generating || stagingSnapshot) return
     const payload=currentGenerationPayload(op==='queueStageOne')
@@ -2545,9 +2650,19 @@ async function action(op, key) {
     generating = true
     updateQueueControls()
     try {
-      const plans=snapshots.length
-        ? await api('queue-start',{ids:snapshots.map(s=>s.id),tokens:snapshots.map(s=>s.token),confirmed:true})
-        : await api('generate',{...currentGenerationPayload(),confirmed:true})
+      let plans
+      if (snapshots.length) plans=await api('queue-start',{ids:snapshots.map(s=>s.id),tokens:snapshots.map(s=>s.token),confirmed:true})
+      else if (selectedPreset().enabled) {
+        const saved=selectedPreset(), payload=currentGenerationPayload()
+        const count=payload.count*Math.max(1,payload.scenes.length)*saved.refs.length
+        if(count>100) throw Error('预定批次最多100项任务')
+        if(!await HueDialog.confirm('使用当前工作台配置，按已保存的 '+saved.refs.length+' 组 LoRA 组合顺序生成 '+count+' 项独立请求？',{title:'生成预定批次',confirmLabel:'确认生成'}))return
+        const request={rev:saved.rev,payload,confirmed:true}
+        const fingerprint=JSON.stringify(request)
+        if(presetRunRequest?.fingerprint!==fingerprint) presetRunRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
+        plans=await api('batch-preset-generate',{...request,request_id:presetRunRequest.id})
+        presetRunRequest=null
+      } else plans=await api('generate',{...currentGenerationPayload(),confirmed:true})
       await showSubmittedBatch(plans.map(p=>p.id))
     } finally {
       generating = false
@@ -2791,6 +2906,10 @@ function onInput({ target: el, inputType, isComposing }) {
   }
   if (d.enable !== undefined) fields[d.enable].enabled = el.checked
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
+  if (d.batchArt) {
+    el.checked?batchChosen.add(d.batchArt):batchChosen.delete(d.batchArt)
+    if ($('batchSelectionCount')) $('batchSelectionCount').textContent='已选 '+batchChosen.size+' / '+currentBatchItems().length+' 张'
+  }
   if (el.id === 'comboCategoryFilter') {comboCategoryFilter=el.value; narrow()}
   if (['search', 'category', 'status'].includes(el.id)) narrow()
   if (el.id === 'workflow') return load(el.value).catch((e) => note(e.message))

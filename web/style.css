@@ -796,6 +796,9 @@ a[data-image-preview] { cursor: zoom-in; }
 .batch-art-heading {margin:16px 0 8px;}
 .batch-art-heading h3 {margin:0;}
 .batch-art-heading small {margin-left:auto;}
+.batch-art-heading small:first-of-type {margin-left:0;}
+.batch-art .art-card {position:relative;}
+.batch-art .art-select {position:absolute;right:16px;top:16px;z-index:2;background:var(--surface);border-radius:7px;padding:5px;}
 .job-progress {
   appearance:none;
   display:block;

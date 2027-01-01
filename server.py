@@ -33,6 +33,7 @@ import krea_cards
 import lora_import
 import discovery
 import generation_queue
+import batch_tools
 import comic_export
 from starlette.concurrency import run_in_threadpool
 from comfy_connection import health as comfy_health, recover as comfy_recover, stop_when_idle
@@ -165,7 +166,7 @@ def state(c, light=False):
             }
         )
     arts = [dict(r, info=json.loads(r["info"])) for r in c.execute("select * from art where status<>? order by rowid desc", ("已删除",))]
-    result = dict(jobs=jobs, art=arts, generation_queue=generation_queue.listing(c))
+    result = dict(jobs=jobs, art=arts, generation_queue=generation_queue.listing(c), **batch_tools.state(c))
     if not light:
         records = []
         catalogs = {}
@@ -388,6 +389,14 @@ def command(c, op, data):
         for plan in plans:
             transition(c,plan["id"],"确认生成")
         return plans
+    if op == "batch-preview":
+        return batch_tools.batch_preview(c,data)
+    if op == "batch-hide":
+        return batch_tools.hide(c,data)
+    if op == "batch-preset-save":
+        return batch_tools.save_preset(c,data)
+    if op == "batch-preset-generate":
+        return batch_tools.generate_preset(c,data,lambda payload,key:workbench_batch(c,payload,frozen=True,batch_id=key),lambda:get("/models/loras"))
     if op == "queue-stage":
         return generation_queue.stage(c, data, lambda payload, key:
             workbench_batch(c, payload, frozen=True, batch_id=key))
@@ -599,6 +608,8 @@ def execute(op: str, data: dict):
     try:
         if op == "douyin":
             return douyin_prep.run(data)
+        if op == "batch-prune":
+            return batch_tools.prune(data)
         if op == "decide":
             # 每个决定独立落库，后续文件失败不会回滚已完成的删除记录。
             released = 0
