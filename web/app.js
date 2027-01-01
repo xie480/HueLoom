@@ -69,6 +69,7 @@ let pending = [],
   editing = null,
   chosen = new Set()
 let batchChosen = new Set(), batchSelectionId = '', presetEditing = null, presetSaving = false, presetRunRequest = null, batchPruneRequest = null, batchClearRequest = null, batchDecisionBusy = false
+let presetTrialRequest = null, presetTrialInFlight = false
 const defaultForm = { title: '', count: 1, scenes: '', character: '' }
 const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
@@ -1969,7 +1970,7 @@ function dockQueueLabel() {
 }
 function dockPresetStatus() {
   const p=selectedPreset()
-  return p.enabled?'预定 · '+(p.name||'原有预定队列')+' · '+p.refs.length+' 组'+(queueTotal()?' · 本次优先已有快照':''):''
+  return p.enabled?'预定 · '+(p.name||'原有预定队列')+' · '+p.refs.length+' 组'+(queueTotal()?' · 本次优先已有快照，处理后可试生成':''):''
 }
 function batchDockControls() {
   const status=dockPresetStatus(),info=dockQueuePresentation()
@@ -1978,7 +1979,8 @@ function batchDockControls() {
     dockLoraDrawer(info)+
     '<button type="button" id="dockQueueClear" data-op="queueClear" aria-label="清空待生成请求" '+(queueTotal()?'':'hidden')+'>清空</button>'+
     btn('batchPreset','预定批次')+btn('queueStageOne','追加当前 1 张')+
-    '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small></div>'
+    '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small>'+
+    '<button type="button" id="presetTrialButton" data-op="presetTrial" hidden>试生成</button></div>'
 }
 async function showQueueManager() {
   await prepareQueueLoraSources(queuedSnapshots())
@@ -1986,12 +1988,25 @@ async function showQueueManager() {
   sheet('待生成快照','<div id="snapshotQueueContent">'+snapshotQueueContent()+'</div>',true)
   updateQueueControls()
 }
+function updatePresetTrialControl() {
+  const button=$('presetTrialButton')
+  if(!button)return
+  const p=selectedPreset(),available=p.enabled&&p.refs.length>0
+  button.hidden=!available
+  button.disabled=!available||generating||stagingSnapshot||queueTotal()>0
+  button.textContent=presetTrialInFlight?'试生成中…':'试生成'
+  button.title=queueTotal()?'已有待生成快照，请先处理':available?'仅使用首项：'+presetName(p.refs[0]):''
+  if(presetTrialInFlight)button.setAttribute('aria-busy','true')
+  else button.removeAttribute('aria-busy')
+}
+
 // 提交期间禁用冲突操作；弹窗及浮动栏遵守同一状态。
 function updateQueueControls() {
   const busy = generating || stagingSnapshot
   for (const button of document.querySelectorAll('[data-op="generate"], [data-op="queueStage"], [data-op="queueStageOne"], [data-op="queueRemove"], [data-op="queueRemoveRequest"], [data-op="queueClear"], [data-op="queueDetail"], [data-op="queueManage"], [data-op="queueBack"], [data-op="batchPreset"], [data-op="presetSave"], [data-op="presetAdd"], [data-op="presetUp"], [data-op="presetDown"], [data-op="presetRemove"]')) {
     button.disabled = busy
   }
+  updatePresetTrialControl()
 }
 
 function refreshSnapshotQueue() {
@@ -2006,6 +2021,7 @@ function refreshSnapshotQueue() {
   if($('dockQueueClear')) $('dockQueueClear').hidden=!queueTotal()
   const status=$('dockPresetStatus'),label=dockPresetStatus()
   if(status){status.hidden=!label;if(status.textContent!==label)status.textContent=label}
+  updatePresetTrialControl()
   const generate=document.querySelector('.generation-dock [data-op="generate"]')
   if(generate) generate.textContent=generationButtonLabel()
   if ($('batchCountLabel')) $('batchCountLabel').textContent=batchCountLabel()
@@ -3256,6 +3272,29 @@ async function action(op, key, button) {
     }
     return
   }
+  if (op === 'presetTrial') {
+    if (generating || stagingSnapshot) return
+    const saved=selectedPreset()
+    if (!saved.enabled || !saved.refs.length) throw Error('请先启用非空预定批次')
+    if (queueTotal()) throw Error('已有待生成快照，请先处理后再试生成')
+    const request={rev:saved.rev,queue_id:presetCatalog().active,payload:currentGenerationPayload(true),confirmed:true}
+    const fingerprint=JSON.stringify(request)
+    if(presetTrialRequest?.fingerprint!==fingerprint) presetTrialRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
+    generating=true
+    presetTrialInFlight=true
+    updateQueueControls()
+    try {
+      const plans=await api('batch-preset-trial',{...request,request_id:presetTrialRequest.id})
+      presetTrialRequest=null
+      await showSubmittedBatch(plans.map(p=>p.id))
+      note('已提交试生成 · 1 项')
+    } finally {
+      generating=false
+      presetTrialInFlight=false
+      updateQueueControls()
+    }
+    return
+  }
   if (op === 'generate') {
     if (generating || stagingSnapshot) return
     const snapshots=queuedSnapshots()
@@ -3585,6 +3624,7 @@ async function onClick(event) {
   } finally {
     button.removeAttribute('aria-busy')
     button.disabled = false
+    if(button.dataset.op==='presetTrial')updatePresetTrialControl()
   }
 }
 

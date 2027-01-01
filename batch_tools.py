@@ -426,11 +426,11 @@ def config_for_combo(base,item):
     return cfg
 
 
-def generate_preset(c,data,freeze,inventory):
+def generate_preset(c,data,freeze,inventory,*,trial=False):
     setup(c)
     if data.get("confirmed") is not True: raise ValueError("请确认按预定批次生成")
     request=queue.snapshot_id(data.get("request_id"))
-    token=fingerprint(data)
+    token=fingerprint({"trial": True, "request": data} if trial else data)
     old=c.execute("select digest,jobs from batch_preset_runs where id=?",(request,)).fetchone()
     if old:
         if old["digest"]!=token: raise ValueError("同一生成请求内容已变化")
@@ -445,6 +445,13 @@ def generate_preset(c,data,freeze,inventory):
         raise ValueError("预定批次已变化，请刷新后生成")
     if queue.drafts(c): raise ValueError("已有待生成快照，请先处理或关闭预定批次")
     refs=current["refs"]
+    if not refs:
+        raise ValueError("预定批次为空")
+    if trial:
+        # A trial always uses the current primary prompts, not storyboard
+        # overrides or the requested number of batch candidates.
+        refs=refs[:1]
+        payload.update(count=1,scenes=[])
     total=payload.get("count",1)*max(1,len(payload.get("scenes") or []))*len(refs)
     if total>queue.MAX_QUEUE_JOBS: raise ValueError("预定批次最多100项任务")
     choices=workflow.catalog(name)["presets"] if name=="Anima" and any(isinstance(ref,dict) for ref in refs) else None
@@ -471,6 +478,21 @@ def generate_preset(c,data,freeze,inventory):
             for plan in plans:
                 plan["plan"]["preset_combo"]=copy.deepcopy(info)
             return plans
+        if trial:
+            # Directly append one independent frozen job to the FIFO. Do not
+            # stage, launch, consume or mutate any pending snapshot.
+            entries=freeze_named(group,request)
+            if len(entries)!=1:
+                raise ValueError("试生成只能提交一项请求")
+            queue.freeze_lora_names(c,entries)
+            entry=entries[0]
+            plan=dict(entry["plan"],preset_trial=True,batch=request)
+            stamp=studio.now()
+            c.execute("INSERT INTO jobs VALUES(?,'排队',?,?,null,'',?)",
+                      (entry["id"],studio.encode(plan),stamp,stamp))
+            result=[dict(id=entry["id"])]
+            c.execute("insert into batch_preset_runs values(?,?,?)",(request,token,studio.encode(result)))
+            return result
         queue.stage(c,group,freeze_named)
     snapshots=queue.listing(c)
     result=queue.launch(c,dict(ids=[x["id"] for x in snapshots],tokens=[x["token"] for x in snapshots],confirmed=True))

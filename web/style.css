@@ -1073,6 +1073,8 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 .batch-dock-controls:has(#dockQueueClear:not([hidden])) {grid-template-columns:minmax(0,2fr) minmax(0,1fr);}
 .batch-dock-controls #dockQueueClear {color:#a32e37;justify-self:stretch;}
 .batch-dock-controls #dockPresetStatus {grid-column:1/-1;margin:0;font-size:11px;overflow-wrap:anywhere;}
+.batch-dock-controls:has(#presetTrialButton:not([hidden])) #dockPresetStatus {grid-column:1;align-self:center;}
+.batch-dock-controls #presetTrialButton {grid-column:2;justify-self:stretch;}
 .snapshot-row { margin:7px 0; padding:9px; border:1px solid var(--line); border-radius:6px; }
 .snapshot-header { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; }
 .snapshot-header b, .snapshot-row p { overflow-wrap:anywhere; white-space:pre-wrap; }

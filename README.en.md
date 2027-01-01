@@ -56,6 +56,7 @@ The redesigned GUI unifies navigation, warm colors, heading hierarchy, and card 
 | Seeds | Random, default (original workflow seed), and custom integer modes. Krea 2 has independent first- and second-pass settings; each batch freezes actual seeds |
 | LoRAs and models | Add or remove Anima style / auxiliary-style and Krea 2 first- / second-pass cards dynamically, adjust weights and triggers, and load matching parameters from model previews |
 | Generation controls | Existing workflow switches for speed/quality mode, HighRez, face/eye refinement, and final upscaling; free creation does not require a topic |
+| Preset trial | When a preset queue is enabled, test the first entry against the current primary prompts with one independent candidate, without changing the queue, current settings or snapshots. Disabled while pending snapshots exist |
 | Persistent drafts | Restore the last prompts, LoRAs, presets, parameters, and collapsed-slot states for each model in the same browser, without automatically generating images |
 
 Krea 2 retains independent second-pass and negative prompts; per-line storyboard overrides do not append the extra slots again. Legacy string slots default to enabled. The first visit uses workflow defaults; drafts are separate from official presets and are lost if site data is cleared.

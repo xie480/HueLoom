@@ -425,8 +425,8 @@ def command(c, op, data):
         return batch_tools.manage_preset(c,data)
     if op == "batch-preset-save":
         return batch_tools.save_preset(c,data)
-    if op == "batch-preset-generate":
-        return batch_tools.generate_preset(c,data,lambda payload,key:workbench_batch(c,payload,frozen=True,batch_id=key),lambda:get("/models/loras"))
+    if op in ("batch-preset-generate","batch-preset-trial"):
+        return batch_tools.generate_preset(c,data,lambda payload,key:workbench_batch(c,payload,frozen=True,batch_id=key),lambda:get("/models/loras"),trial=op=="batch-preset-trial")
     if op == "queue-stage":
         return generation_queue.stage(c, data, lambda payload, key:
             workbench_batch(c, payload, frozen=True, batch_id=key))

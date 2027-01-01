@@ -85,6 +85,73 @@ class BatchToolsTests(unittest.TestCase):
             self.assertEqual(self.call("state")["batch_presets"][name],preset)
             self.call("batch-preset-save",dict(workflow=name,expected_rev=0,enabled=False,refs=[]),400)
             self.call("batch-preset-save",dict(workflow=name,expected_rev=1,enabled=False,refs=[a,b]))
+    def test_preset_trial_only_first_entry_idempotent_and_isolated(self):
+        for name in ("Anima","Krea2"):
+            a,b=self.combos(name)
+            spec=workflow.catalog(name)
+            cfg=self.config(name)
+            flag="/enabled" if name=="Anima" else "/on"
+            filekey="/lora_name" if name=="Anima" else "/lora"
+            card=next(x for x in spec["cards"] if not x["refine"])
+            file=spec["values"][card["id"]+filekey]
+            model=next(p["model"] for p in spec["presets"] if not p["disable_turbo_lora"]) if name=="Anima" else None
+            combos=[dict(kind="combo",ref=b,model=model),dict(kind="combo",ref=a,model=model)]
+            single=dict(kind="lora",id=card["id"],file=file,strength=.53,trigger="trial_trigger",model=model,label="single trial")
+            first_entries=[combos[0],single]
+            if name=="Anima":
+                checkpoint=next(p["model"] for p in spec["presets"] if p["model"]!=model)
+                first_entries.append(dict(kind="checkpoint",model=checkpoint))
+            for ref in first_entries:
+                queue=self.call("batch-preset-manage",dict(workflow=name,action="save",name="trial-"+ref["kind"],refs=[ref,combos[1]],activate=True))
+                baseline=self.call("state")["batch_preset_catalog"][name]
+                with studio.db() as c:
+                    before=list(c.execute("select * from generation_snapshots"))
+                payload=dict(config=copy.deepcopy(cfg),count=7,scenes=["must not override current prompt"],title="trial")
+                req=dict(request_id=uuid.uuid4().hex,confirmed=True,rev=queue["rev"],queue_id=queue["id"],payload=payload)
+                self.call("batch-preset-trial",dict(req,confirmed=False),400)
+                self.call("batch-preset-trial",dict(req,rev=queue["rev"]+1),400)
+                result=self.call("batch-preset-trial",req)
+                self.assertEqual(len(result),1)
+                self.assertEqual(self.call("batch-preset-trial",req),result)
+                self.call("batch-preset-generate",req,400)
+                plan=self.call("job",dict(id=result[0]["id"]))
+                self.assertTrue(plan["preset_trial"])
+                self.assertEqual(plan["batch"],req["request_id"])
+                self.assertNotIn("queue_snapshot",plan)
+                self.assertEqual(plan["preset_combo"]["kind"],ref["kind"])
+                self.assertIn("baseline",plan["summary"]["positive"])
+                self.assertNotIn("must not override",plan["summary"]["positive"])
+                self.assertNotIn("old must not leak",plan["summary"]["positive"])
+                if name=="Anima":
+                    self.assertIn("slot extra",plan["summary"]["positive"])
+                    self.assertEqual(plan["config"]["values"]["2151:3/value"],cfg["values"]["2151:3/value"])
+                    self.assertEqual(plan["summary"]["model"],ref["model"])
+                    self.assertEqual(plan["graph"]["1736:1987"]["inputs"]["batch_size"],1)
+                else:
+                    self.assertEqual(plan["summary"]["seeds"][-1],98765)
+                    self.assertEqual(plan["graph"]["508"]["inputs"]["batch_size"],1)
+                if ref["kind"]=="checkpoint":
+                    self.assertEqual(plan["summary"]["loras"],[])
+                else:
+                    self.assertEqual(len(plan["summary"]["loras"]),1)
+                    self.assertEqual(plan["summary"]["loras"][0]["strength"],.75 if ref["kind"]=="combo" else .53)
+                    self.assertIn("trigger_b" if ref["kind"]=="combo" else "trial_trigger",
+                                  plan["summary"]["positive"])
+                self.assertEqual(self.call("state")["batch_preset_catalog"][name],baseline)
+                self.assertEqual(payload["config"],cfg)
+                with studio.db() as c:
+                    self.assertEqual([tuple(r) for r in c.execute("select * from generation_snapshots")],[tuple(r) for r in before])
+                    self.assertEqual(c.execute("select state from jobs where id=?",(result[0]["id"],)).fetchone()[0],"排队")
+            # A snapshot created in another tab is neither consumed nor changed.
+            staged=self.call("queue-stage",dict(request_id=uuid.uuid4().hex,config=cfg,count=1,scenes=[],title="pending"))
+            pending=self.call("state")["generation_queue"]
+            nextreq=dict(req,request_id=uuid.uuid4().hex)
+            self.call("batch-preset-trial",nextreq,400)
+            self.assertEqual(self.call("state")["generation_queue"],pending)
+            self.call("queue-remove",dict(id=staged["id"],token=pending[0]["token"],confirmed=True))
+            self.call("batch-preset-manage",dict(workflow=name,action="select",id=None))
+            self.call("batch-preset-trial",nextreq,400)
+
     def test_named_queues_legacy_list_and_selected_version_isolation(self):
         a,b=self.combos("Anima")
         legacy=self.call("batch-preset-save",dict(workflow="Anima",expected_rev=0,enabled=True,refs=[a]))
