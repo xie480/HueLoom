@@ -62,6 +62,7 @@ function photoPage() {
   $('dy').onclick = photoClick
   if (photoDraft) {
     $('dy').oninput = photoPreview
+    phoneBind()
     photoPreview()
   }
 }
@@ -105,8 +106,9 @@ function photoEditor() {
       <p>${esc(r.data.folder)} ${esc(r.data.actual)} ${esc(r.data.link)} ${esc(r.data.error)}</p>
       <details><summary>素材版本与设置</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details></details>`).join('')}</details>`:''}
     </div>
-    <div class="dy-preview"><h2>手机近似预览</h2>
-    <div class="dy-phone"><img id="dy-image" alt="图片不可用"><p id="dy-text"></p></div>
+    <div class="dy-preview"><h2>观众视角</h2>
+    <small>本地预览 · 互动数据与推荐内容为示例</small>
+    ${phoneMarkup()}
     <small>按预览比例导出白底 JPEG。单张本地上限 10 MiB，数量参考分享 SDK，网页要求以投稿页为准。</small></div>`
 }
 
@@ -120,6 +122,160 @@ function photoCaption(prefs) {
   return [prefs.title,prefs.body,prefs.tags].map(v=>v.trim()).filter(Boolean).join('\n')
 }
 
+// 以两张实机图为坐标基准，互动数字仅用于判断遮挡，控件不连接平台。
+function phoneMarkup() {
+  const icons = [
+    'M12 21C-7 9 5 -2 12 6C19 -2 31 9 12 21Z',
+    'M12 2C0 2 -2 17 10 19L13 22L14 19C26 17 25 2 12 2Z',
+    'M12 2L15 9L23 10L17 15L18 22L12 18L5 22L7 15L1 10L9 9Z',
+    'M2 20Q2 8 14 7V2L23 11L14 20V15Q7 14 2 20Z'
+  ]
+  // 同一套图形在推荐页填充、详情页描边。
+  const actions=icons.map((path,i)=>`<span><svg viewBox="0 0 24 24"><path d="${path}"/>${i===1?'<path d="M7 11h.1M12 11h.1M17 11h.1" stroke="var(--dots)" stroke-width="2.5"/>':''}</svg>${['1.2万','62','6500','977'][i]}</span>`).join('')
+  const search='<svg viewBox="0 0 24 24"><circle cx="10" cy="10" r="8"/><path d="M16 16L23 23"/></svg>'
+  return `<div class="dy-phone" id="dy-phone" tabindex="0" role="group" aria-label="图文预览，左右方向键换图">
+    <div class="dy-feed" aria-hidden="true">
+      <div class="dy-tabs"><svg viewBox="0 0 24 24"><path d="M2 4H22M2 11H18M2 18H13"/></svg><span>播　团购　广州　关注　商城</span><strong>推荐</strong>${search}</div>
+      <div class="dy-recommend">👍︎ 共90人推荐 〉</div>
+      <div class="dy-game"><svg viewBox="0 0 24 24"><path fill="white" stroke="none" d="M5 6Q12 7 19 6L21 18Q21 21 16 16H8Q3 21 3 18Z"/><path stroke="#fe2850" d="M6 11h4M8 9v4M15 12h.1M18 10h.1"/></svg> 游戏 │ 明日方舟… · 免下载立即玩</div>
+      <div class="dy-nav"><span>首页⇄</span> <span>朋友</span><strong>＋</strong><span>消息<sup>4</sup></span>我</div>
+    </div>
+    <div class="dy-detail">
+      <div class="dy-status" aria-hidden="true">16:33 <span>◉　5G ▴▴　◔ 50% ◯</span></div>
+      <div class="dy-author"><button id="dy-back" aria-label="返回推荐流"><svg viewBox="0 0 24 24"><path d="M16 2L6 12L16 22"/></svg></button><img alt=""><strong></strong><span>关注</span>${search}</div>
+    </div>
+    <div class="dy-scroll">
+      <div class="dy-stage">
+        <img id="dy-image" draggable="false" alt="图片不可用">
+        <span id="dy-count" aria-live="polite"></span>
+        <div class="dy-tools dy-detail" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M2 20V7H7L9 4H15L17 7H22V20Z"/><circle cx="12" cy="13" r="4"/></svg><span>▶</span></div>
+        <div id="dy-bars" role="slider" aria-label="当前图片" aria-valuemin="1" tabindex="0"></div>
+      </div>
+      <div class="dy-detail">
+        <div class="dy-topic"><strong></strong><span>│ 221人参与</span>去发布 〉</div>
+        <div class="dy-full"><strong></strong><p></p><span></span></div>
+      </div>
+    </div>
+    <div class="dy-feed dy-copy"><div><strong></strong><span>▣ 图文</span></div>
+      <div class="dy-excerpt"><p id="dy-text"></p><button id="dy-expand">展开</button></div>
+    </div>
+    <div class="dy-actions" aria-hidden="true">
+      <div class="dy-feed dy-avatar"><img alt=""><i>＋</i></div>
+      <div class="dy-detail">✎ 说点什么…</div>${actions}
+      <div class="dy-feed dy-record"><img alt=""><span>拍同款</span></div>
+    </div>
+    <div class="dy-system"></div>
+  </div>`
+}
+
+// 将导出比例适配到当前画框，保留完整裁切结果，空余区域由背景填充。
+function phoneFit() {
+  const image=$('dy-image')
+  const ratio=$('dy-ratio').value
+  const [w,h]=ratio==='原图'?[image.naturalWidth,image.naturalHeight]:ratio.split(':').map(Number)
+  if (!w || !h) return
+  const available=$('dy-phone').classList.contains('expanded')?1168:1280
+  const factor=Math.min(available/w,available*1870/1280/h)
+  image.style.width=w*factor/12.8+'cqw'
+  image.style.height=h*factor/12.8+'cqw'
+}
+
+// 更新草稿字段和页码，避免编辑时重取原图或重置展开状态。
+function phoneUpdate() {
+  const phone=$('dy-phone')
+  const {title,body,tags,account}=photoPrefs()
+  const name=account.trim().replace(/^@/,'')||'账号别名'
+  phone.querySelector('.dy-author strong').textContent=name
+  phone.querySelector('.dy-copy strong').textContent='@'+name
+  $('dy-text').textContent=photoCaption({title,body,tags})
+  phone.querySelector('.dy-full strong').textContent=title
+  phone.querySelector('.dy-full p').textContent=body
+  phone.querySelector('.dy-full span').textContent=tags
+  const topic=phone.querySelector('.dy-topic')
+  topic.hidden=!tags.trim()
+  topic.querySelector('strong').textContent='# '+tags.trim().split(/\s/)[0].replace(/^#/,'')
+  const {images}=photoDraft.data
+  const index=images.indexOf(photoFocus)
+  const image=$('dy-image')
+  if (image.dataset.id!==photoFocus) {
+    image.dataset.id=photoFocus
+    image.src='/media/art/'+encodeURIComponent(photoFocus)
+    phone.style.setProperty('--art',`url("${image.src}")`)
+  }
+  // 没有登录头像，固定使用封面缩略图，翻页时账号视觉保持不变。
+  const cover=photoDraft.data.cover
+  if (phone.dataset.cover!==cover) {
+    phone.dataset.cover=cover
+    for (const avatar of phone.querySelectorAll('img:not(#dy-image)')) {
+      avatar.src='/media/art/'+encodeURIComponent(cover)+'?thumb=true'
+    }
+  }
+  phoneFit()
+  const bars=$('dy-bars')
+  bars.hidden=$('dy-count').hidden=images.length===1
+  if (bars.childElementCount!==images.length) bars.innerHTML='<i></i>'.repeat(images.length)
+  bars.setAttribute('aria-valuemax',images.length)
+  bars.setAttribute('aria-valuenow',index+1)
+  for (const bar of bars.children) bar.classList.toggle('current',bar===bars.children[index])
+  $('dy-count').textContent=(index+1)+'/'+images.length
+}
+
+// 同步预览与编排焦点，换图不改动封面、顺序或草稿脏状态。
+function phoneSeek(index) {
+  const id=photoDraft.data.images[index]
+  if (!id || id===photoFocus) return
+  photoFocus=id
+  photoPreview()
+}
+
+// 绑定当前预览实例，纵向手势交给浏览器，分段轨道支持连续拖动。
+function phoneBind() {
+  const phone=$('dy-phone')
+  const stage=phone.querySelector('.dy-stage')
+  const bars=$('dy-bars')
+  $('dy-image').onload=phoneFit
+  // 切换详情时保持当前图片并将正文滚动位置归零。
+  function expand(open) {
+    phone.classList.toggle('expanded',open)
+    phone.querySelector('.dy-scroll').scrollTop=0
+    phoneFit()
+    $(open?'dy-back':'dy-expand').focus({preventScroll:true})
+  }
+  $('dy-expand').onclick=()=>expand(true)
+  $('dy-back').onclick=()=>expand(false)
+  phone.onkeydown=e=>{
+    if (e.key==='Escape') expand(false)
+    if (!['ArrowLeft','ArrowRight'].includes(e.key)) return
+    e.preventDefault()
+    phoneSeek(photoDraft.data.images.indexOf(photoFocus)+(e.key==='ArrowLeft'?-1:1))
+  }
+  // 轨道命中范围包含横杠间隙，边缘按首尾图片处理。
+  function scrub(x) {
+    const rect=bars.getBoundingClientRect()
+    const count=photoDraft.data.images.length
+    phoneSeek(Math.max(0,Math.min(count-1,Math.floor((x-rect.left)*count/rect.width))))
+  }
+  let start
+  stage.onpointerdown=e=>{
+    if (!e.isPrimary || e.button!==0) return
+    start={x:e.clientX,y:e.clientY,track:bars.contains(e.target)}
+    stage.setPointerCapture(e.pointerId)
+    if (start.track) scrub(e.clientX)
+  }
+  stage.onpointermove=e=>{
+    if (start?.track && stage.hasPointerCapture(e.pointerId)) scrub(e.clientX)
+  }
+  stage.onpointerup=e=>{
+    if (!start || !stage.hasPointerCapture(e.pointerId)) return
+    const dx=e.clientX-start.x
+    const threshold=Math.max(stage.clientWidth*.09,Math.abs(e.clientY-start.y))
+    if (start.track) scrub(e.clientX)
+    else if (Math.abs(dx)>threshold) phoneSeek(photoDraft.data.images.indexOf(photoFocus)-Math.sign(dx))
+    start=null
+  }
+  stage.onpointercancel=()=>{start=null}
+}
+
 // 同步选中图片与预览，避免键入时重新加载图片。
 function photoPreview(event) {
   if (event) photoDirty=true
@@ -127,13 +283,9 @@ function photoPreview(event) {
     const t=latest('douyin_template').find(r=>r.id===event.target.value)
     for (const k of prefKeys) $('dy-'+k).value=t.data[k]
   }
-  $('dy-text').textContent=photoCaption(photoPrefs())
-  const image=$('dy-image')
-  const ratio=$('dy-ratio').value
-  image.style.aspectRatio=ratio==='原图'?'auto':ratio.replace(':','/')
+  phoneUpdate()
   if (event) return
   const d=photoDraft.data
-  image.src='/media/art/'+encodeURIComponent(photoFocus)
   $('dy-strip').innerHTML=d.images.map((id,i)=>`<button data-dy="focus" data-id="${esc(id)}" aria-pressed="${id===photoFocus}">
     <img alt="" src="/media/art/${encodeURIComponent(id)}?thumb=true">${i+1}${id===d.cover?' 封面':''}</button>`).join('')
   const strip=$('dy-strip')
