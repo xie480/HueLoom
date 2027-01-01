@@ -1340,6 +1340,14 @@ function snapshotQueuePanel() {
   previousQueue=JSON.stringify(queuedSnapshots())
   return '<section class="snapshot-queue"><h3>待生成快照</h3><div id="snapshotQueueContent">'+snapshotQueueContent()+'</div></section>'
 }
+// 提交期间同步禁用冲突操作，重绘后的按钮也遵守同一状态。
+function updateQueueControls() {
+  const busy = generating || stagingSnapshot
+  for (const button of document.querySelectorAll('[data-op="generate"], [data-op="queueStage"], [data-op="queueRemove"]')) {
+    button.disabled = busy
+  }
+}
+
 function refreshSnapshotQueue() {
   const panel=$('snapshotQueueContent')
   if(!panel) return
@@ -1347,6 +1355,7 @@ function refreshSnapshotQueue() {
   if (next!==previousQueue) {
     panel.innerHTML=snapshotQueueContent()
     previousQueue=next
+    updateQueueControls()
   }
   const generate=document.querySelector('.generation-dock [data-op="generate"]')
   if(generate) generate.textContent=generationButtonLabel()
@@ -1731,6 +1740,7 @@ function render() {
   if (dock) {
     fitInspector(dock)
     dockSize.observe(dock)
+    updateQueueControls()
     document.querySelector('main aside').scrollTop = inspectorTop
   }
   if(selected===4) refreshCandidates(true)
@@ -1876,7 +1886,6 @@ async function showSubmittedBatch(ids) {
   watchedJobs = [...ids]
   setResultsCollapsed(false)
   sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
-  if ($('modal').open) $('modal').close()
   await sync()
   // 提交期间用户仍可能编辑、切页，仅更新仍在显示的批次，保留光标与输入法状态。
   if (selected !== 0 || !$('workspaceProgress')) return
@@ -2173,36 +2182,52 @@ async function action(op, key) {
     const fingerprint=JSON.stringify(payload)
     if (queueStageRequest?.fingerprint!==fingerprint)
       queueStageRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
-    stagingSnapshot=true
+    stagingSnapshot = true
+    updateQueueControls()
     try {
       await api('queue-stage',{...payload,request_id:queueStageRequest.id})
       await sync(true)
       queueStageRequest=null
       note('已加入待生成快照，可继续修改当前配置')
-    } finally {stagingSnapshot=false}
+    } finally {
+      stagingSnapshot = false
+      updateQueueControls()
+    }
     return
   }
   if (op === 'queueRemove') {
     if (generating || stagingSnapshot) return
     if (!await HueDialog.confirm('只移除这组尚未生成的快照，不影响已提交任务。',{title:'移除批次快照',confirmLabel:'移除'})) return
-    await api('queue-remove',{id:key,confirmed:true})
-    await sync(true)
+    stagingSnapshot = true
+    updateQueueControls()
+    try {
+      await api('queue-remove',{id:key,confirmed:true})
+      await sync(true)
+    } finally {
+      stagingSnapshot = false
+      updateQueueControls()
+    }
     return
   }
   if (op === 'generate') {
     if (generating || stagingSnapshot) return
     const snapshots=queuedSnapshots()
     generating = true
+    updateQueueControls()
     try {
       const plans=snapshots.length
         ? await api('queue-start',{ids:snapshots.map(s=>s.id),confirmed:true})
         : await api('generate',{...currentGenerationPayload(),confirmed:true})
       await showSubmittedBatch(plans.map(p=>p.id))
-    } finally {generating = false}
+    } finally {
+      generating = false
+      updateQueueControls()
+    }
     return
   }
   if (op === 'confirm') {
     await api('task', { ids: pending, action: '确认生成' })
+    $('modal').close()
     // 图库放大与历史任务确认仍按原流程返回工作台。
     if (selected !== 0) {
       selected = 0
