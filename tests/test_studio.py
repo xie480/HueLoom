@@ -99,6 +99,100 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 comfy_connection.port_owners()
 
+    def test_positive_slots_anima(self):
+        """附加槽只影响有效主正向；真实原生图、摘要与复用配置一致。"""
+        import copy
+        for card in workflow.catalog("Anima")["cards"]:
+            self.values[card["id"] + "/enabled"] = False
+        self.values.update({"2151:1/value": False, "2177:2180/value": False,
+                            "890:1864/seed": 123})
+        fields = json.loads(self.values[workflow.STUDIO])
+        for field in fields:
+            if field["pane"] == "positive":
+                field["text"] = "inactive old prompt"
+                field["enabled"] = field["label"] == "General Tags" and field["id"] == "positive_general"
+                if field["enabled"]:
+                    field["text"] = "base, "
+        self.values[workflow.STUDIO] = json.dumps(fields)
+        baseline = workflow.compile_plan(self.config, "slot-test")
+        self.config["positive_slots"] = [" ", "", ",\n"]
+        empty = workflow.compile_plan(self.config, "slot-test")
+        self.assertEqual(empty["graph"], baseline["graph"])
+        self.assertEqual(empty["summary"], baseline["summary"])
+        raw = [" first, ", "", " (second, detail:1.2) ", "third"]
+        self.config["positive_slots"] = copy.deepcopy(raw)
+        plan = workflow.compile_plan(self.config, "slot-test")
+        graph_fields = json.loads(plan["graph"]["1945"]["inputs"]["advanced_fields"])
+        native = next(f for f in graph_fields if f["enabled"] and f["pane"] == "positive")
+        self.assertEqual(native["text"], "base, first, (second, detail:1.2), third")
+        self.assertRegex(plan["summary"]["positive"], r"base, first, .*second.*detail.*third")
+        self.assertEqual(plan["summary"]["negative"], baseline["summary"]["negative"])
+        self.assertEqual(plan["config"]["values"][workflow.STUDIO], self.values[workflow.STUDIO])
+        self.assertEqual(plan["config"]["positive_slots"], raw)
+        self.assertEqual(workflow.compile_plan(plan["config"], "slot-test")["graph"], plan["graph"])
+        # 测试正向复用同一组槽位，普通 Studio 仍原封不动。
+        self.values.update({"2151:1/value": True, "2151:2/value": "testbase",
+                            "2151:3/value": "neg", "2177:2181/value": False})
+        plan = workflow.compile_plan(self.config, "slot-test")
+        self.assertEqual(plan["summary"]["positive"], "testbase, first, (second, detail:1.2), third")
+        self.assertEqual(plan["graph"]["2151:2"]["inputs"]["value"], plan["summary"]["positive"])
+        self.assertEqual(plan["graph"]["1945"]["inputs"]["advanced_fields"], self.values[workflow.STUDIO])
+        self.assertEqual(plan["summary"]["negative"], "neg")
+        # 原主正向全部禁用时，附加槽仍生效、禁用内容不回来。
+        for field in fields:
+            if field["pane"] == "positive":
+                field["enabled"] = False
+        self.values.update({"2151:1/value": False, workflow.STUDIO: json.dumps(fields)})
+        plan = workflow.compile_plan(self.config, "slot-test")
+        self.assertIn("first", plan["summary"]["positive"])
+        self.assertNotIn("inactive old prompt", plan["summary"]["positive"])
+        self.assertNotIn("base", plan["summary"]["positive"])
+
+    def test_positive_slots_krea(self):
+        """首采按顺序拼接；触发词与二采、负向保持既有独立语义。"""
+        spec = workflow.catalog("Krea2")
+        config = {k: spec[k] for k in ("name", "version", "values", "krea_layout")}
+        values = config["values"]
+        for card in spec["cards"]:
+            values[card["id"] + "/on"] = False
+        first = next(c for c in spec["cards"] if not c["refine"])
+        second = next(c for c in spec["cards"] if c["refine"])
+        for card, word in ((first, "firsttrigger"), (second, "secondtrigger")):
+            prefix = card["id"] + "/"
+            values.update({prefix + "on": True, prefix + "strength": 1.0,
+                           prefix + "trigger_words": word})
+        values.update({"537/value": "base, ", "539/value": "negative", "18/text": "independent",
+                       "504/seed": 123, "19/seed": 456})
+        config["positive_slots"] = ["alpha", " ", "beta, "]
+        plan = workflow.compile_plan(config, "slot-test")
+        self.assertEqual(plan["summary"]["positive"], "firsttrigger, base, alpha, beta")
+        self.assertEqual(plan["graph"]["537"]["inputs"]["value"], plan["summary"]["positive"])
+        self.assertEqual(plan["summary"]["second"], "secondtrigger, independent")
+        self.assertEqual(plan["graph"]["18"]["inputs"]["text"], plan["summary"]["second"])
+        self.assertEqual(plan["summary"]["negative"], "negative")
+        self.assertEqual(plan["config"]["values"]["537/value"], "base, ")
+        values["537/value"] = ""
+        self.assertEqual(workflow.compile_plan(config, "slot-test")["summary"]["positive"],
+                         "firsttrigger, alpha, beta")
+        for invalid in (None, "alpha", [1], [{"text": "alpha"}]):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(ValueError, "槽位"):
+                workflow.compile_plan(dict(config, positive_slots=invalid), "slot-test")
+
+    def test_positive_slots_storyboard(self):
+        """现有逐行分镜覆盖主正向，不会叠加普通槽位或污染当前草稿。"""
+        self.values.update({"2151:1/value": True, "2151:2/value": "base"})
+        self.config["positive_slots"] = ["slot alpha", "slot beta"]
+        with studio.db() as c:
+            plans = server.workbench_batch(c, dict(title="slot", config=self.config,
+                                                  scenes=["scene one", "scene two"], count=1), frozen=True)
+        for item, scene in zip(plans, ["scene one", "scene two"]):
+            plan = item["plan"]
+            self.assertIn(scene, plan["summary"]["positive"])
+            self.assertNotIn("slot alpha", plan["summary"]["positive"])
+            self.assertEqual(plan["graph"]["2151:2"]["inputs"]["value"], scene)
+            self.assertNotIn("positive_slots", plan["config"])
+        self.assertEqual(self.config["positive_slots"], ["slot alpha", "slot beta"])
+
     def test_direct_generate_and_scoped_batch_cancellation(self):
         headers={"X-HueLoom":"local"}
         self.config["values"]["1736:1987/batch_size"]=2

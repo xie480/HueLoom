@@ -206,8 +206,49 @@ def krea_prompt(base, members):
     return ", ".join(words + ([base] if base.strip() else [])) if words else base
 
 
+def positive_slot_texts(config):
+    """校验绘序附加正向槽位；旧配置可不含此字段。"""
+    slots = config.get("positive_slots", [])
+    if not isinstance(slots, list) or not all(isinstance(text, str) for text in slots):
+        raise ValueError("正向提示词槽位必须为文本列表")
+    return [text.strip(" ,\t\r\n") for text in slots if text.strip(" ,\t\r\n")]
+
+
+def append_positive_slots(base, slots):
+    """仅在存在有效槽位时拼接，保留旧配置原文和槽内语法。"""
+    if not slots:
+        return base
+    base = base.strip(" ,\t\r\n")
+    return ", ".join(([base] if base else []) + slots)
+
+
+def with_anima_positive_slots(fields, slots):
+    """将槽位编译为原生 General Tags，不修改持久化 Studio 字段。"""
+    if not slots:
+        return fields
+    main = next((f for f in fields if f["pane"] == "positive" and f["label"] == "General Tags" and f["enabled"]), None)
+    if main is None:
+        # 主字段全部禁用时，槽位仍独立生效；不复活禁用字段的旧文本。
+        main = next((f for f in fields if f["pane"] == "positive" and f["label"] == "General Tags"), None)
+        if main is None:
+            ident = "positive_general_hueloom_slots"
+            while any(f.get("id") == ident for f in fields):
+                ident += "_"
+            main = dict(id=ident, pane="positive", type="general", label="General Tags", height=120,
+                        heightMode="auto", pin=False, enabled=True, text="")
+            fields.append(main)
+        else:
+            main.update(enabled=True, text="")
+    main["text"] = append_positive_slots(main["text"], slots)
+    return fields
+
+
 def compile_plan(config, job):
     """编译已选版本与输入；只改 API 副本，不接受客户端传入节点或连接。"""
+    config = dict(config)
+    slots = positive_slot_texts(config)
+    if "positive_slots" in config:
+        config["positive_slots"] = list(config["positive_slots"])
     name = config["name"]
     layout = config.get("anima_layout" if name == "Anima" else "krea_layout", anima_cards.empty_layout())
     spec = catalog(name, layout)
@@ -235,15 +276,17 @@ def compile_plan(config, job):
         if preset is None:
             raise ValueError("模型不在当前 Checkpoint 预设中")
         quality = values["2140/value"]
+        test = values["2151:1/value"]
         fields = json.loads(values[STUDIO])
+        if not test:
+            fields = with_anima_positive_slots(fields, slots)
         positive, negative, quality_pos, quality_neg, *_ = _build_advanced_prompts(
             fields,
             values["1945/use_anima_mod_guidance"],
             values["1945/use_negative_anima_mod_guidance"],
             values["1945/pin_trigger_tags_to_front"],
         )
-        test = values["2151:1/value"]
-        pos = values["2151:2/value"] if test else positive
+        pos = append_positive_slots(values["2151:2/value"], slots) if test else positive
         neg = values["2151:3/value"] if test else negative
         if values["2177:2180/value"]:
             pos += ", " + values[PROFILE["positive"]]
@@ -269,7 +312,7 @@ def compile_plan(config, job):
         model = preset["model"]
     else:
         model = values["497:494/unet_name"]
-        pos, neg = values["537/value"], values["539/value"]
+        pos, neg = append_positive_slots(values["537/value"], slots), values["539/value"]
         secondary = values["18/text"]
         for card in spec["cards"]:
             key = card["id"] + "/"
@@ -311,6 +354,11 @@ def compile_plan(config, job):
         target[path[-1]] = value
     words = [c["trigger"] for c in active if c["trigger"] and not c["refine"]]
     all_words = [c["trigger"] for c in active if c["trigger"]]
+    if name == "Anima" and slots:
+        if test:
+            graph["2151:2"]["inputs"]["value"] = append_positive_slots(values["2151:2/value"], slots)
+        else:
+            graph["1945"]["inputs"]["advanced_fields"] = json.dumps(fields, ensure_ascii=False)
     if name == "Krea2":
         # Two independent model/CLIP loaders: stage 2 is not cumulative.
         pos = krea_prompt(pos, [c for c in active if not c["refine"]])

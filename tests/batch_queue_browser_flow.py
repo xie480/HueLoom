@@ -66,6 +66,28 @@ def test():
                     expect(second).to_be_checked()
                     page.locator('[data-param="2151:1/value"]').set_checked(True)
                     page.locator('[data-param="2151:2/value"]').fill("first snapshot positive")
+                    # 添加、删中间槽、空槽、粘贴过滤和即刻刷新持久化。
+                    for _ in range(4):
+                        page.locator('[data-op=addPositiveSlot]').click()
+                    slots=page.locator('[data-positive-slot]')
+                    expect(slots).to_have_count(4)
+                    slots.nth(0).fill("ordered alpha, ")
+                    slots.nth(1).fill("remove me")
+                    slots.nth(2).fill(" ")
+                    slots.nth(3).evaluate("""el => {
+                        const clipboardData = new DataTransfer()
+                        clipboardData.setData('text/plain', '@slot_trigger, ordered omega')
+                        el.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
+                    }""")
+                    expect(slots.nth(3)).to_have_value("ordered omega")
+                    page.locator('[data-op=removePositiveSlot]').nth(1).click()
+                    expect(slots).to_have_count(3)
+                    expect(slots.nth(2)).to_have_value("ordered omega")
+                    page.reload()
+                    expect(slots).to_have_count(3)
+                    expect(slots.nth(0)).to_have_value("ordered alpha, ")
+                    expect(slots.nth(2)).to_have_value("ordered omega")
+                    expect(page.locator('[data-param="2151:2/value"]')).to_have_value("first snapshot positive")
                     page.locator('[data-param="2189/switch"]').set_checked(True)
                     page.locator('[data-overwrite-upscale]').set_checked(True)
                     page.locator('[data-form=title]').fill("first frozen")
@@ -75,7 +97,10 @@ def test():
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 2 项")
                     assert api("state")["jobs"]==[]
                     first_queue=api("state")["generation_queue"][0]
-                    assert "first snapshot positive" in first_queue["prompts"][0]["positive"]
+                    assert "first snapshot positive, ordered alpha, ordered omega" in first_queue["prompts"][0]["positive"]
+                    assert "remove me" not in first_queue["prompts"][0]["positive"]
+                    slots.nth(0).fill("changed after snapshot")
+                    assert api("state")["generation_queue"][0]==first_queue
                     assert first_queue["final_upscale"] is True and first_queue["overwrite_upscale"] is True
                     expect(page.locator('#snapshotQueueContent')).to_contain_text("放大覆盖原图")
                     page.locator('[data-param="2189/switch"]').set_checked(False)
@@ -85,7 +110,10 @@ def test():
                     page.locator('#workflow + .select-trigger').click()
                     page.locator('#workflow-menu [role=option]').nth(1).click()
                     expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
+                    expect(slots).to_have_count(0)
                     page.locator('[data-param="537/value"]').fill("second snapshot positive")
+                    page.locator('[data-op=addPositiveSlot]').click()
+                    slots.nth(0).fill("krea slot")
                     page.locator('[data-form=title]').fill("second frozen")
                     page.locator('[data-form=count]').fill("1")
                     page.locator('[data-op=queueStage]').click()
@@ -94,6 +122,18 @@ def test():
                     page.reload()
                     expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(2)
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 3 项")
+                    expect(slots).to_have_count(1)
+                    expect(slots.nth(0)).to_have_value("krea slot")
+                    # 返回 Anima 恢复自己的槽位；再次切换仍恢复 Krea2。
+                    page.locator('#workflow + .select-trigger').click()
+                    page.locator('#workflow-menu [role=option]').nth(0).click()
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    expect(slots).to_have_count(3)
+                    expect(slots.nth(0)).to_have_value("changed after snapshot")
+                    page.locator('#workflow + .select-trigger').click()
+                    page.locator('#workflow-menu [role=option]').nth(1).click()
+                    expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
+                    expect(slots.nth(0)).to_have_value("krea slot")
                     page.locator('[data-param="537/value"]').fill("unsaved current prompt")
                     page.evaluate("window.scrollTo(0, Math.min(1100,document.documentElement.scrollHeight-innerHeight))")
                     before=page.evaluate("scrollY")
@@ -106,6 +146,22 @@ def test():
                     assert len(rows)==3
                     assert [x["plan"]["title"] for x in reversed(rows)]==["first frozen","first frozen","second frozen"]
                     assert all("unsaved current prompt" not in x["plan"]["summary"]["positive"] for x in rows)
+                    assert all("first snapshot positive, ordered alpha, ordered omega" in x["plan"]["summary"]["positive"] for x in rows if x["workflow"]=="Anima")
+                    assert all("second snapshot positive, krea slot" in x["plan"]["summary"]["positive"] for x in rows if x["workflow"]=="Krea2")
+                    assert all("changed after snapshot" not in x["plan"]["summary"]["positive"] for x in rows)
+                    # 读取已确认任务实际冻结的 API 图，排除仅预览拼接成功。
+                    with studio.db() as conn:
+                        stored=[json.loads(row[0]) for row in conn.execute("select plan from jobs")]
+                    for plan in stored:
+                        if plan["config"]["name"]=="Anima":
+                            assert plan["graph"]["2151:2"]["inputs"]["value"]=="first snapshot positive, ordered alpha, ordered omega"
+                            assert plan["config"]["values"]["2151:2/value"]=="first snapshot positive"
+                            assert plan["config"]["positive_slots"]==["ordered alpha, "," ","ordered omega"]
+                        else:
+                            assert plan["graph"]["537"]["inputs"]["value"]==plan["summary"]["positive"]
+                            assert "second snapshot positive, krea slot" in plan["graph"]["537"]["inputs"]["value"]
+                            assert plan["config"]["values"]["537/value"]=="second snapshot positive"
+                            assert plan["config"]["positive_slots"]==["krea slot"]
                     assert all(x["confirmed"] and x["state"]=="排队" for x in rows)
                     assert len({x["plan"]["batch"] for x in rows})==1
                     assert all(x["plan"]["summary"]["overwrite_upscale"] is True for x in rows if x["workflow"]=="Anima")

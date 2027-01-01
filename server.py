@@ -223,6 +223,9 @@ def batch(c, data, *, frozen=False, batch_id=None):
         config = copy.deepcopy(data["config"])
         values = config["values"]
         if scene:
+            # 分镜完整替换当前主正向文本（含附加槽位），保留其他原生字段。
+            workflow.positive_slot_texts(config)
+            config.pop("positive_slots", None)
             if config["name"] == "Krea2":
                 values["537/value"] = scene
             elif values["2151:1/value"]:
