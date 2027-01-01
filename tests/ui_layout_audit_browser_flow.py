@@ -47,9 +47,11 @@ def test():
                     errors=[];page.on("pageerror",lambda e:errors.append(str(e)))
                     page.goto(addr)
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    assert page.locator('#nav [data-op="page"]').evaluate_all("els=>els.map(el=>el.dataset.key)")==["0","2","6","3","4","5"]
+
                     for width,height in [(1440,950),(390,844)]:
                         page.set_viewport_size({"width":width,"height":height})
-                        for key,label,title in [("0","workbench","生图工作台"),("6","preset","预定队列"),("2","gallery","作品图库"),("3","combos","组合管理"),("1","topics","题材管理"),("4","discovery","探索与任务"),("5","publication","发布管理")]:
+                        for key,label,title in [("0","workbench","生图工作台"),("2","gallery","作品图库"),("6","preset","预定队列"),("3","combos","组合管理"),("4","discovery","探索与任务"),("5","publication","发布管理")]:
                             page.locator(f'#nav [data-op="page"][data-key="{key}"]').click()
                             expect(page.locator("#main h1")).to_have_text(title)
                             assert page.locator("select:visible").count()==0,(label,width)
@@ -57,6 +59,9 @@ def test():
                             assert dims[1]<=width and dims[2]<=width,(label,dims)
                             print(label,width,dims,flush=True)
                             page.screenshot(path=str(out/f"audit-{label}-{width}.png"))
+                        # Old page key redirects to discovery instead of rendering a dead page.
+                        page.evaluate("action('page','1')")
+                        expect(page.locator("#main h1")).to_have_text("探索与任务")
                         page.locator('#nav [data-op=page][data-key="0"]').click()
                         # The model import dialog uses searchable custom visible list, hidden form value.
                         page.locator('[data-op="addAnimaCard"]').first.click()
@@ -86,7 +91,7 @@ def test():
                         comic.screenshot(path=str(out/f"audit-comic-{width}.png"))
                     assert not errors,errors
                     browser.close()
-                print("PASS: seven pages, comic and model-list keyboard at desktop and narrow widths")
+                print("PASS: six main pages, comic and model-list keyboard at desktop and narrow widths")
             finally:
                 service.should_exit=True;thread.join(10)
 

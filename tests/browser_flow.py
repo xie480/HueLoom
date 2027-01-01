@@ -298,9 +298,9 @@ def check():
                 page.click('[data-op="pickCombo"]')
                 assert "renamed-combo-test" in page.locator(".combo-picker article").last.inner_text()
                 page.click('[data-op="close"]')
-                page.locator("nav button").nth(3).click()
+                page.locator('nav [data-key="3"]').click()
                 expect(page.locator("#main article h3").last).to_have_text("renamed-combo-test")
-                page.locator("nav button").nth(0).click()
+                page.locator('nav [data-key="0"]').click()
 
                 page.set_viewport_size({"width":390,"height":844})
                 page.locator("#workflow + .select-trigger").click()
@@ -385,7 +385,7 @@ def check():
                 expect(page.locator("#workspaceArt .art-card")).to_have_count(3,timeout=10000)
                 expect(page.locator("#workspaceArt [data-op=\u4fdd\u7559]")).to_have_count(0)
                 expect(page.locator("#workspaceArt [data-art]")).to_have_count(0)
-                page.locator("nav button").nth(2).click()
+                page.locator('nav [data-key="2"]').click()
                 pending=page.locator('.art-card:has([data-art="browser-test-art"])')
                 retained=page.locator('.art-card:has([data-art="browser-retained"]), .art-card:has([data-art="browser-final"])')
                 expect(page.locator('#artGrid .art-card')).to_have_count(3)
@@ -412,7 +412,7 @@ def check():
                 # Previously pending art can go directly into a local photo draft.
                 page.click('[data-op="photo"]')
                 expect(page.locator('#dy-strip button')).to_have_count(2)
-                page.locator("nav button").nth(2).click()
+                page.locator('nav [data-key="2"]').click()
                 box.uncheck()
                 second.uncheck()
                 with studio.db() as c:
@@ -436,13 +436,15 @@ def check():
                 expect(page.locator("#workspaceArt a[data-image-preview]")).to_have_count(0,timeout=10000)
                 expect(page.locator("#workspaceProgress .batch-jobs")).to_have_count(0)
 
-                page.locator("nav button").nth(1).click()
-                page.locator('[data-op="new"][data-key="topic"]').click()
-                page.fill('[data-keyfield="name"]', "测试题材")
-                page.locator("#binding + .select-trigger").click()
-                page.locator("#binding-menu [role=option]").nth(1).click()
-                page.click('[data-op="save"]')
-                page.click('[data-op="enter"]')
+                # Legacy topic is a fixture now; the management page no longer creates topics.
+                combo=next(r for r in loom.call("state",{})["records"]
+                           if r["kind"]=="full" and r["data"]["name"]=="renamed-combo-test")
+                with studio.db() as c:
+                    legacy=studio.save(c,"topic",dict(name="测试题材",binding=[combo["id"],combo["rev"]]))
+                page.reload()
+                page.locator('nav [data-key="4"]').click()
+                page.locator('#legacyTopicArchive summary').click()
+                page.locator(f'[data-op="enter"][data-key="{legacy[0]}@{legacy[1]}"]').click()
                 page.fill('[data-form="title"]', "本机测试")
                 page.fill('[data-form="count"]', "2")
                 expect(page.locator("#batchCountTotal")).to_contain_text("2")

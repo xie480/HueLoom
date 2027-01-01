@@ -97,20 +97,16 @@ Krea 2 retains independent second-pass and negative prompts; per-line storyboard
 
 Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`, with images under `images/` and JSON task manifests under `metadata/`. Legacy flat directories stay compatible; [art_layout_migrate.py](art_layout_migrate.py) supports preview and safe migration. Artwork is not automatically uploaded to chat.
 
-### 03 · Presets and topic management
+### 03 · Preset management
 
 - Manage LoRA sub-presets and complete generation presets separately. Complete presets include models, LoRAs, prompts, and generation settings; save and load explicit versions, display enabled node aliases and filenames, and search either name.
 - Preset previews support bulk upload, gallery import, cover selection, replacement, and removal. These edits affect display metadata only, not preset versions or topic bindings.
-- Save creative direction, character settings, guidelines, quality goals, and publishing preferences for a series. Topics reference specific preset versions; changing settings or selecting a default preset requires user confirmation.
+- Historical topics, revisions, and their exact preset references remain available in the collapsed history archive on the exploration page. New work is created independently in the workbench.
 - Reuse parameters, compare presets, and suggest the next improvements from past artwork, failures, and ratings without automatically changing active series settings.
 
 **Preset management**
 
 ![Preset management](docs/screenshots/04-combination-management.png)
-
-**Topic management**
-
-![Topic management](docs/screenshots/06-topic-management.png)
 
 ### 04 · Daily topic discovery
 
@@ -118,7 +114,7 @@ Dot's independently scheduled cloud browser can discover topics while the PC is 
 
 - The candidate inbox supports the latest exploration day, all dates, or one date, with independent topic-group, short-comic / polished-illustration, and status filters. Review sources, verified character settings, new creative briefs, and historical storyboards.
 - New candidates distinguish popular-character illustrations from three short-comic formats: single scene, independent character reactions, and continuous story. Illustrations verify canon and popularity and favor compositions within Anima's stable capabilities. Comics provide a first-person brief (no dialogue for the user); each model's copy button supplies a creative brief to Gemini for developing character dialogue, storyboards and independent per-image prompts. Historical candidates retain their original per-panel instructions. Nothing is generated or published automatically.
-- Ignored and deleted candidates do not reappear during synchronization. A candidate becomes an official topic only after user confirmation and selection of a complete preset.
+- Ignored and deleted candidates do not reappear during synchronization. Adopt and create directly in the workbench: transfer the title and characters while retaining the current prompts, LoRAs, storyboard, and other settings. No new topic record or automatic generation is created; adopted and legacy converted candidates share the adopted status.
 - Authorized structured candidate JSON provides incremental cloud-to-local handoff; packages are retained while offline and imported idempotently upon reconnection. See the [discovery protocol](skill/hueloom/references/discovery-task.md) and [candidate import guide](skill/hueloom/references/candidates.md).
 
 **Discovery and tasks**

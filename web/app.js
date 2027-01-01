@@ -1,7 +1,7 @@
 'use strict'
-const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务', '发布管理', '预定批次']
+const pages = ['生图工作台', null, '作品图库', '组合管理', '探索与任务', '发布管理', '预定批次']
 // 页面键由各业务入口复用；显示顺序独立于业务键，避免错误跳转。
-const navigationOrder = [0, 6, 2, 3, 1, 4, 5]
+const navigationOrder = [0, 2, 6, 3, 4, 5]
 // 图标按业务键索引，调整显示顺序时仍与对应页面一致。
 const navigationPaths = [
   'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
@@ -43,6 +43,7 @@ const defaultCompositionBoost=()=>({enabled:false,positive:'dynamic composition,
 let compositionBoost=defaultCompositionBoost(),compositionBoostCollapsed=true
 let loadedCombo = null
 let comboCategoryFilter = 'all'
+let galleryTopicHistory = null
 let generating = false, stagingSnapshot = false, queueStageRequest = null
 let previousQueue = '', dockLoraExpanded=false
 let overwriteUpscale = false
@@ -1566,7 +1567,6 @@ function library(kinds) {
       .map((r) => {
         const key = ref(r)
         const current = latest(r.kind).some((x) => ref(x) === key)
-        const group = r.kind === 'topic'
         const combo = ['full', 'lora'].includes(r.kind)
         const deletable = combo && state.records.find(x=>x.id===r.id)?.rev===r.rev
         const defaultCombo = r.kind === 'full' && latest('setting').some(x=>x.data.name==='默认组合' && x.data.binding?.[0]===r.id)
@@ -1576,11 +1576,10 @@ function library(kinds) {
     ${combo ? (current ? managedComboReferences(r) : comboReferences(r)) + comboLoras(r) : ''}
     <div class="bar">${btn('detail', '详情', key)}
     ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
-    ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
     ${current ? btn('edit', '编辑', key) + btn('archive', '归档', key) : ''}
     ${deletable ? btn('moveComboCategory','修改分类',key) + btn(r.kind==='lora'?'deleteLoraCombo':'deleteFullCombo', '删除组合', key) : ''}
     ${deletable && defaultCombo ? btn('clearComboDefault','取消默认',key) : current && r.kind === 'full' ? btn('default', '设为默认', key) : ''}
-    ${current && r.kind === 'draft' && r.data.topic ? btn('revise', '审阅修订', key) : ''}${current && r.kind === 'proposal' ? btn('accept', '转为题材', key) : ''}
+    ${current && r.kind === 'proposal' ? btn('proposalCreate', '带入工作台', key) : ''}
     ${current && r.kind === 'release' && r.data.state === '草稿' ? btn('handoff', '核对投稿', key) : ''}</div></article>`
       })
       .join('') || '<p class="sub">暂无记录</p>'
@@ -1588,6 +1587,21 @@ function library(kinds) {
 }
 
 // 显示全部未删除的作品和历史记录。
+// Legacy topic versions remain accessible without a management page.
+function legacyTopicArchive() {
+  const records=state.records.filter(r=>['topic','draft'].includes(r.kind))
+  if(!records.length)return ''
+  return '<details id="legacyTopicArchive" class="legacy-topic-archive"><summary>历史题材记录 · '+records.length+'</summary><div class="grid">'+records.map(r=>
+    '<article><small>'+esc(names[r.kind])+' · v'+r.rev+' · '+esc(r.stamp.slice(0,10))+'</small><h3>'+esc(r.data.name)+'</h3><div class="bar">'+
+    btn('detail','详情',ref(r))+(r.kind==='topic'?btn('history','历史作品',ref(r))+btn('enter','继续创作',ref(r)):'')+'</div></article>'
+  ).join('')+'</div></details>'
+}
+function galleryHistoryItems() {
+  if(!galleryTopicHistory)return state.art
+  const refKey=galleryTopicHistory.id+'@'+galleryTopicHistory.rev
+  const ids=new Set(state.jobs.filter(job=>Array.isArray(job.plan.topic)&&job.plan.topic.join('@')===refKey).map(job=>job.id))
+  return state.art.filter(art=>ids.has(art.job))
+}
 function gallery(items = state.art, compact = false) {
   return (
     items.filter(a=>a.status!=='已删除')
@@ -2113,7 +2127,7 @@ function refreshWorkbenchResults() {
 }
 
 
-const candidateLabels = { pending: '待筛选', confirmed: '已转题材', ignored: '已忽略', deleted: '已删除', all: '全部状态' }
+const candidateLabels = { pending: '待筛选', confirmed: '已采用', ignored: '已忽略', deleted: '已删除', all: '全部状态' }
 const candidateFilters = { date: '', group: '', category: '', status: 'pending' }
 let candidateData = null, candidateSequence = 0, candidateControlsKey = '', candidateViewKey = ''
 let candidateFlight = false
@@ -2178,9 +2192,9 @@ function candidateCard(row) {
   const title = c.title || '已删除候选'
   const metadata = [row.group,c.ip,row.category,row.date,c.title,c.summary,c.direction,c.persona,c.format,c.relationships,c.conflict,c.popularity,...(c.characters||[]),c.source?.author].join(' ').toLowerCase()
   const controls = row.status === 'pending'
-    ? btn('candidateDetail','详情',row.id) + btn('candidateAccept','转为题材',row.id,'primary') +
+    ? btn('candidateDetail','详情',row.id) + btn('candidateCreate','采用并创作',row.id,'primary') +
       btn('candidateIgnore','忽略',row.id,'quiet')+btn('candidateDelete','删除',row.id,'quiet')
-    : row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)
+    : row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)+(row.status==='confirmed'?btn('candidateCreate','带入工作台',row.id):'')
   const copy = row.status!=='deleted' && (c.schema_version===2 || c.panels?.length)
     ? btn('candidateQuickCopy','复制提示词',row.id).replace('<button ','<button aria-expanded="false" aria-haspopup="dialog" ') : ''
   return '<article class="candidate-card" data-candidate-id="'+esc(row.id)+'" data-text="'+esc(metadata)+'">'+
@@ -2215,7 +2229,7 @@ function candidateResults(data) {
 function candidateSummary(data){
   if(!data) return '<span class="sub">读取中</span>'
   const c=data.counts
-  return '<strong>'+c.pending+'<small> 待筛选</small></strong><span>'+c.confirmed+' 已转题材</span><span>'+c.ignored+' 已忽略</span><span>'+c.deleted+' 已删除</span>'+
+  return '<strong>'+c.pending+'<small> 待筛选</small></strong><span>'+c.confirmed+' 已采用</span><span>'+c.ignored+' 已忽略</span><span>'+c.deleted+' 已删除</span>'+
     '<span class="candidate-date-label">'+esc(data.date==='all'?'全部日期':data.date || '尚无探索日')+'</span>'
 }
 function candidateWorkspace() {
@@ -2479,24 +2493,32 @@ function showCandidate(id) {
     '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
     '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供 Anima（英文标签）与 Krea2（英文自然语言）两份独立指令。复制后粘贴给任意 AI 获取对应正负向提示词，不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
     c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section>')+'</div>'+
-    (row.topic?'<p class="sub">已转为题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>':'')+
-    (row.status==='pending'?'<div class="bar">'+btn('candidateAccept','转为题材',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':''),true)
+    (row.topic?'<p class="sub">历史题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>'+btn('history','历史作品',row.topic.join('@')):'')+
+    (row.status==='pending'?'<div class="bar">'+btn('candidateCreate','采用并创作',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':row.status==='confirmed'?'<div class="bar">'+btn('candidateCreate','带入工作台',id,'primary')+'</div>':''),true)
 }
-function acceptCandidate(id){
+async function openIndependentCreation(title, character, adoption=null) {
+  if(!spec||!values||!fields)throw Error('请先在生图工作台加载工作流')
+  const replaces=Boolean((form.title.trim()&&form.title!==title)||(character!==undefined&&form.character.trim()&&form.character!==character))
+  if((replaces||topic)&&!await HueDialog.confirm(
+    (replaces?'将更换当前工作台的作品标题或角色。':'')+
+    (topic?'将取消当前题材关联。':'')+
+    '保留提示词、LoRA、分镜和其他参数。',
+    {title:'带入工作台',confirmLabel:'确认带入'}))return
+  if(adoption)await api('candidate-action',{id:adoption,action:'adopt',confirmed:true})
+  form.title=title
+  if(character!==undefined)form.character=character
+  topic=null
+  if($('modal').open)$('modal').close()
+  selected=0
+  render()
+  window.scrollTo(0,0)
+  note(adoption?'已采用并带入工作台':'已带入工作台')
+}
+async function createFromCandidate(id) {
   const row=candidateRow(id)
-  if(row.status!=='pending') throw Error('候选已经处理')
+  if(!['pending','confirmed'].includes(row.status))throw Error('该候选已处理')
   const c=row.data
-  const detail=c.schema_version===2?[
-    c.format?'形式：'+c.format:'',c.relationships?'人物关系：'+c.relationships:'',c.conflict?'核心冲突：'+c.conflict:'',
-    c.popularity?'人气依据：'+c.popularity:'','原作设定依据：'+c.canon.map(x=>x.title+'（'+x.url+'）').join('\n'),
-    c.format?'剧情、角色台词、分镜与每张独立提示词由 Gemini 后续完善；用户第一人称代入，不为用户写台词。':'',
-  ].filter(Boolean).join('\n\n'):c.panels.map((p,i)=>String(i+1)+'. '+p.visual+(p.caption?'\n文案：'+p.caption:'')).join('\n')
-  const summary=[c.summary,'IP：'+(c.ip||row.group),'原创方向：'+c.direction,c.persona?'第一人称：'+c.persona:'',c.characters.length?'角色：'+c.characters.join('、'):'',detail].filter(Boolean).join('\n\n')
-  editor('topic',{data:{name:c.title,summary,series:row.group+' · '+row.category,rules:'保持原创，核对来源和角色设定；不自动生成或投稿。',source:c.source.url}},false)
-  editing.candidate=id
-  $('modalTitle').textContent='核对并转为正式题材'
-  const save=$('sheet').querySelector('[data-op="save"]')
-  save.textContent='确认转为题材'
+  return openIndependentCreation(c.title,c.characters.length?c.characters.join('、'):undefined,row.status==='pending'?id:null)
 }
 async function decideCandidate(id, action){
   const row=candidateRow(id)
@@ -2536,6 +2558,7 @@ const dockSize = new ResizeObserver(([entry]) => {
 })
 
 function render() {
+  if(selected===1)selected=4 // Legacy page ID opens discovery.
   const inspector = document.querySelector('main aside')
   const sameWorkflow = selected === 0 && spec && document.querySelector('.lora-groups')?.dataset.workflow === spec.name
   const inspectorTop = sameWorkflow ? inspector.scrollTop : 0
@@ -2558,13 +2581,6 @@ function render() {
   const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
   const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
   if (selected === 0) $('main').innerHTML = spec ? desk() : '<div class="bar"><h1>生图工作台</h1>'+btn('scan','扫描兼容工作流','', 'primary')+'</div><p class="sub">尚未加载兼容工作流。可以先使用探索与任务和漫画编辑，不会自动启动或生成图片。</p>'
-  if (selected === 1)
-    $('main').innerHTML =
-      head +
-      btn('new', '新增题材', 'topic', 'primary') +
-      '</div><div class="grid">' +
-      library(['topic', 'draft']) +
-      '</div>'
   if (selected === 2)
     $('main').innerHTML =
       head +
@@ -2572,8 +2588,8 @@ function render() {
       btn('删除', '删除所选') +
       btn('photo', '抖音图文', '', 'primary') +
       btn('new', '发布草稿', 'release') +
-      '</div><div class="grid" id="artGrid">' +
-      gallery() +
+      '</div>'+(galleryTopicHistory?'<div class="bar topic-history-filter"><strong>'+esc(galleryTopicHistory.data.name)+' · v'+galleryTopicHistory.rev+'</strong>'+btn('clearTopicHistory','全部作品')+'</div>':'')+'<div class="grid" id="artGrid">' +
+      gallery(galleryHistoryItems()) +
       '</div><h2>发布与复盘</h2>' +
       library(['release', 'feedback'])
   if (selected === 3 && !comboCategoryOptions(true).some(x=>x[0]===comboCategoryFilter)) comboCategoryFilter = 'all'
@@ -2601,7 +2617,7 @@ function render() {
       previousJobs +
       '</div></section><section><h2>手动探索提案</h2>' +
       library(['proposal']) +
-      '</section></div>'
+      '</section></div>' + legacyTopicArchive()
   const dock = document.querySelector('.generation-dock')
   if (dock) {
     fitInspector(dock)
@@ -2625,7 +2641,7 @@ function editor(kind, existing = null, copy = false) {
     Object.assign(data,layoutSnapshot())
     if (!data.cards.length) throw Error('请先启用 LoRA')
   }
-  if (['topic', 'draft', 'proposal'].includes(kind))
+  if (kind === 'proposal')
     Object.assign(labels, {
       summary: '题材总结',
       rules: '创作规范',
@@ -2661,20 +2677,6 @@ function editor(kind, existing = null, copy = false) {
     const expected=summary?.refs||(!copy?existing?.data?.refs?.map(r=>r.file):null)||[]
     editing.previewDraft={expected:[...expected],keep:[...expected],ids:[]}
   }
-  if (kind === 'topic')
-    extra =
-      '<label>绑定完整组合版本' +
-      select(
-        'binding',
-        [
-          ['', '请选择'],
-          ...oldestCombos(state.records
-            .filter((x) => x.kind === 'full' && !x.data.archived))
-            .map((x) => [ref(x), x.data.name + ' v' + x.rev]),
-        ],
-        data.binding?.join('@'),
-      ) +
-      '</label>'
   if (kind === 'release')
     extra =
       select(
@@ -2720,11 +2722,6 @@ async function persist() {
   document
     .querySelectorAll('[data-keyfield]')
     .forEach((el) => (data[el.dataset.keyfield] = el.value))
-  if (kind === 'topic') {
-    if (!$('binding').value) throw Error('请先创建并选择完整组合')
-    const [id, rev] = $('binding').value.split('@')
-    data.binding = [id, Number(rev)]
-  }
   if ($('overwrite')?.checked) {
     if (kind === 'full') {assertSeedInputs();data.config = config()}
     else
@@ -2739,13 +2736,6 @@ async function persist() {
     })
     if (data.state === '已发布' && !data.link.startsWith('https://'))
       throw Error('请先核实真实作品链接')
-  }
-  if(editing.candidate){
-    await api('candidate-action',{id:editing.candidate,action:'confirm',confirmed:true,topic:data})
-    $('modal').close()
-    await sync()
-    render()
-    return note('已转为正式题材；没有创建生成或投稿任务')
   }
   if (['full','lora'].includes(kind)) editing.category_id = $('saveComboCategory').value
   const {previewDraft,...payload}=editing
@@ -2836,7 +2826,8 @@ async function action(op, key, button) {
     if(status) status.textContent='已复制'
     return
   }
-  if (op === 'candidateAccept') return acceptCandidate(key)
+  if (op === 'candidateCreate') return createFromCandidate(key)
+  if (op === 'proposalCreate') {const r=await read(key);return openIndependentCreation(r.data.name,undefined)}
   if (op === 'candidateIgnore' || op === 'candidateDelete') return decideCandidate(key,op==='candidateIgnore'?'ignore':'delete')
   // 单独打开编辑器，保留工作台未提交的参数和当前批次。
   if (op === 'comic') {
@@ -2991,7 +2982,8 @@ async function action(op, key, button) {
   if (op === 'page') {
     if(key==='6')return showBatchPreset()
     if (selected === 0 && spec && fields) config()
-    selected = Number(key)
+    galleryTopicHistory=null
+    selected = key==='1'?4:Number(key)
     window.scrollTo(0, 0)
   }
   if (op === 'scan') {
@@ -3048,14 +3040,6 @@ async function action(op, key, button) {
     ;[values[w],values[h]]=[values[h],values[w]]
     return render()
   }
-  if (op === 'revise') {
-    const draft = await read(key)
-    const r = await read(draft.data.topic.join('@'))
-    return editor('topic', {
-      ...r,
-      data: { ...r.data, summary: draft.data.summary },
-    })
-  }
   if (op === 'new') return editor(key)
   if (op === 'save') return persist()
   if (op === 'apply') return apply(key)
@@ -3064,11 +3048,14 @@ async function action(op, key, button) {
     return apply(r.data.binding.join('@'), r)
   }
   if (op === 'history') {
+    galleryTopicHistory=await read(key)
+    if($('modal').open)$('modal').close()
     selected = 2
     render()
-    $('search').value = (await read(key)).data.name
-    return narrow()
+    window.scrollTo(0,0)
+    return
   }
+  if(op==='clearTopicHistory'){galleryTopicHistory=null;return render()}
   if (
     [
       'edit',
@@ -3076,7 +3063,6 @@ async function action(op, key, button) {
       'archive',
       'detail',
       'default',
-      'accept',
       'handoff',
     ].includes(op)
   ) {
@@ -3087,7 +3073,6 @@ async function action(op, key, button) {
         r.data.name,
         `<pre>${esc(JSON.stringify(r.data, null, 2))}</pre>`,
       )
-    if (op === 'accept') return editor('topic', { data: r.data }, true)
     if (op === 'edit' || op === 'copy') return editor(r.kind, r, op === 'copy')
     if (
       op === 'archive' &&
@@ -4037,7 +4022,7 @@ comicChanges.onmessage = async () => {
   try {
     await sync(true)
     if ($('artGrid')) {
-      $('artGrid').innerHTML = gallery()
+      $('artGrid').innerHTML = gallery(galleryHistoryItems())
       narrow()
     }
   } catch (error) {

@@ -77,7 +77,7 @@ def test():
                     }});""")
                     page.goto(loom.BASE)
                     expect(page.locator('#main')).to_contain_text("尚未加载兼容工作流")
-                    navigation=[("0","生图工作台"),("2","作品图库"),("3","组合管理"),("1","题材管理"),("4","探索与任务"),("5","发布管理")]
+                    navigation=[("0","生图工作台"),("2","作品图库"),("6","预定批次"),("3","组合管理"),("4","探索与任务"),("5","发布管理")]
                     buttons=page.locator('#nav button[data-op="page"]')
                     expect(buttons).to_have_count(6)
                     for index,(key,title) in enumerate(navigation):
@@ -87,6 +87,9 @@ def test():
                         expect(button).to_have_accessible_name(title)
                         expect(button).to_contain_text(title)
                         button.click()
+                        if key=="6":
+                            expect(page.locator("#toast")).to_contain_text("加载工作流")
+                            continue
                         expect(page.locator('#main h1')).to_have_text(title)
                         expect(page.locator('#nav button.active')).to_have_attribute("data-key",key)
                     expect(page.locator('#nav [data-op="comic"]')).to_have_accessible_name("漫画编辑")
@@ -166,15 +169,17 @@ def test():
                     page.locator('#sheet [data-op="candidateDelete"]').click()
                     page.locator("#hue-dialog-confirm").click()
                     expect(page.locator('[data-candidate-id="test-a"]')).to_have_count(0)
-                    page.locator('[data-candidate-id="test-b"] [data-op="candidateAccept"]').click()
-                    expect(page.locator('#modalTitle')).to_contain_text("核对并转为正式题材")
-                    page.locator('#sheet [aria-controls="binding-menu"]').click()
-                    page.locator('#binding-menu').get_by_role("option",name="合成完整组合 v1",exact=True).click()
-                    page.locator('#sheet [data-op="save"]').click()
+                    page.locator('[data-candidate-id="test-b"] [data-op="candidateCreate"]').click()
+                    expect(page.locator("#toast")).to_contain_text("加载工作流")
+                    assert loom.call("candidate-list",{"date":"all","status":"pending"})["counts"]["pending"]>=1
+                    # The no-workflow UI never changes candidate state. The direct API can
+                    # be used by an explicitly authorized client without creating a topic.
+                    adopted=loom.call("candidate-action",{"id":"test-b","action":"adopt","confirmed":True})
+                    assert adopted["topic"] is None
+                    page.locator('[data-op="candidateRefresh"]').click()
                     expect(page.locator('[data-candidate-id="test-b"]')).to_have_count(0)
                     saved=loom.call("state",{})
-                    topic=[r for r in saved["records"] if r["kind"]=="topic"]
-                    assert len(topic)==1 and topic[0]["data"]["discovery_candidate_id"]=="test-b"
+                    assert not [r for r in saved["records"] if r["kind"]=="topic"]
                     assert not saved["jobs"] and not saved["art"]
                     choose(page,"category","精美插画")
                     expect(page.locator('[data-candidate-id="test-c"]')).to_be_visible()
@@ -209,7 +214,7 @@ def test():
                     choose(page,"status","全部状态")
                     expect(page.locator('.candidate-card')).to_have_count(3)
                     expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("已删除候选")
-                    expect(page.locator('[data-candidate-id="test-b"]')).to_contain_text("已转题材")
+                    expect(page.locator('[data-candidate-id="test-b"]')).to_contain_text("已采用")
                     expect(page.locator('[data-candidate-id="test-c"]')).to_contain_text("已忽略")
                     fresh = candidate("test-d", group="Nikke", category="精美插画", title="跨日新候选", url="https://example.org/illustrations/04")
                     assert loom.call("candidate-import", bundle([fresh], "fresh-run", "2026-12-28"))["imported"] == 1

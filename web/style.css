@@ -1381,3 +1381,5 @@ button[aria-busy="true"]::after {
   .preset-name {min-width:0;flex:1 1 100%}
   .preset-name input {width:100%;display:block}
 }
+
+.legacy-topic-archive {margin-top:20px}.legacy-topic-archive>summary {cursor:pointer;color:var(--muted)}.legacy-topic-archive>.grid {margin-top:12px}.topic-history-filter {margin-bottom:12px}

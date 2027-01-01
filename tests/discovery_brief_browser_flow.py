@@ -235,54 +235,106 @@ def test():
                         if key in ("reaction","illustration"):
                             page.screenshot(path=str(test_root/f"discovery-v2-{key}.png"),animations="disabled")
                         page.locator('#modal [data-op="close"]').click()
-                    page.locator('[data-candidate-id="reaction"] [data-op="candidateAccept"]').click()
-                    expect(page.locator('#modalTitle')).to_contain_text("核对并转为正式题材")
-                    page.locator('#sheet [aria-controls="binding-menu"]').click()
-                    page.locator('#binding-menu').get_by_role("option",name="合成完整组合 v1",exact=True).click()
-                    page.locator('#sheet [data-op="save"]').click()
-                    expect(page.locator('[data-candidate-id="reaction"]')).to_have_count(0)
-                    snapshot=api("state")
-                    topic=next(r for r in snapshot["records"] if r["kind"]=="topic")
-                    assert topic["data"]["discovery_candidate_id"]=="reaction"
-                    assert "多人反应集" in topic["data"]["summary"] and "合成冲突" in topic["data"]["summary"]
-                    assert snapshot["jobs"]==snapshot["art"]==[]
-                    page.locator('nav [data-key="1"]').click()
-                    page.locator(f'[data-op="enter"][data-key="{topic["id"]}@{topic["rev"]}"]').click()
-                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    expect(page.locator('nav [data-key="1"]')).to_have_count(0)
+                    # Direct adoption takes only title and character; cancel first.
+                    page.locator('nav [data-key="0"]').click()
+                    page.locator('[data-form="title"]').fill("original title")
+                    page.locator('[data-form="character"]').fill("original role")
+                    page.locator('[data-form="scenes"]').fill("preserve storyboard,")
                     page.locator('[data-param="2151:1/value"]').check()
                     page.locator('[data-param="2151:2/value"]').fill("synthetic test")
+                    before=page.evaluate("JSON.parse(localStorage.getItem('hueloom-workbench-drafts-v1')).Anima")
+                    page.locator('nav [data-key="4"]').click()
+                    action=page.locator('[data-candidate-id="reaction"] [data-op="candidateCreate"]')
+                    action.click()
+                    expect(page.locator('#hue-dialog')).to_be_visible()
+                    page.locator('#hue-dialog-cancel').click()
+                    expect(action).to_be_visible()
+                    assert not api("state")["jobs"]
+                    action.click()
+                    page.locator('#hue-dialog-confirm').click()
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    expect(page.locator('[data-form="title"]')).to_have_value(items[1]["title"])
+                    expect(page.locator('[data-form="character"]')).to_have_value("、".join(items[1]["characters"]))
+                    expect(page.locator('[data-form="scenes"]')).to_have_value("preserve storyboard,")
+                    after=page.evaluate("JSON.parse(localStorage.getItem('hueloom-workbench-drafts-v1')).Anima")
+                    assert after["config"]==before["config"]
+                    snapshot=api("state")
+                    assert not [r for r in snapshot["records"] if r["kind"]=="topic"]
+                    assert snapshot["jobs"]==snapshot["art"]==[]
+                    adopted=api("candidate-list",{"date":"all","status":"confirmed"})["candidates"]
+                    assert any(r["id"]=="reaction" and r["topic"] is None for r in adopted)
                     page.locator('[data-form="scenes"]').fill("")
-                    for count in ("1","2"):
-                        page.locator('[data-form="count"]').fill(count)
-                        page.locator('[data-op="generate"]').click()
-                        expected=1 if count=="1" else 3
-                        for _ in range(30):
-                            result=api("state")
-                            if len(result["jobs"])==expected: break
-                            time.sleep(.1)
-                        assert len(result["jobs"])==expected
-                    # Synthetic images only: no worker/GPU; persist fixtures against genuine UI-created jobs.
-                    for job in result["jobs"]:
-                        assert job["plan"]["topic"]==[topic["id"],topic["rev"]]
-                        assert job["plan"]["group"]=="合成多人反应"
+                    page.locator('[data-form="count"]').fill("1")
+                    page.locator('[data-op="generate"]').click()
+                    for _ in range(30):
+                        result=api("state")
+                        if len(result["jobs"])==1:break
+                        time.sleep(.1)
+                    assert len(result["jobs"])==1 and result["jobs"][0]["plan"]["topic"] is None
+                    assert result["jobs"][0]["plan"]["title"]==items[1]["title"]
+                    # A genuine older accepted topic, still reachable without opening a management page.
+                    combo=next(r for r in snapshot["records"] if r["kind"]=="full")
+                    legacy=api("candidate-action",{"id":"legacy","action":"confirm","confirmed":True,
+                               "topic":{"name":"historical topic","binding":[combo["id"],combo["rev"]],"summary":"old summary"}})
+                    tr=legacy["topic"]
+                    api("save",dict(kind="draft",data=dict(name="old revision",topic=tr,summary="old draft")))
+                    page.locator('nav [data-key="4"]').click()
+                    page.reload()
+                    page.locator('nav [data-key="4"]').click()
+                    old_archive=page.locator('#legacyTopicArchive')
+                    expect(old_archive).to_be_visible()
+                    expect(old_archive.locator('article:visible')).to_have_count(0)
+                    old_archive.locator('summary').click()
+                    expect(old_archive.locator('article')).to_have_count(2)
+                    page.set_viewport_size({"width":390,"height":844})
+                    assert page.evaluate("document.documentElement.scrollWidth<=innerWidth+1")
+                    page.set_viewport_size({"width":1440,"height":950})
+                    expect(old_archive.locator('[data-op="edit"],[data-op="archive"],[data-op="new"]')).to_have_count(0)
+                    old_archive.locator(f'[data-op="enter"][data-key="{tr[0]}@{tr[1]}"]').click()
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    page.locator('[data-param="2151:1/value"]').check()
+                    page.locator('[data-param="2151:2/value"]').fill("synthetic legacy test")
+                    page.locator('[data-form="scenes"]').fill("")
+                    page.locator('[data-form="count"]').fill("1")
+                    page.locator('[data-op="generate"]').click()
+                    for _ in range(30):
+                        result=api("state")
+                        if len(result["jobs"])==2:break
+                        time.sleep(.1)
+                    assert len(result["jobs"])==2
+                    assert sum(job["plan"]["topic"]==tr for job in result["jobs"])==1
                     with studio.db() as conn:
                         for i,job in enumerate(result["jobs"]):
-                            ident="fixture-"+str(i); path=works/(ident+".png")
+                            ident="fixture-"+str(i);path=works/(ident+".png")
                             Image.new("RGB",(80,60),"pink").save(path)
                             conn.execute("insert into art values(?,?,?,?,?,?,?,?)",
-                                        (ident,job["id"],str(path),"保留",path.stat().st_size,
-                                         studio.encode(dict(title=ident)),studio.digest(path),studio.now()))
+                                         (ident,job["id"],str(path),"保留",path.stat().st_size,
+                                          studio.encode(dict(title=ident)),studio.digest(path),studio.now()))
                             conn.execute("update jobs set state=? where id=?",("完成",job["id"]))
                     page.reload()
-                    page.locator('nav [data-key="1"]').click()
-                    page.locator(f'[data-op="history"][data-key="{topic["id"]}@{topic["rev"]}"]').click()
-                    expect(page.locator('#artGrid .art-card:visible')).to_have_count(3)
-                    assert all(j["plan"]["topic"]==[topic["id"],topic["rev"]] for j in api("state")["jobs"])
+                    page.locator('nav [data-key="4"]').click()
+                    page.locator('#legacyTopicArchive summary').click()
+                    page.locator(f'[data-op="history"][data-key="{tr[0]}@{tr[1]}"]').click()
+                    expect(page.locator('#artGrid .art-card:visible')).to_have_count(1)
+                    page.locator('[data-op="clearTopicHistory"]').click()
+                    expect(page.locator('#artGrid .art-card:visible')).to_have_count(2)
+                    # Manual proposal remains a direct creative entry.
+                    page.locator('nav [data-key="4"]').click()
+                    page.locator('[data-op="new"][data-key="proposal"]').click()
+                    page.locator('[data-keyfield="name"]').fill("manual proposal")
+                    page.locator('[data-keyfield="summary"]').fill("manual creative brief")
+                    page.locator('#sheet [data-op="save"]').click()
+                    page.locator('[data-op="proposalCreate"]').click()
+                    expect(page.locator('#hue-dialog')).to_be_visible()
+                    page.locator('#hue-dialog-confirm').click()
+                    expect(page.locator('[data-form="title"]')).to_have_value("manual proposal")
+                    assert len([r for r in api("state")["records"] if r["kind"]=="topic"])==1
                     assert api("candidate-import",bundle([old]))["replay"]
                     assert api("candidate-import",packet)["replay"]
                     assert not errors,errors
                     browser.close()
-                    print("Chrome: V1 original clipboard, V2 four forms, real clipboard, UI import, confirmation, 1+2 topic works")
+                    print("Chrome: V1 original clipboard, V2 four forms, real clipboard, UI import, direct adoption, retained parameters, historical works, manual proposal")
             finally:
                 service.should_exit=True
                 thread.join(10)

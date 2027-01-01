@@ -226,6 +226,22 @@ class DiscoveryTests(unittest.TestCase):
             self.imp(bundle(items[3:], "too-many-later"))
         self.assertEqual(self.listing()["counts"]["pending"], 3)
 
+    def test_adopt_without_topic_preserves_candidate_and_legacy_status(self):
+        self.imp(bundle([candidate()]))
+        original=self.listing()["candidates"][0]["data"]
+        with self.assertRaises(ValueError):
+            self.action(id="candidate-01",action="adopt",confirmed=False)
+        with self.assertRaises(ValueError):
+            self.action(id="candidate-01",action="adopt",confirmed=True,topic={})
+        result=self.action(id="candidate-01",action="adopt",confirmed=True)
+        self.assertEqual(result,{"id":"candidate-01","status":"confirmed","topic":None})
+        self.assertEqual(self.action(id="candidate-01",action="adopt",confirmed=True),result)
+        current=self.listing(status="confirmed")["candidates"][0]
+        self.assertEqual(current["data"],original)
+        self.assertIsNone(current["topic"])
+        self.assertEqual(self.db.execute("select count(*) from records where kind='topic'").fetchone()[0],0)
+        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0],0)
+
     def test_confirm_requires_binding_and_user_approval(self):
         self.imp(bundle([candidate()]))
         topic = dict(name="合成正式题材", binding=["combo", 1], summary="用户核对后总结")
@@ -242,6 +258,7 @@ class DiscoveryTests(unittest.TestCase):
         self.assertEqual(saved["data"]["discovery_candidate_id"], "candidate-01")
         self.assertEqual(saved["data"]["source"], "https://example.org/works/01")
         self.assertEqual(self.action(id="candidate-01", action="confirm", confirmed=True, topic=topic), result)
+        self.assertEqual(self.action(id="candidate-01", action="adopt", confirmed=True), result)
         self.assertEqual(self.db.execute("select count(*) from records where kind='topic'").fetchone()[0], 1)
         self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0], 0)
         self.assertEqual(self.db.execute("select count(*) from art").fetchone()[0], 0)

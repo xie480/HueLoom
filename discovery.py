@@ -340,13 +340,15 @@ def act(c, data):
         raise ValueError("请明确确认候选操作")
     ident_value = ident(data["id"])
     action = data["action"]
-    if action not in ("ignore", "delete", "confirm"):
+    if action not in ("ignore", "delete", "confirm", "adopt"):
         raise ValueError("不支持的候选操作")
+    if action == "adopt" and "topic" in data:
+        raise ValueError("直接采用不需要题材配置")
     setup(c)
     row = c.execute("select * from discovery_candidates where id=?", (ident_value,)).fetchone()
     if not row:
         raise ValueError("候选不存在")
-    target = {"ignore": "ignored", "delete": "deleted", "confirm": "confirmed"}[action]
+    target = {"ignore": "ignored", "delete": "deleted", "confirm": "confirmed", "adopt": "confirmed"}[action]
     if row["status"] == target:
         return dict(id=ident_value, status=target,
                     topic=[row["topic_id"], row["topic_rev"]] if row["topic_id"] else None)
