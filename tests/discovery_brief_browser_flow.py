@@ -81,18 +81,20 @@ def test():
                     page.locator('nav [data-key="4"]').click()
                     expect(page.locator('[data-candidate-id="legacy"]')).to_be_visible()
                     before_copy=api("candidate-list",{"date":"all"})["candidates"]
-                    page.locator('[data-candidate-id="legacy"] [data-op="candidateQuickCopy"]').click()
-                    expect(page.locator('#modalTitle')).to_have_text("复制提示词")
+                    anchor=page.locator('[data-candidate-id="legacy"] [data-op="candidateQuickCopy"]')
+                    pop=page.locator('.candidate-copy-popover')
                     legacy_copies={}
                     for i,token in enumerate(("第一图旧画面","第二图旧画面")):
                         for model in ("Anima","Krea2"):
-                            button=page.locator('#sheet').get_by_role("button",name=f"复制{model}提示词").nth(i)
+                            anchor.click()
+                            expect(pop).to_be_visible()
+                            expect(page.locator('#modal')).not_to_be_visible()
+                            button=pop.get_by_role("button",name=f"复制{model}提示词").nth(i)
                             button.click()
                             copied=page.evaluate("navigator.clipboard.readText()")
                             assert token in copied and ("第二图旧画面" if i==0 else "第一图旧画面") not in copied
-                            expect(page.locator(f'#sheet [data-prompt-index="{i}"][data-prompt-model="{model}"]')).to_have_text("已复制")
+                            expect(pop).to_have_count(0)
                             legacy_copies[i,model]=copied
-                    page.locator('#modal [data-op="close"]').click()
                     assert api("candidate-list",{"date":"all"})["candidates"]==before_copy
                     page.locator('[data-candidate-id="legacy"] [data-op="candidateDetail"]').click()
                     expect(page.locator('#sheet .candidate-ai')).to_have_count(2)
@@ -120,14 +122,43 @@ def test():
                     for item in items:
                         key=item["id"]
                         candidate_before=api("candidate-list",{"date":"all"})["candidates"]
-                        page.locator(f'[data-candidate-id="{key}"] [data-op="candidateQuickCopy"]').click()
-                        expect(page.locator('#modalTitle')).to_have_text("复制提示词")
+                        anchor=page.locator(f'[data-candidate-id="{key}"] [data-op="candidateQuickCopy"]')
                         quick_copies={}
                         for model in ("Anima","Krea2"):
-                            page.locator('#sheet').get_by_role("button",name=f"复制{model}提示词").click()
+                            anchor.click()
+                            expect(pop).to_be_visible()
+                            expect(page.locator('#modal')).not_to_be_visible()
+                            # The compact box is near its anchor and within viewport.
+                            ab=anchor.bounding_box(); pb=pop.bounding_box()
+                            assert 0<=pb["x"] and pb["x"]+pb["width"]<=page.viewport_size["width"]
+                            assert abs(pb["y"]+pb["height"]-ab["y"])<10 or abs(pb["y"]-ab["y"]-ab["height"])<10
+                            if key=="single" and model=="Anima":
+                                page.screenshot(path=str(test_root/"candidate-copy-anchored-desktop.png"))
+                            pop.get_by_role("button",name=f"复制{model}提示词").click()
                             quick_copies[model]=page.evaluate("navigator.clipboard.readText()")
-                            expect(page.locator(f'#sheet [data-prompt-model="{model}"]')).to_have_text("已复制")
-                        page.locator('#modal [data-op="close"]').click()
+                            expect(pop).to_have_count(0)
+                        if key=="illustration":
+                            page.set_viewport_size({"width":390,"height":844})
+                            anchor.click()
+                            expect(pop).to_be_visible()
+                            pb=pop.bounding_box(); ab=anchor.bounding_box()
+                            assert pb["x"]>=0 and pb["x"]+pb["width"]<=390
+                            assert abs(pb["y"]+pb["height"]-ab["y"])<10 or abs(pb["y"]-ab["y"]-ab["height"])<10
+                            page.screenshot(path=str(test_root/"candidate-copy-anchored-mobile.png"))
+                            pop.get_by_role("button",name="复制Anima提示词").click()
+                            assert page.evaluate("navigator.clipboard.readText()")==quick_copies["Anima"]
+                            expect(pop).to_have_count(0)
+                            page.set_viewport_size({"width":1440,"height":950})
+                        anchor.click()
+                        page.keyboard.press("Escape")
+                        expect(pop).to_have_count(0)
+                        anchor.click()
+                        anchor.click()
+                        expect(pop).to_have_count(0)
+                        anchor.click()
+                        expect(pop).to_be_visible()
+                        page.mouse.click(2,2)
+                        expect(pop).to_have_count(0)
                         assert api("candidate-list",{"date":"all"})["candidates"]==candidate_before
                         page.locator(f'[data-candidate-id="{key}"] [data-op="candidateDetail"]').click()
                         expect(page.locator('#sheet')).to_contain_text("原作设定依据")

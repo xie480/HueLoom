@@ -892,6 +892,12 @@ a[data-image-preview] { cursor: zoom-in; }
 .candidate-source {color:var(--muted);overflow-wrap:anywhere;}
 .candidate-actions {margin:6px 0 0;gap:6px;padding-top:6px;border-top:1px solid var(--line);margin-top:auto;}
 .candidate-actions button {font-size:12px;padding:6px 9px;}
+.candidate-copy-popover {position:fixed;margin:0;inset:auto;width:max-content;max-width:calc(100vw - 16px);overflow:auto;padding:6px;background:var(--paper,#fff);color:var(--text,#27211e);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 22px #0002;}
+.candidate-copy-options {display:grid;gap:3px;}
+.candidate-copy-options+ .candidate-copy-options {border-top:1px solid var(--line);padding-top:5px;margin-top:5px;}
+.candidate-copy-options small {padding:2px 8px;color:var(--muted);}
+.candidate-copy-options button {font-size:12px;text-align:left;white-space:nowrap;padding:6px 9px;}
+
 .candidate-detail {display:grid;gap:10px;margin:12px 0;}
 .candidate-detail section {border-top:1px solid var(--line);padding:10px 0;min-width:0;}
 .candidate-detail h3 {margin:0 0 8px;}

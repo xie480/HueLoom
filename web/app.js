@@ -2040,7 +2040,7 @@ function candidateCard(row) {
       btn('candidateIgnore','忽略',row.id,'quiet')+btn('candidateDelete','删除',row.id,'quiet')
     : row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)
   const copy = row.status!=='deleted' && (c.schema_version===2 || c.panels?.length)
-    ? btn('candidateQuickCopy','复制提示词',row.id) : ''
+    ? btn('candidateQuickCopy','复制提示词',row.id).replace('<button ','<button aria-expanded="false" aria-haspopup="dialog" ') : ''
   return '<article class="candidate-card" data-candidate-id="'+esc(row.id)+'" data-text="'+esc(metadata)+'">'+
     '<div class="candidate-card-meta"><small>'+esc(row.date)+' · '+esc(row.group)+'</small><span class="candidate-state" data-candidate-status="'+esc(row.status)+'">'+esc(candidateLabels[row.status])+'</span></div>'+
     '<h3>'+esc(title)+'</h3>'+
@@ -2248,20 +2248,79 @@ function candidatePromptMarkup(row, panel, index) {
     '<div class="candidate-ai"><p class="candidate-model-label">'+label+' · 发给 AI 的提示词生成指令</p>'+
     '<div class="candidate-models">'+models+'</div></div></li>'
 }
-function candidateQuickCopy(id) {
+let candidateCopyPopover=null, candidateCopyAnchor=null
+function closeCandidateCopy() {
+  const pop=candidateCopyPopover, anchor=candidateCopyAnchor
+  if(!pop)return
+  candidateCopyPopover=null
+  candidateCopyAnchor=null
+  anchor?.setAttribute('aria-expanded','false')
+  if(pop.matches(':popover-open'))pop.hidePopover()
+  pop.remove()
+  window.removeEventListener('resize',placeCandidateCopy)
+  document.removeEventListener('scroll',placeCandidateCopy,true)
+  document.removeEventListener('pointerdown',candidateCopyOutside,true)
+  document.removeEventListener('keydown',candidateCopyEscape,true)
+}
+function candidateCopyOutside(event) {
+  if(!candidateCopyPopover?.contains(event.target)&&!candidateCopyAnchor?.contains(event.target))closeCandidateCopy()
+}
+function candidateCopyEscape(event) {
+  if(event.key!=='Escape')return
+  const anchor=candidateCopyAnchor
+  closeCandidateCopy()
+  anchor?.focus({preventScroll:true})
+  event.preventDefault()
+  event.stopPropagation()
+}
+function placeCandidateCopy() {
+  const pop=candidateCopyPopover, anchor=candidateCopyAnchor
+  if(!pop?.matches(':popover-open')) return
+  if(!anchor?.isConnected) {closeCandidateCopy();return}
+  const r=anchor.getBoundingClientRect(), gap=6, edge=8
+  if(r.bottom<edge||r.top>innerHeight-edge) {closeCandidateCopy();return}
+  pop.style.maxHeight=Math.max(1,innerHeight-2*edge)+'px'
+  const above=r.top-edge-gap, below=innerHeight-r.bottom-edge-gap
+  const upward=above>=pop.scrollHeight+2 || above>=below
+  pop.style.maxHeight=Math.max(1,upward?above:below)+'px'
+  const x=Math.max(edge,Math.min(r.left,innerWidth-edge-pop.offsetWidth))
+  const y=upward?r.top-gap-pop.offsetHeight:r.bottom+gap
+  pop.style.left=x+'px'
+  pop.style.top=Math.max(edge,y)+'px'
+}
+function candidateQuickCopy(id, anchor) {
+  if(candidateCopyPopover) {
+    const same=anchor===candidateCopyAnchor
+    closeCandidateCopy()
+    if(same)return
+  }
   const row=candidateRow(id), c=row.data
   const brief=c.schema_version===2
   const panels=brief?[null]:(c.panels||[])
-  if(!panels.length) return
-  const options=panels.map((panel,index)=>{
+  if(!panels.length||!anchor) return
+  const pop=document.createElement('div')
+  pop.className='candidate-copy-popover'
+  pop.setAttribute('popover','manual')
+  pop.setAttribute('aria-label','复制提示词')
+  pop.setAttribute('role','dialog')
+  pop.innerHTML=panels.map((panel,index)=>{
     const title=brief?'':(row.category==='小剧场'?'分镜 ':'画面 ')+(index+1)
-    return '<section>'+(title?'<h3>'+title+'</h3>':'')+
-      '<div class="bar">'+CANDIDATE_PROMPT_MODELS.map(model=>
-        btn('copyCandidateAi','复制'+model+'提示词',JSON.stringify([id,index,model]))+
-        '<small class="candidate-copy-status" role="status" data-prompt-index="'+index+'" data-prompt-model="'+model+'"></small>'
-      ).join('')+'</div></section>'
+    return '<div class="candidate-copy-options">'+(title?'<small>'+title+'</small>':'')+
+      CANDIDATE_PROMPT_MODELS.map(model=>
+        btn('copyCandidateQuick','复制'+model+'提示词',JSON.stringify([id,index,model]))
+      ).join('')+'</div>'
   }).join('')
-  sheet('复制提示词', '<p class="sub">'+esc(c.title)+(brief&&row.category==='小剧场'?' · Gemini 创作委托':'')+'</p>'+options)
+  document.body.append(pop)
+  candidateCopyPopover=pop
+  candidateCopyAnchor=anchor
+  anchor.setAttribute('aria-expanded','true')
+  pop.showPopover()
+  placeCandidateCopy()
+  window.addEventListener('resize',placeCandidateCopy)
+  document.addEventListener('scroll',placeCandidateCopy,true)
+  document.addEventListener('pointerdown',candidateCopyOutside,true)
+  document.addEventListener('keydown',candidateCopyEscape,true)
+  pop.querySelector('button')?.focus({preventScroll:true})
 }
 function showCandidate(id) {
   const row=candidateRow(id), c=row.data
@@ -2596,7 +2655,7 @@ function narrow() {
 }
 
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
-async function action(op, key) {
+async function action(op, key, button) {
   if (selected === 5 && op === 'page' && !await leavePhoto()) return
   if (selected===6&&(op==='page'&&key!=='6'||op==='comic')) {
     if(!await leavePresetPage())return
@@ -2607,7 +2666,16 @@ async function action(op, key) {
   if (op === 'candidateRefresh') return refreshCandidates(true)
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
-  if (op === 'candidateQuickCopy') return candidateQuickCopy(key)
+  if (op === 'candidateQuickCopy') return candidateQuickCopy(key,button)
+  if (op === 'copyCandidateQuick') {
+    const [id,index,model]=JSON.parse(key)
+    await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index,model))
+    const anchor=candidateCopyAnchor
+    closeCandidateCopy()
+    note('已复制'+model+'提示词')
+    anchor?.focus({preventScroll:true})
+    return
+  }
   if (op === 'copyCandidateAi') {
     const [id,index,model] = JSON.parse(key)
     await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index,model))
@@ -3409,7 +3477,7 @@ async function onClick(event) {
   button.disabled = true
   button.setAttribute('aria-busy', 'true')
   try {
-    await action(button.dataset.op, button.dataset.key)
+    await action(button.dataset.op, button.dataset.key, button)
   } catch (error) {
     note(error.message, true)
   } finally {
