@@ -1268,7 +1268,7 @@ button[aria-busy="true"]::after {
   .generation-dock .bar button { font-size: 13px; }
 }
 
-.anima-picker-dialog { width:min(98vw,1500px);height:min(95dvh,1050px);max-width:none;max-height:none;padding:0;border:0;overflow:hidden }
+.anima-picker-dialog { width:min(calc(100vw - 24px),1500px);height:min(calc(100dvh - 24px),1050px);max-width:none;max-height:none;padding:0;border:0;overflow:hidden }
 .anima-picker-dialog[open] { display:flex;flex-direction:column }
 .anima-picker-toolbar { display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 12px;font-size:12px;background:#242321;color:#f3f2ef }
 .anima-picker-toolbar button { flex:none }
@@ -1295,3 +1295,17 @@ button[aria-busy="true"]::after {
 .dock-lora-drawer ul { margin:0;padding:5px 8px;list-style:none }
 .dock-lora-drawer li { font-size:12px;line-height:1.4;padding:4px 0;overflow-wrap:anywhere;white-space:normal }
 .dock-lora-drawer li+li { border-top:1px solid var(--line) }
+
+/* Original images use the available viewport without cropping. A real outside
+   margin remains so backdrop dismissal is possible on mouse and touch. */
+#modal.comparison-dialog { width:calc(100vw - 36px);max-width:none;height:calc(100dvh - 36px);max-height:none;padding:0 }
+#modal.comparison-dialog #sheet { padding:0 16px 16px;overflow:auto }
+.comparison-pair { grid-template-columns:repeat(2,minmax(0,1fr));gap:10px }
+.comparison-pair a { min-width:0;display:flex;align-items:center;justify-content:center;background:#ebe5db;border-radius:8px;overflow:hidden }
+.comparison-pair .pic { width:100%;height:calc(100dvh - 110px);object-fit:contain;object-position:center }
+@media(max-width:730px) {
+  #modal.comparison-dialog { width:calc(100vw - 24px);height:calc(100dvh - 24px) }
+  #modal.comparison-dialog #sheet { padding:0 8px 8px }
+  .comparison-pair { grid-template-columns:minmax(0,1fr);gap:8px }
+  .comparison-pair .pic { height:auto;max-height:calc(100dvh - 100px) }
+}

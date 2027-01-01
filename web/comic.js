@@ -881,6 +881,7 @@ $('title').onchange = () =>
     project.name = $('title').value
   })
 // 打开应用内部对话框。
+HueDialog.bindBackdrop($('panel'),()=>{if(!busy)$('panel').close()})
 function panel(title) {
   const content = $('content')
   $('panelTitle').textContent = title

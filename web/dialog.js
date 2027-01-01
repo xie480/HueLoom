@@ -1,5 +1,31 @@
 // 绘序工作台及漫画编辑器共用的确认、输入与提示对话框。
 (() => {
+  // Only an uninterrupted press/release on the backdrop counts as dismissal.
+  // Wait for click before closing so the same gesture cannot activate the page below.
+  function bindBackdrop(dialog, dismiss=()=>dialog.close()) {
+    let pointer=null, ready=false
+    const outside=event=>{
+      const b=dialog.getBoundingClientRect()
+      return event.target===dialog && (event.clientX<b.left||event.clientX>b.right||event.clientY<b.top||event.clientY>b.bottom)
+    }
+    dialog.addEventListener('pointerdown',event=>{
+      pointer=event.isPrimary&&event.button===0&&outside(event)?event.pointerId:null
+      ready=false
+    },true)
+    dialog.addEventListener('pointerup',event=>{
+      ready=pointer!==null&&event.pointerId===pointer&&outside(event)
+      pointer=null
+    },true)
+    dialog.addEventListener('pointercancel',()=>{pointer=null;ready=false},true)
+    dialog.addEventListener('click',event=>{
+      const close=ready&&dialog.open&&outside(event)
+      ready=false
+      if(!close)return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      dismiss()
+    },true)
+  }
   const dialog = document.createElement('dialog')
   dialog.id = 'hue-dialog'
   dialog.setAttribute('aria-labelledby', 'hue-dialog-title')
@@ -95,7 +121,20 @@
     input.removeAttribute('aria-describedby')
   }
 
-  input.addEventListener('input', clearInputError)
+  input.addEventListener('input',()=>{
+    if(active)active.dismissArmed=false
+    clearInputError()
+  })
+  bindBackdrop(dialog,()=>{
+    if(!active||active.pending)return
+    if(active.kind==='prompt'&&input.value!==String(active.options.value??'')&&!active.dismissArmed){
+      active.dismissArmed=true
+      inputError.textContent='输入尚未提交，再次点击空白处将取消。'
+      inputError.hidden=false
+      return
+    }
+    finish(false)
+  })
   dialog.querySelector('form').addEventListener('submit', async event => {
     event.preventDefault()
     if (!active || active.pending) return
@@ -135,5 +174,6 @@
     prompt: (text, options) => request('prompt', text, options),
     alert: (text, options) => request('alert', text, options),
     isOpen: () => dialog.open,
+    bindBackdrop,
   })
 })()

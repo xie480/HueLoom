@@ -331,11 +331,37 @@ function btn(op, label, key = '', cls = '') {
 }
 
 // 打开原生对话框并把焦点移入。
-function sheet(title, body, wide = false) {
+let sheetRevision=0, sheetBaseline=null, dismissingSheet=false
+function sheetFields() {
+  return JSON.stringify([...$('sheet').querySelectorAll('input:not([type="file"]),textarea,select')]
+    .filter(el=>!el.disabled&&!el.readOnly).map(el=>el.type==='checkbox'||el.type==='radio'?el.checked:el.value))
+}
+function sheetHasEdits() {
+  if($('presetRows')&&presetEditing){
+    const saved=selectedPreset()
+    return $('presetEnabled').checked!==saved.enabled||JSON.stringify(presetEditing.refs)!==JSON.stringify(saved.refs)
+  }
+  return sheetBaseline!==null&&sheetFields()!==sheetBaseline
+}
+async function dismissSheet() {
+  const modal=$('modal')
+  if(!modal.open||dismissingSheet||modal.querySelector('[aria-busy="true"]:not([data-op="close"])'))return
+  const revision=sheetRevision
+  dismissingSheet=true
+  try{
+    if(sheetHasEdits()&&!await HueDialog.confirm('还有未保存的修改，确定放弃吗？',{title:'放弃修改',confirmLabel:'放弃',danger:true}))return
+    if(modal.open&&revision===sheetRevision)modal.close()
+  }finally{dismissingSheet=false}
+}
+function sheet(title, body, wide = false, mode = '') {
+  const modal=$('modal')
   $('modalTitle').textContent = title
   $('sheet').innerHTML = body
-  $('modal').classList.toggle('wide', wide)
-  if (!$('modal').open) $('modal').showModal()
+  modal.classList.toggle('wide', wide)
+  modal.classList.toggle('comparison-dialog',mode==='comparison')
+  sheetRevision++
+  sheetBaseline=$('sheet').querySelector('[data-op="save"],[data-op="saveAlias"],[data-op="confirmMoveComboCategory"]')?sheetFields():null
+  if (!modal.open) modal.showModal()
   $('sheet').scrollTop = 0
 }
 
@@ -761,6 +787,7 @@ function openAnimaPicker() {
   window.addEventListener('message',receive)
   dialog.addEventListener('close',()=>{window.removeEventListener('message',receive);dialog.remove();if(target.isConnected)(target.hidden?document.querySelector('[data-op="animaPicker"]'):target)?.focus({preventScroll:true})},{once:true})
   close.onclick=()=>dialog.close()
+  HueDialog.bindBackdrop(dialog)
   dialog.showModal()
 }
 
@@ -2432,7 +2459,7 @@ function narrow() {
 async function action(op, key) {
   if (selected === 5 && op === 'page' && !await leavePhoto()) return
   if (op === 'photo') return newPhotoDraft()
-  if (op === 'close') return $('modal').close()
+  if (op === 'close') return dismissSheet()
   if (op === 'candidateRefresh') return refreshCandidates(true)
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
@@ -2948,11 +2975,11 @@ async function action(op, key) {
   if (op === 'compare')
     return sheet(
       '原图对比',
-      '<div class="pair">' +
+      '<div class="pair comparison-pair">' +
         [...chosen]
           .map((id) => `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" src="/media/art/${id}" alt="候选"></a>`)
           .join('') +
-        '</div>',
+        '</div>', true, 'comparison',
     )
   if (['删除', 'feedback'].includes(op)) {
     let ids = key ? [key] : [...chosen]
@@ -3365,12 +3392,7 @@ function initPreview() {
       movePreview(event.key === 'ArrowLeft' ? -1 : 1)
     }
   })
-  dialog.addEventListener('click',event=>{
-    if (event.target !== dialog) return
-    const bounds = dialog.getBoundingClientRect()
-    if (event.clientX < bounds.left || event.clientX > bounds.right ||
-        event.clientY < bounds.top || event.clientY > bounds.bottom) dialog.close()
-  })
+  HueDialog.bindBackdrop(dialog)
   dialog.addEventListener('close',()=>{
     image.removeAttribute('src')
     previewItems = []
@@ -3441,6 +3463,8 @@ function installPageJump() {
 
 async function start() {
   installPageJump()
+  HueDialog.bindBackdrop($('modal'),dismissSheet)
+  $('modal').addEventListener('cancel',event=>{event.preventDefault();dismissSheet()})
   initPreview()
   installAnimaDrag()
   document.addEventListener('input', onInput)

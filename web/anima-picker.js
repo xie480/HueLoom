@@ -16,6 +16,37 @@ window.fetch=(resource,options={})=>{
 document.addEventListener('click',event=>{
   if(event.target.closest('a[href], [data-action="copy-qq"]'))event.preventDefault()
 },true)
+// The installed selector dismisses on click (nested dialogs on pointerdown).
+// Guard both without altering any third-party plugin file or submit handler.
+let backdropPress=null,backdropReady=null
+function nativeBackdrop(event){
+  const nested=[...document.querySelectorAll('.anima-sel-dialog')].at(-1)
+  if(nested)return nested.querySelector('.anima-sel-dialog-card').contains(event.target)?null:nested
+  return event.target.matches?.('.anima-sel-overlay')?event.target:null
+}
+document.addEventListener('pointerdown',event=>{
+  const target=nativeBackdrop(event)
+  backdropReady=null
+  backdropPress=target&&event.isPrimary&&event.button===0?{target,id:event.pointerId}:null
+  if(target?.matches('.anima-sel-dialog')){event.preventDefault();event.stopImmediatePropagation()}
+},true)
+document.addEventListener('pointerup',event=>{
+  const target=nativeBackdrop(event)
+  backdropReady=backdropPress?.target===target&&backdropPress.id===event.pointerId?target:null
+  backdropPress=null
+},true)
+document.addEventListener('pointercancel',()=>{backdropPress=backdropReady=null},true)
+document.addEventListener('click',event=>{
+  const target=nativeBackdrop(event)
+  const valid=target&&target===backdropReady
+  backdropReady=null
+  if(!target)return
+  if(!valid||target.matches('.anima-sel-dialog')){
+    event.preventDefault()
+    event.stopImmediatePropagation()
+    if(valid)target.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true,cancelable:true}))
+  }
+},true)
 document.querySelector('#pickerClose').onclick=()=>send('cancel')
 async function start(){
   if(parent===window||! /^[a-f0-9]{32}$/.test(nonce))throw Error('invalid session')
