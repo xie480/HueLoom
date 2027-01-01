@@ -1284,3 +1284,5 @@ button[aria-busy="true"]::after {
 #compositionBoostFields { display:grid;grid-template-columns:minmax(0,1fr);gap:7px }
 #compositionBoostFields[hidden] { display:none }
 #compositionBoostFields textarea { min-height:60px }
+
+.batch-dock-queue { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }

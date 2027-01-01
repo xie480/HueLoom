@@ -1,4 +1,5 @@
 """Chrome +真实工作流编译 + 隔离数据库；不启动执行器或提交 GPU。"""
+import re
 import json
 import os
 import socket
@@ -55,7 +56,7 @@ def test():
                     page.route("**/*",lambda route: route.continue_() if route.request.url.startswith(address+"/") else route.abort())
                     page.goto(address)
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
-                    expect(page.locator('#dockQueueButton')).to_contain_text("0 组 / 0 项")
+                    expect(page.locator('#dockQueueButton')).to_have_attribute("aria-label",re.compile("0 组 / 0 项"))
                     expect(page.locator('[data-op=resetField]')).to_have_count(0)
                     def choose_seed_mode(i,mode):
                         page.locator(f'#seedMode{i} + .select-trigger').click()
@@ -83,7 +84,7 @@ def test():
                         anima_input.fill(invalid)
                         page.locator('[data-op=queueStage]').click()
                         expect(page.locator('#toast')).to_contain_text("9007199254740991")
-                        expect(page.locator('#dockQueueButton')).to_contain_text("0 组 /")
+                        expect(page.locator('#dockQueueButton')).to_have_attribute("aria-label",re.compile("0 组 /"))
                     anima_input.fill("0")
                     assert seed_draft("Anima")["values"][anima_seed]==0
                     choose_seed_mode(0,"random")
@@ -402,7 +403,7 @@ def test():
                     before=page.evaluate("scrollY")
                     assert before>100
                     page.locator('[data-op=generate]').click()
-                    expect(page.locator('#dockQueueButton')).to_contain_text("0 组 /")
+                    expect(page.locator('#dockQueueButton')).to_have_attribute("aria-label",re.compile("0 组 /"))
                     expect(page.locator('#workspaceProgress')).to_contain_text("排队 3")
                     assert abs(page.evaluate("scrollY")-before)<40
                     rows=api("state")["jobs"]

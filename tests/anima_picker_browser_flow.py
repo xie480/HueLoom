@@ -1,4 +1,5 @@
 """Real Chrome against the installed native selector; set HUE_ANIMA_PLUGIN_ROOT to the Comfy root."""
+import re
 import os
 import socket
 import sys
@@ -195,7 +196,7 @@ def test():
                     assert enabled.startswith("main unchanged, keep existing,") and enabled.endswith("custom unchanged"),enabled
                     # Publish the frozen fixture to its isolated queue only; no worker/Comfy invocation.
                     page.locator('[data-op=generate]').click()
-                    expect(page.locator("#dockQueueButton")).to_contain_text("0 组")
+                    expect(page.locator("#dockQueueButton")).to_have_attribute("aria-label",re.compile("0 组"))
                     jobs=api("state")["jobs"]
                     history=next(j for j in jobs if "unique synthetic" in j["plan"]["summary"]["positive"])
                     page.locator('[data-op=clearAnimaLibrary]').click()

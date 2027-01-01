@@ -1,4 +1,5 @@
 """Composition boost, real browser and isolated fixture only."""
+import re
 import os
 import socket
 import sys
@@ -129,7 +130,7 @@ def test():
                     assert boost.evaluate("n=>n.getBoundingClientRect().width<=innerWidth")
                     page.set_viewport_size({"width":1440,"height":950})
                     page.locator('[data-op="generate"]').click()
-                    expect(page.locator("#dockQueueButton")).to_contain_text("0 组")
+                    expect(page.locator("#dockQueueButton")).to_have_attribute("aria-label",re.compile("0 组"))
                     jobs=api("state")["jobs"]
                     history=next(j for j in jobs if "impact positive" in j["plan"]["summary"]["positive"])
                     enable.uncheck()

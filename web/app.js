@@ -568,7 +568,8 @@ async function refreshComfy() {
 // 刷新本机索引，不覆盖编辑中的配置。
 let previousJobs
 async function sync(light = false) {
-  state = { ...state, ...(await api(light ? 'progress' : 'state')) }
+  const incoming=await api(light?'progress':'state')
+  state={...state,...incoming}
   const size = state.art
     .filter((a) => a.status !== '已删除')
     .reduce((s, a) => s + a.size, 0)
@@ -1658,6 +1659,66 @@ function snapshotQueueContent() {
         '<details><summary>查看锁定的 LoRA 与提示词</summary><p>'+loras+'</p>'+prompts+'</details></article>'
     }).join('')
 }
+// Mirror the generation plan's active-card gates; this is display only.
+function dockActiveLoras(enabled) {
+  const preset=spec.name==='Anima'&&spec.presets.find(p=>p.model===values[spec.profile.model])
+  return enabled.filter(member=>{
+    const card=spec.cards.find(c=>c.id===member.id)
+    if(!card||!member.file)return false
+    if(spec.name==='Krea2')return member.strength!==0
+    if(card.refine&&!(values['2140/value']&&values['2131/use_refine']))return false
+    return !preset?.disable_turbo_lora||!/(^|[_-])turbo([._-]|$)/i.test(String(member.file).split(/[\\/]/).pop())
+  })
+}
+function comboMemberMatches(current, saved) {
+  const trigger=value=>String(value||'').split(/[,\n]/).map(t=>t.trim()).filter(Boolean).join(',')
+  return (!saved.id||saved.id===current.id)&&current.file===saved.file&&
+    typeof current.strength==='number'&&current.strength===saved.strength&&trigger(current.trigger)===trigger(saved.trigger)
+}
+function dockSelectedCombo(enabled) {
+  if(!loadedCombo||!['lora','full'].includes(loadedCombo.kind))return null
+  const record=latest(loadedCombo.kind).find(r=>r.id===loadedCombo.id&&r.rev===loadedCombo.rev)
+  if(!record)return null
+  if(loadedCombo.kind==='lora'){
+    const saved=loadedCombo.data.cards||[]
+    if((loadedCombo.data.workflow||'Anima')!==spec.name||saved.length!==enabled.length||
+      !saved.every((member,i)=>comboMemberMatches(enabled[i],member)))return null
+  }else{
+    const saved=loadedCombo.data.config
+    if(saved?.name!==spec.name||!saved.values)return null
+    const suffix=spec.name==='Anima'?'/enabled':'/on'
+    const fileSuffix=spec.name==='Anima'?'/lora_name':'/lora'
+    const list=Object.keys(saved.values).filter(key=>key.endsWith(suffix)&&saved.values[key]===true&&
+      Object.hasOwn(saved.values,key.slice(0,-suffix.length)+fileSuffix)).map(key=>{
+      const id=key.slice(0,-suffix.length)
+      return {id,file:saved.values[id+fileSuffix],strength:saved.values[id+'/strength'],trigger:saved.values[id+'/trigger_words']}
+    })
+    const byId=new Map(list.map(member=>[member.id,member]))
+    if(list.length!==enabled.length||!enabled.every(member=>byId.has(member.id)&&comboMemberMatches(member,byId.get(member.id))))return null
+    if(spec.name==='Anima'&&JSON.stringify(saved.anima_layout?.order||[])!==JSON.stringify(spec.anima_layout?.order||[]))return null
+  }
+  return record.data.name||null
+}
+function dockQueuePresentation() {
+  const count=dockQueueLabel()
+  if(queueTotal())return {label:count,title:count,aria:count}
+  const enabled=members(),active=dockActiveLoras(enabled),name=dockSelectedCombo(enabled)
+  const names=active.map(member=>loraDisplayName(spec.name,member))
+  const chain=names.length?names.join(' + '):'未启用 LoRA'
+  const selected=name?(name+(active.length!==enabled.length?' · 部分生效':'')):
+    (active.length?'自定义':'')
+  const label=[selected,chain].filter(Boolean).join(' · ')
+  const details=active.map((member,i)=>names[i]+' · '+member.file+' × '+member.strength).join('\n')
+  return {label,title:[count,label,details].filter(Boolean).join('\n'),aria:count+' · '+label}
+}
+function refreshDockQueueIdentity() {
+  const button=$('dockQueueButton')
+  if(!button)return
+  const info=dockQueuePresentation()
+  if(button.textContent!==info.label)button.textContent=info.label
+  if(button.title!==info.title)button.title=info.title
+  if(button.getAttribute('aria-label')!==info.aria)button.setAttribute('aria-label',info.aria)
+}
 function dockQueueLabel() {
   return '待生成快照 · '+queuedSnapshots().length+' 组 / '+queueTotal()+' 项'
 }
@@ -1666,9 +1727,9 @@ function dockPresetStatus() {
   return p.enabled?'预定已启用 · '+p.refs.length+' 组'+(queueTotal()?' · 本次优先已有快照':''):''
 }
 function batchDockControls() {
-  const status=dockPresetStatus()
+  const status=dockPresetStatus(),info=dockQueuePresentation()
   return '<div class="batch-dock-controls" aria-label="批次配置">'+
-    '<button type="button" id="dockQueueButton" data-op="queueManage" class="batch-dock-queue">'+esc(dockQueueLabel())+'</button>'+
+    '<button type="button" id="dockQueueButton" data-op="queueManage" class="batch-dock-queue" title="'+esc(info.title)+'" aria-label="'+esc(info.aria)+'">'+esc(info.label)+'</button>'+
     '<button type="button" id="dockQueueClear" data-op="queueClear" aria-label="清空待生成请求" '+(queueTotal()?'':'hidden')+'>清空</button>'+
     btn('batchPreset','预定 LoRA 批次')+btn('queueStageOne','追加当前 1 张')+
     '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small></div>'
@@ -1694,8 +1755,7 @@ function refreshSnapshotQueue() {
     previousQueue=next
     updateQueueControls()
   }
-  const queueButton=$('dockQueueButton')
-  if(queueButton && queueButton.textContent!==dockQueueLabel()) queueButton.textContent=dockQueueLabel()
+  refreshDockQueueIdentity()
   if($('dockQueueClear')) $('dockQueueClear').hidden=!queueTotal()
   const status=$('dockPresetStatus'),label=dockPresetStatus()
   if(status){status.hidden=!label;if(status.textContent!==label)status.textContent=label}
@@ -3099,6 +3159,7 @@ function onInput({ target: el, inputType, isComposing }) {
     values['2177:2180/value'] = !!preset.positive.trim()
     render()
   }
+  if (d.param&&(['enabled','on','lora_name','lora','strength','trigger_words'].includes(d.param.split('/').pop())||d.param==='2131/use_refine'||d.param===spec?.profile?.model)) refreshDockQueueIdentity()
   if (d.param || d.form || d.field !== undefined || d.positiveSlot !== undefined || d.positiveSlotName !== undefined || d.positiveSlotEnabled !== undefined || d.librarySlot !== undefined || d.libraryEnabled !== undefined || d.compositionEnabled !== undefined || d.compositionPrompt !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
 }
 

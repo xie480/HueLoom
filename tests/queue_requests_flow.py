@@ -1,4 +1,5 @@
 """真实 Chrome + 回环 API：查看、追加、单删、清空待生成请求。"""
+import re
 import os
 import socket
 import sys
@@ -65,7 +66,7 @@ def test():
                     count.fill("2")
                     scenes.fill("first scene\nsecond scene")
                     dock=page.locator(".generation-dock")
-                    expect(dock.locator("#dockQueueButton")).to_have_text("待生成快照 · 0 组 / 0 项")
+                    expect(dock.locator("#dockQueueButton")).to_have_attribute("aria-label",re.compile("待生成快照 · 0 组 / 0 项"))
                     expect(page.locator(".snapshot-queue,#snapshotQueueContent")).to_have_count(0)
                     expect(dock.locator('[data-op="batchPreset"]')).to_be_visible()
                     expect(dock.locator('[data-op="queueStageOne"]')).to_be_visible()
@@ -165,7 +166,7 @@ def test():
                     page.locator('#modal [data-op="close"]').click()
                     page.set_viewport_size({"width":1440,"height":950})
                     dock.locator('[data-op="generate"]').click()
-                    expect(dock.locator("#dockQueueButton")).to_have_text("待生成快照 · 0 组 / 0 项")
+                    expect(dock.locator("#dockQueueButton")).to_have_attribute("aria-label",re.compile("待生成快照 · 0 组 / 0 项"))
                     with studio.db() as c:
                         before=[tuple(row) for row in c.execute("select * from jobs order by rowid")]
                     assert [r[0] for r in before]==[r["id"] for r in survivor]+[tail]
@@ -178,12 +179,12 @@ def test():
                     expect(dock.locator("#dockQueueButton")).to_have_text("待生成快照 · 2 组 / 5 项")
                     dock.locator('[data-op="queueClear"]').click()
                     page.locator("#hue-dialog-confirm").click()
-                    expect(dock.locator("#dockQueueButton")).to_have_text("待生成快照 · 0 组 / 0 项")
+                    expect(dock.locator("#dockQueueButton")).to_have_attribute("aria-label",re.compile("待生成快照 · 0 组 / 0 项"))
                     expect(dock.locator("#dockQueueClear")).not_to_be_visible()
                     with studio.db() as c:
                         assert [tuple(row) for row in c.execute("select * from jobs order by rowid")]==before
                     page.reload()
-                    expect(dock.locator("#dockQueueButton")).to_have_text("待生成快照 · 0 组 / 0 项")
+                    expect(dock.locator("#dockQueueButton")).to_have_attribute("aria-label",re.compile("待生成快照 · 0 组 / 0 项"))
                     expect(page.locator("#snapshotQueueContent,.snapshot-queue")).to_have_count(0)
                     assert not errors,errors
                     browser.close()
