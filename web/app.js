@@ -2139,7 +2139,7 @@ function candidateDirection(row) {
     direction=direction.slice(0,marker.index).trim()
     const status=/(?:抖音(?:投稿)?(?:实际)?可用性|可用性)\s*[:：]?\s*([^。；;\n]+)/.exec(tail)
     if(status) bgmStatus=status[1].trim()
-    tail=tail.split(/(?:[。；;\n]\s*)?(?:曲目信息|曲目来源|来源链接|来源|抖音(?:投稿)?(?:实际)?可用性|可用性)\s*[:：]?|https?:\/\//i)[0]
+    tail=tail.split(/(?:^|[。；;\n]\s*)(?:曲目信息|曲目来源|来源链接|来源)\s*[:：]|(?:^|[。；;\n]\s*)(?:抖音(?:投稿)?(?:实际)?可用性|可用性)\s*[:：]?|https?:\/\//i)[0]
     const rows=tail.replace(/\r/g,'').split(/[；;\n]+/).map(x=>x.trim()).filter(Boolean)
     tracks=rows.map(item=>{
       let text=item.replace(/^\s*(?:\d+[.、．)）]|[-•])\s*/,'').replace(/[。；;]+$/,'').trim()
