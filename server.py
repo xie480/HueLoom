@@ -393,6 +393,12 @@ def command(c, op, data):
             workbench_batch(c, payload, frozen=True, batch_id=key))
     if op == "queue-remove":
         return generation_queue.remove(c, data)
+    if op == "queue-detail":
+        return generation_queue.detail(c, data)
+    if op == "queue-remove-request":
+        return generation_queue.remove_request(c, data)
+    if op == "queue-clear":
+        return generation_queue.clear(c, data)
     if op == "queue-start":
         return generation_queue.launch(c, data)
     if op == "cancel-batch":

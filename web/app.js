@@ -1461,16 +1461,37 @@ function queueTotal() {
 function generationButtonLabel() {
   return queueTotal()?'生成队列 · '+queueTotal()+' 项':'生成'
 }
+// 按需展开具体冻结请求，不在高频进度轮询中传递完整生成图。
+function showQueueRequests(detail) {
+  const modeLabels={random:'随机',default:'默认',custom:'自定义',unknown:'旧版未记录'}
+  const cards=detail.requests.map(r=>{
+    const seeds=r.seeds.map((seed,index)=>(r.workflow==='Krea2'?(index===0?'首采':'二采'):'种子')+
+      ' · '+(modeLabels[seed.mode] || '旧版未记录')+' · '+esc(seed.value)).join('；')
+    const loras=r.loras.map(l=>esc(l.file)+' · '+esc(l.strength)+(l.trigger?' · '+esc(l.trigger):'')).join('<br>') || '无启用 LoRA'
+    const prompts='<p><b>正向</b><br>'+esc(r.prompts.positive)+'</p><p><b>负向</b><br>'+esc(r.prompts.negative)+'</p>'+
+      (r.prompts.second?'<p><b>二采</b><br>'+esc(r.prompts.second)+'</p>':'')
+    return '<article class="snapshot-row"><div class="snapshot-header"><b>请求 '+r.order+' · '+esc(r.title)+'</b>'+
+      btn('queueRemoveRequest','移除此请求',JSON.stringify([detail.id,detail.token,r.id]),'quiet')+'</div>'+
+      '<small>已冻结 · '+r.count+' 张 · '+esc(r.workflow)+' · '+esc(r.size.join(' × '))+'</small>'+
+      '<small>模型：'+esc(r.model)+'</small><small>'+seeds+'</small><small>'+
+      (r.final_upscale?(r.overwrite_upscale?'最终放大 · 覆盖原图':'最终放大 · 保留两张'):'未启用最终放大')+'</small>'+
+      '<details><summary>LoRA 与提示词（'+r.loras.length+' 个）</summary><p>'+loras+'</p>'+prompts+'</details></article>'
+  }).join('')
+  sheet('批次请求 · '+detail.title,`<div data-queue-detail="${esc(detail.id)}"><p class="sub">${detail.requests.length} 项独立请求 · 按冻结顺序执行</p>${cards}</div>`,true)
+}
+
 function snapshotQueueContent() {
   const queue=queuedSnapshots()
-  if (!queue.length) return '<p class="sub">还没有快照。生成队列只使用已加入的配置。</p>'
-  return '<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多 100 项），按加入顺序串行生成。</p>'+
+  const actions='<div class="bar">'+btn('queueStageOne','追加当前 1 张','','quiet')+
+    (queue.length?btn('queueClear','清空待生成请求','','quiet'):'')+'</div>'
+  if (!queue.length) return actions+'<p class="sub">还没有快照。生成队列只使用已加入的配置。</p>'
+  return actions+'<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多 100 项），按加入顺序串行生成。</p>'+
     queue.map((item,index)=>{
       const loras=item.loras.map(l=>esc(l.file)+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
       const prompts=item.prompts.map((p,i)=>'<p><b>画面 '+(i+1)+' · 正向</b><br>'+esc(p.positive)+
         '<br><b>负向</b><br>'+esc(p.negative)+(p.second?'<br><b>二采</b><br>'+esc(p.second):'')+'</p>').join('')
       return '<article class="snapshot-row"><div class="snapshot-header"><b>'+(index+1)+'. '+esc(item.title)+'</b>'+
-        btn('queueRemove','移除',item.id,'quiet')+'</div><small>'+esc(item.workflow)+' · '+item.count+' 项 · '+esc(item.size.join(' × '))+' · '+item.loras.length+' 个 LoRA'+(item.final_upscale ? ' · '+(item.overwrite_upscale?'放大覆盖原图':'放大保留两张'):'')+'</small>'+
+        '<div class="bar">'+btn('queueDetail','查看请求',item.id,'quiet')+btn('queueRemove','移除整组',item.id,'quiet')+'</div></div><small>'+esc(item.workflow)+' · '+item.count+' 项 · '+esc(item.size.join(' × '))+' · '+item.loras.length+' 个 LoRA'+(item.final_upscale ? ' · '+(item.overwrite_upscale?'放大覆盖原图':'放大保留两张'):'')+'</small>'+
         '<details><summary>查看锁定的 LoRA 与提示词</summary><p>'+loras+'</p>'+prompts+'</details></article>'
     }).join('')
 }
@@ -1481,7 +1502,7 @@ function snapshotQueuePanel() {
 // 提交期间同步禁用冲突操作，重绘后的按钮也遵守同一状态。
 function updateQueueControls() {
   const busy = generating || stagingSnapshot
-  for (const button of document.querySelectorAll('[data-op="generate"], [data-op="queueStage"], [data-op="queueRemove"]')) {
+  for (const button of document.querySelectorAll('[data-op="generate"], [data-op="queueStage"], [data-op="queueStageOne"], [data-op="queueRemove"], [data-op="queueRemoveRequest"], [data-op="queueClear"], [data-op="queueDetail"]')) {
     button.disabled = busy
   }
 }
@@ -1498,10 +1519,11 @@ function refreshSnapshotQueue() {
   const generate=document.querySelector('.generation-dock [data-op="generate"]')
   if(generate) generate.textContent=generationButtonLabel()
 }
-function currentGenerationPayload() {
+function currentGenerationPayload(single = false) {
   assertSeedInputs()
-  const scenes=normalizeScenes(form.scenes).split('\n').filter(line=>line.trim())
-  const count=Number(form.count || 1)
+  // 单张追加只冻结当前主提示词，不消耗或修改表单中的分镜、张数。
+  const scenes=single?[]:normalizeScenes(form.scenes).split('\n').filter(line=>line.trim())
+  const count=single?1:Number(form.count || 1)
   if(!Number.isInteger(count)||count<1||count*Math.max(1,scenes.length)>100)
     throw Error('每批请输入 1–100 张')
   return {...form,count,config:structuredClone(config()),topic:topic?[topic.id,topic.rev]:null,scenes}
@@ -2372,19 +2394,67 @@ async function action(op, key) {
           })
         ).exit,
     )
-  if (op === 'queueStage') {
+  if (op === 'queueStage' || op === 'queueStageOne') {
     if (generating || stagingSnapshot) return
-    const payload=currentGenerationPayload()
+    const payload=currentGenerationPayload(op==='queueStageOne')
     const fingerprint=JSON.stringify(payload)
     if (queueStageRequest?.fingerprint!==fingerprint)
       queueStageRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
     stagingSnapshot = true
     updateQueueControls()
     try {
-      await api('queue-stage',{...payload,request_id:queueStageRequest.id})
-      await sync(true)
+      const staged=await api('queue-stage',{...payload,request_id:queueStageRequest.id})
       queueStageRequest=null
-      note('已加入待生成快照，可继续修改当前配置')
+      await sync(true)
+      note(staged.state==='draft'?'已加入待生成快照，可继续修改当前配置':'该请求已处理，请重新加入')
+    } finally {
+      stagingSnapshot = false
+      updateQueueControls()
+    }
+    return
+  }
+  if (op === 'queueDetail') {
+    if (generating || stagingSnapshot) return
+    return showQueueRequests(await api('queue-detail',{id:key}))
+  }
+  if (op === 'queueRemoveRequest') {
+    if (generating || stagingSnapshot) return
+    const [id,token,request_id]=JSON.parse(key)
+    const marker=$('sheet').querySelector('[data-queue-detail]')
+    if (!await HueDialog.confirm('只移除这 1 项待生成请求，其他请求与已提交任务不变。',{title:'移除单项请求',confirmLabel:'移除'})) return
+    stagingSnapshot = true
+    updateQueueControls()
+    try {
+      const result=await api('queue-remove-request',{id,token,request_id,confirmed:true})
+      await sync(true)
+      if (marker?.isConnected && $('modal').open) {
+        if (!result.count) $('modal').close()
+        else {
+          const detail=await api('queue-detail',{id})
+          if (marker.isConnected && $('modal').open) showQueueRequests(detail)
+        }
+      }
+      // 详情仍打开时由更新后的请求数量反馈，避免每次移除再弹一个提示框。
+      if (!$('modal').open) note('已移除 1 项待生成请求')
+    } finally {
+      stagingSnapshot = false
+      updateQueueControls()
+    }
+    return
+  }
+  if (op === 'queueClear') {
+    if (generating || stagingSnapshot) return
+    const snapshots=queuedSnapshots()
+    if (!snapshots.length) return
+    const ids=snapshots.map(s=>s.id), tokens=snapshots.map(s=>s.token)
+    const total=snapshots.reduce((sum,s)=>sum+s.count,0)
+    if (!await HueDialog.confirm('清空当前 '+total+' 项待生成请求？已提交、排队或运行中的任务不受影响。',{title:'清空待生成请求',confirmLabel:'确认清空',danger:true})) return
+    stagingSnapshot = true
+    updateQueueControls()
+    try {
+      await api('queue-clear',{ids,tokens,confirmed:true})
+      await sync(true)
+      note('已清空待生成请求')
     } finally {
       stagingSnapshot = false
       updateQueueControls()
@@ -2393,11 +2463,13 @@ async function action(op, key) {
   }
   if (op === 'queueRemove') {
     if (generating || stagingSnapshot) return
-    if (!await HueDialog.confirm('只移除这组尚未生成的快照，不影响已提交任务。',{title:'移除批次快照',confirmLabel:'移除'})) return
+    const item=queuedSnapshots().find(s=>s.id===key)
+    if (!item) throw Error('快照已变化，请刷新队列')
+    if (!await HueDialog.confirm('只移除这组 '+item.count+' 项尚未生成的请求，不影响已提交任务。',{title:'移除批次快照',confirmLabel:'移除'})) return
     stagingSnapshot = true
     updateQueueControls()
     try {
-      await api('queue-remove',{id:key,confirmed:true})
+      await api('queue-remove',{id:key,token:item.token,confirmed:true})
       await sync(true)
     } finally {
       stagingSnapshot = false
@@ -2412,7 +2484,7 @@ async function action(op, key) {
     updateQueueControls()
     try {
       const plans=snapshots.length
-        ? await api('queue-start',{ids:snapshots.map(s=>s.id),confirmed:true})
+        ? await api('queue-start',{ids:snapshots.map(s=>s.id),tokens:snapshots.map(s=>s.token),confirmed:true})
         : await api('generate',{...currentGenerationPayload(),confirmed:true})
       await showSubmittedBatch(plans.map(p=>p.id))
     } finally {
