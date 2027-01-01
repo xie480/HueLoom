@@ -19,6 +19,7 @@ let state,
   values,
   topic,
   fields,
+  positiveSlots = [],
   selected = 0,
   timer
 let loadedCombo = null
@@ -77,9 +78,9 @@ function stripAtTriggerTags(prompt) {
 function onPositivePaste(event) {
   const el = event.target
   if (!(el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement && el.type === 'text')) return
-  const { param, field } = el.dataset
+  const { param, field, positiveSlot } = el.dataset
   const isPositive = ['537/value', '18/text', '2151:2/value', '2177:2178/value'].includes(param)
-    || (field !== undefined && fields?.[field]?.pane === 'positive')
+    || (field !== undefined && fields?.[field]?.pane === 'positive') || positiveSlot !== undefined
   if (!isPositive || !event.clipboardData || el.readOnly || el.disabled) return
   const text = event.clipboardData.getData('text/plain')
   const cleaned = stripAtTriggerTags(text)
@@ -130,10 +131,15 @@ function upgradeKreaTriggers(config, catalog) {
   return {...config,values}
 }
 
+function validPositiveSlots(slots) {
+  return slots === undefined || (Array.isArray(slots) && slots.every(text => typeof text === 'string'))
+}
+
 function validDraft(draft, catalog) {
   if (!draft || draft.config?.name !== catalog.name ||
       draft.config.version !== catalog.version ||
-      !draft.config.values || typeof draft.config.values !== 'object') return false
+      !draft.config.values || typeof draft.config.values !== 'object' ||
+      !validPositiveSlots(draft.config.positive_slots)) return false
   const saved = draft.config.values
   const defaults = catalog.values
   if (Object.keys(saved).length !== Object.keys(defaults).length) return false
@@ -438,8 +444,10 @@ async function load(name, config = null, binding = null, restore = !config) {
   }
   if (config && config.version !== next.version)
     throw Error('旧版配置与当前工作流不一致')
+  if (!validPositiveSlots(config?.positive_slots)) throw Error('正向提示词槽位格式无效')
   spec = next
   values = structuredClone(config?.values || spec.values)
+  positiveSlots = [...(config?.positive_slots || [])]
   if (!config) for (const key of seeds[name]) values[key] = null
   overwriteUpscale = name === "Anima" && Boolean(values["2189/switch"]) && restored && config?.overwrite_upscale === true
   fields = values[studio] ? JSON.parse(values[studio]) : []
@@ -462,7 +470,7 @@ async function load(name, config = null, binding = null, restore = !config) {
 // 生成可保存的完整配置，保留未显示字段。
 function config() {
   if (fields.length) values[studio] = JSON.stringify(fields)
-  return { name: spec.name, version: spec.version, values, [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
+  return { name: spec.name, version: spec.version, values, positive_slots: [...positiveSlots], [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -491,6 +499,27 @@ function input(key, label, large = false) {
 function field(f, i) {
   return `<div><label class="switch"><span>${esc(f.label)} · ${f.pane === 'negative' ? '负向' : '正向'} ${i + 1}</span><input type="checkbox" data-enable="${i}" ${f.enabled ? 'checked' : ''}></label>
   <textarea class="${f.pane === 'positive' ? 'hero' : ''}" aria-label="${esc(f.label)}" data-field="${i}">${esc(f.text)}</textarea>${btn('resetField', '恢复', i)}</div>`
+}
+
+// 槽位只编辑额外正向文本，不改变原生提示词字段。
+function positiveSlotsMarkup() {
+  return positiveSlots.map((text,i) => `<div class="prompt-slot"><div class="prompt-slot-head"><label for="positiveSlot${i}">正向槽位 ${i+1}</label><button type="button" class="quiet" data-op="removePositiveSlot" data-key="${i}" aria-label="移除正向槽位 ${i+1}">移除</button></div><textarea id="positiveSlot${i}" data-positive-slot="${i}">${esc(text)}</textarea></div>`).join('')
+    + btn('addPositiveSlot','＋ 新增正向槽位','','quiet')
+}
+function positiveSlotsPanel() {
+  return '<div id="positiveSlots" class="positive-slots">'+positiveSlotsMarkup()+'</div>'
+}
+function changePositiveSlots(index) {
+  if (index === null) positiveSlots.push('')
+  else {
+    if (!Number.isInteger(index) || index < 0 || index >= positiveSlots.length) return
+    positiveSlots.splice(index,1)
+  }
+  saveWorkbench()
+  $('positiveSlots').innerHTML = positiveSlotsMarkup()
+  const focusIndex = index === null ? positiveSlots.length - 1 : Math.min(index,positiveSlots.length - 1)
+  if (focusIndex >= 0) $('positiveSlot'+focusIndex).focus({preventScroll:true})
+  else $('positiveSlots').querySelector('[data-op="addPositiveSlot"]').focus({preventScroll:true})
 }
 
 // 区分两套卡片的数据契约。
@@ -810,10 +839,12 @@ function desk() {
   )
   const prompts = anima
     ? `${input('2151:1/value', '测试提示词模式')}
-    ${values['2151:1/value'] ? input('2151:2/value', '测试正向', true) + input('2151:3/value', '测试负向', true) : main >= 0 ? field(fields[main], main) : '请选择有效 General Tags'}
+    ${values['2151:1/value'] ? input('2151:2/value', '测试正向', true) : main >= 0 ? field(fields[main], main) : '请选择有效 General Tags'}
+    ${positiveSlotsPanel()}
+    ${values['2151:1/value'] ? input('2151:3/value', '测试负向', true) : ''}
     <details><summary>负向提示词 · 三个独立字段</summary>${fields.map((f, i) => (f.pane === 'negative' ? field(f, i) : '')).join('')}</details>
     <details><summary>其余 Studio 字段</summary>${fields.map((f, i) => (f.pane === 'positive' && i !== main ? field(f, i) : '')).join('')}</details>`
-    : input('537/value', '正向提示词', true) +
+    : input('537/value', '正向提示词', true) + positiveSlotsPanel() +
       input('539/value', '负向提示词', true) + '<details><summary>二采提示词（可选）</summary>' + input('18/text','二采独立正向',true) + '</details>'
   const switches = anima
     ? {
@@ -1827,6 +1858,8 @@ async function action(op, key) {
     return load(spec?.name || 'Anima', null, null, false)
   }
   if (op === 'backup') return note(await api('backup'))
+  if (op === 'addPositiveSlot') return changePositiveSlots(null)
+  if (op === 'removePositiveSlot') return changePositiveSlots(Number(key))
   if (op === 'resetField') fields[key] = JSON.parse(spec.values[studio])[key]
   if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
   if (op === 'offGroup') {
@@ -2207,6 +2240,7 @@ function onInput({ target: el }) {
     if ($('batchCountTotal')) $('batchCountTotal').textContent=batchCountTotal()
   }
   if (d.field !== undefined) fields[d.field].text = el.value
+  if (d.positiveSlot !== undefined) positiveSlots[Number(d.positiveSlot)] = el.value
   if (d.enable !== undefined) fields[d.enable].enabled = el.checked
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
   if (['search', 'category', 'status'].includes(el.id)) narrow()
@@ -2232,7 +2266,7 @@ function onInput({ target: el }) {
     values['2177:2180/value'] = !!preset.positive.trim()
     render()
   }
-  if (d.param || d.form || d.field !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
+  if (d.param || d.form || d.field !== undefined || d.positiveSlot !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
 }
 
 // 异步处理期间锁定当前按钮，避免双击重复操作。

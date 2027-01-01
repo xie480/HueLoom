@@ -233,6 +233,11 @@ textarea.hero {
   min-height: 142px;
   font-size: 15px;
 }
+.positive-slots {display:grid;gap:8px;margin:10px 0 14px;}
+.positive-slots > button {justify-self:start;}
+.prompt-slot-head {display:flex;align-items:center;justify-content:space-between;gap:8px;}
+.prompt-slot-head label {margin:0;}
+.prompt-slot textarea {display:block;}
 input[type='checkbox'] {
   appearance: none;
   width: 32px;
