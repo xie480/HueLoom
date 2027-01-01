@@ -610,6 +610,8 @@ def execute(op: str, data: dict):
             return douyin_prep.run(data)
         if op == "batch-prune":
             return batch_tools.prune(data)
+        if op == "batch-clear":
+            return batch_tools.prune(data,clear=True)
         if op == "decide":
             # 每个决定独立落库，后续文件失败不会回滚已完成的删除记录。
             released = 0

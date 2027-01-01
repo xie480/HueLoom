@@ -3,6 +3,7 @@ from __future__ import annotations
 import copy
 import hashlib
 import json
+import sqlite3
 import uuid
 from pathlib import Path
 
@@ -85,15 +86,17 @@ def validate_result(c,a):
         raise ValueError("作品仍被抖音草稿引用")
 
 
-def prune(data):
-    """Preflight all exact targets; commit each deletion and its receipt separately."""
+def prune(data, *, clear=False):
+    """Preflight exact targets; optionally hide the batch only after every result is removed."""
     if data.get("confirmed") is not True:
         raise ValueError("请先确认成果筛选")
     operation=queue.snapshot_id(data.get("request_id"))
-    keep=data.get("keep")
-    if not isinstance(keep,list) or not keep or not all(isinstance(x,str) for x in keep) or len(set(keep))!=len(keep):
+    if clear and data.get("keep") not in (None,[]):
+        raise ValueError("一键清理不接受保留作品列表")
+    keep=[] if clear else data.get("keep")
+    if not isinstance(keep,list) or (not clear and not keep) or not all(isinstance(x,str) for x in keep) or len(set(keep))!=len(keep):
         raise ValueError("请至少勾选一张要保留的作品")
-    digest=fingerprint(data)
+    digest=fingerprint(dict(mode='clear',data=data)) if clear else fingerprint(data)
     with studio.db() as c:
         setup(c)
         existing=c.execute("select * from batch_result_decisions where id=?",(operation,)).fetchone()
@@ -107,8 +110,13 @@ def prune(data):
                 raise ValueError("批次成果已变化，请重新勾选确认")
             if not set(keep)<=set(a["id"] for a in original["arts"]):
                 raise ValueError("选择中包含其他批次或已不存在的作品")
-            for a in original["arts"]:
-                if a["id"] not in keep: validate_result(c,a)
+            try:
+                for a in original["arts"]:
+                    if a["id"] not in keep: validate_result(c,a)
+            except (ValueError,OSError) as exc:
+                if not clear: raise
+                return dict(kept=[],deleted=[],remaining=[a["id"] for a in original["arts"]],
+                            error=str(exc),cleared=False)
             c.execute("insert into batch_result_decisions values(?,?,?,?,?)",
                       (operation,digest,studio.encode(original),studio.encode(keep),"[]"))
     targets=[a for a in original["arts"] if a["id"] not in keep]
@@ -126,13 +134,30 @@ def prune(data):
                 studio.decide(c,target["id"],"删除")
                 c.execute("update batch_result_decisions set deleted=? where id=?",
                           (studio.encode(deleted+[target["id"]]),operation))
-        except (ValueError,OSError) as exc:
+        except (ValueError,OSError,sqlite3.Error) as exc:
             error=str(exc)
+            if not Path(target["path"]).exists():
+                error+="；该文件已不在原路径，删除记录未确认，需核对"
             break
     with studio.db() as c:
         deleted=json.loads(c.execute("select deleted from batch_result_decisions where id=?",(operation,)).fetchone()[0])
-    return dict(kept=keep,deleted=deleted,remaining=[a["id"] for a in targets if a["id"] not in deleted],
-                error=error)
+        remaining=[a["id"] for a in targets if a["id"] not in deleted]
+        cleared=False
+        if clear:
+            # Race-safe final check: the batch cannot disappear while it still contains artwork.
+            try:
+                current=snapshot(c,original["batch"])
+                remaining=[a["id"] for a in current["arts"]]
+                if not error and not remaining and current["jobs"]==original["jobs"]:
+                    c.execute("insert or ignore into workbench_hidden_batches values(?,?)",(original["batch"],studio.now()))
+                    cleared=True
+                elif not error:
+                    error="批次在清理期间发生变化，未隐藏记录"
+            except (ValueError,OSError) as exc:
+                error=error or str(exc)
+    result=dict(kept=keep,deleted=deleted,remaining=remaining,error=error)
+    if clear: result["cleared"]=cleared
+    return result
 
 
 def preset(c,name):

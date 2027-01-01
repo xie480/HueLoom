@@ -62,7 +62,7 @@ try {
 let pending = [],
   editing = null,
   chosen = new Set()
-let batchChosen = new Set(), batchSelectionId = '', presetEditing = null, presetRunRequest = null, batchPruneRequest = null, batchDecisionBusy = false
+let batchChosen = new Set(), batchSelectionId = '', presetEditing = null, presetRunRequest = null, batchPruneRequest = null, batchClearRequest = null, batchDecisionBusy = false
 const defaultForm = { title: '', count: 1, scenes: '', character: '' }
 const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
@@ -1124,7 +1124,7 @@ function desk() {
   const active = spec.presets.find(p => p.model === values[spec.profile.model])
   const presetGallery = anima ? references(active?.refs, 'anima_checkpoint_examples', '模型参考图') : '<small class="empty-ref">当前 Krea 2 工作流没有模型预设参考图</small>'
   const loaded = loadedCombo ? `<div class="loaded-combo"><span>已载入 <b>${esc(loadedCombo.data.name)}</b> · v${loadedCombo.rev}</span>${btn('edit','重命名已载入组合',ref(loadedCombo),'quiet')}</div>` : ''
-  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数', '', 'jump')}${btn('jumpLora','LoRA')}${btn('results','当前批次')}${btn('snapshots','批次快照')}${select(
+  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数', '', 'jump')}${select(
     'workflow',
     [
       ['Anima', 'Anima · V2'],
@@ -1592,7 +1592,7 @@ function currentBatchProgress() {
   const counts = ['完成','运行','提交中','排队','暂停','取消中','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
   const snapshots = new Set(list.map(j=>j.plan.queue_snapshot).filter(Boolean))
   const title = snapshots.size ? '批次队列 · '+snapshots.size+' 组' : list[0].plan.title
-  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small>${currentBatchTerminal()?btn('batchHide','清理批次记录','','quiet'):''}<div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span data-state="${esc(name)}">${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
+  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span data-state="${esc(name)}">${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
 }
 function currentBatchArt() {
   const list=currentBatchJobs()
@@ -1606,7 +1606,7 @@ function currentBatchArt() {
 function workbenchResults() {
   previousProgress=currentBatchProgress()
   previousResults=currentBatchArt()
-  return `<section class="workbench-results" id="workspaceResults"><div class="bar"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}<span id="progressCancel">${batchCancelButton()}</span><button type="button" class="quiet" id="resultsToggle" data-op="toggleResults" aria-controls="workspaceResultsBody" aria-expanded="${!resultsCollapsed}">${resultsCollapsed?'▾ 展开':'▴ 收起'}</button></div><div id="workspaceResultsBody" ${resultsCollapsed?'hidden':''}><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></div></section>`
+  return `<section class="workbench-results" id="workspaceResults"><div class="bar workbench-results-head"><h2>生成进度与图片</h2>${btn('page','作品图库','2','quiet')}<button type="button" id="batchCleanup" class="batch-cleanup-button" data-op="batchHide" ${currentBatchTerminal()?'':'hidden'} ${batchDecisionBusy?'disabled':''}>一键清理批次</button><span id="progressCancel">${batchCancelButton()}</span><button type="button" class="quiet" id="resultsToggle" data-op="toggleResults" aria-controls="workspaceResultsBody" aria-expanded="${!resultsCollapsed}">${resultsCollapsed?'▾ 展开':'▴ 收起'}</button></div><div id="workspaceResultsBody" ${resultsCollapsed?'hidden':''}><div id="workspaceProgress" aria-live="polite">${previousProgress}</div><div id="workspaceArt">${previousResults}</div></div></section>`
 }
 function setResultsCollapsed(collapsed) {
   resultsCollapsed=collapsed
@@ -1617,8 +1617,16 @@ function setResultsCollapsed(collapsed) {
   $('resultsToggle').setAttribute('aria-expanded',String(!collapsed))
   $('resultsToggle').textContent=collapsed?'▾ 展开':'▴ 收起'
 }
+function updateBatchCleanupControl() {
+  const button=$('batchCleanup')
+  if (button) {
+    button.hidden=!currentBatchTerminal()
+    button.disabled=batchDecisionBusy
+  }
+}
 function refreshWorkbenchResults() {
   if (!$('workspaceProgress')) return
+  updateBatchCleanupControl()
   const cancel = batchCancelButton()
   for (const id of ['stickyCancel','progressCancel']) {
     const el = $(id)
@@ -2382,21 +2390,8 @@ async function action(op, key) {
     await navigator.clipboard.writeText(message)
     return note('已复制编辑请求，粘贴到 Codex 后确认')
   }
-  if (op === 'jumpLora') {
-    $('loraHeading').scrollIntoView({block: 'start'})
-    return $('search').focus({preventScroll: true})
-  }
-  if (op === 'snapshots') {
-    const queue = document.querySelector('.snapshot-queue')
-    queue.scrollIntoView({block: 'start'})
-    return
-  }
   if (op === 'params') return document.querySelector('aside').scrollIntoView()
   if (op === 'toggleResults') return setResultsCollapsed(!resultsCollapsed)
-  if (op === 'results') {
-    setResultsCollapsed(false)
-    return $('workspaceResults').scrollIntoView({block:'start'})
-  }
   if (op === 'swapDimensions') {
     const [w,h]=dimensionKeys()
     ;[values[w],values[h]]=[values[h],values[w]]
@@ -2536,16 +2531,24 @@ async function action(op, key) {
     const batch=batchKey(list[0]), items=currentBatchItems(), keep=[...batchChosen]
     if(op==='batchPrune' && !keep.length) throw Error('请至少勾选一张要保留的成果')
     batchDecisionBusy=true
+    updateBatchCleanupControl()
     try {
       const preview=await api('batch-preview',{batch})
       const same=(a,b)=>JSON.stringify([...a].sort())===JSON.stringify([...b].sort())
       if(!same(preview.job_ids,list.map(j=>j.id)) || !same(preview.arts.map(a=>a.id),items.map(a=>a.id))) throw Error('批次内容已变化，请刷新后确认')
       if(op==='batchHide') {
-        if(!await HueDialog.confirm('清理当前 '+preview.job_ids.length+' 项已结束任务的工作台记录？'+preview.arts.length+' 张作品、任务参数和历史关联全部保留，可从作品图库查看。',{title:'清理批次记录',confirmLabel:'清理记录'}))return
-        await api('batch-hide',{batch,token:preview.token,confirmed:true})
-        batchChosen.clear()
+        const images=preview.arts.length
+        const impact=images?'将永久删除本批全部 '+images+' 张作品及图库记录，无法恢复。其他批次不受影响。\n'+preview.arts.map(a=>a.path).join('\n'):'本批没有作品，只清理记录。'
+        if(!await HueDialog.confirm('清理当前 '+preview.job_ids.length+' 项已结束任务及其全部成果？\n'+impact,{title:'一键清理批次',confirmLabel:images?'永久清理':'清理记录',danger:!!images}))return
+        const payload={batch,token:preview.token,confirmed:true}
+        const fingerprint=JSON.stringify(payload)
+        if(batchClearRequest?.fingerprint!==fingerprint) batchClearRequest={fingerprint,id:crypto.randomUUID().replaceAll('-','')}
+        const result=await api('batch-clear',{...payload,request_id:batchClearRequest.id})
+        batchClearRequest=null
+        if (result.cleared) batchChosen.clear()
         await sync(true)
-        note('已清理批次记录，作品保留')
+        note(result.cleared?'已清理批次，删除 '+result.deleted.length+' 张作品':
+          '已删除 '+result.deleted.length+' 张；剩余 '+result.remaining.length+' 张，批次未清理'+(result.error?'：'+result.error:''),!result.cleared)
       } else {
         const remove=preview.arts.filter(a=>!keep.includes(a.id))
         if(!remove.length) return note('已勾选全部成果，无需删除')
@@ -2558,7 +2561,7 @@ async function action(op, key) {
         await sync(true)
         note('已保留 '+result.kept.length+' 张；已删除 '+result.deleted.length+' 张'+(result.error?'；剩余 '+result.remaining.length+' 张未删除：'+result.error:''),!!result.error)
       }
-    } finally {batchDecisionBusy=false}
+    } finally {batchDecisionBusy=false;updateBatchCleanupControl()}
     return
   }
   if (op === 'queueStage' || op === 'queueStageOne') {

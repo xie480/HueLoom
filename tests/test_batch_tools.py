@@ -186,11 +186,11 @@ class BatchToolsTests(unittest.TestCase):
         self.assertEqual(state["hidden_batches"],[batch])
         self.assertEqual(self.call("progress")["hidden_batches"],[batch])
 
-    def fixtures(self):
+    def fixtures(self,count=3):
         batch=uuid.uuid4().hex; other=uuid.uuid4().hex
         paths={}
         with studio.db() as c:
-            for n,key in enumerate([batch,batch,batch,other]):
+            for n,key in enumerate([batch]*count+[other]):
                 job=uuid.uuid4().hex; plan=dict(graph={},config={"name":"Anima"},summary={"loras":[]},batch=key,title="测试",group="测试",date="2027-01-01")
                 c.execute("insert into jobs values(?,?,?,?,?,?,?)",(job,"完成",studio.encode(plan),studio.now(),None,"",studio.now()))
                 ident=f"{job}-1-0";path=self.works/(ident+".png")
@@ -242,3 +242,82 @@ class BatchToolsTests(unittest.TestCase):
         self.call("batch-preview",dict(batch=batch),400)
         self.call("batch-prune",req,400)
         self.assertTrue(all(p.is_file() for p in paths.values()))
+
+
+    def test_clear_batch_all_results_and_replay(self):
+        batch,other,paths=self.fixtures(22)
+        preview=self.call("batch-preview",dict(batch=batch))
+        ids=[a["id"] for a in preview["arts"]]
+        self.assertEqual(len(ids),22)
+        outside=next(x for x in paths if x not in ids)
+        req=dict(batch=batch,token=preview["token"],request_id=uuid.uuid4().hex,confirmed=True)
+        self.call("batch-clear",dict(req,confirmed=False),400)
+        self.call("batch-clear",dict(req,token="wrong"),400)
+        self.call("batch-clear",dict(req,keep=[ids[0]]),400)
+        self.assertTrue(all(p.is_file() for p in paths.values()))
+        result=self.call("batch-clear",req)
+        self.assertTrue(result["cleared"])
+        self.assertEqual(result["deleted"],ids)
+        self.assertEqual(result["remaining"],[])
+        self.assertIsNone(result["error"])
+        self.assertEqual(self.call("batch-clear",req),result)
+        self.assertTrue(paths[outside].is_file())
+        self.assertTrue(all(not paths[x].exists() for x in ids))
+        state=self.call("state")
+        self.assertEqual(state["hidden_batches"],[batch])
+        self.assertEqual([a["id"] for a in state["art"]],[outside])
+        self.assertEqual(len(state["jobs"]),23)
+
+    def test_clear_preflight_and_partial_retry_never_hides_remaining(self):
+        batch,other,paths=self.fixtures()
+        preview=self.call("batch-preview",dict(batch=batch))
+        ids=[a["id"] for a in preview["arts"]]
+        outside=next(x for x in paths if x not in ids)
+        req=dict(batch=batch,token=preview["token"],request_id=uuid.uuid4().hex,confirmed=True)
+        with studio.db() as c:
+            c.execute("insert into records values('protected',1,'douyin_photo',?,?)",(studio.encode(dict(images=[ids[-1]])),studio.now()))
+        blocked=self.call("batch-clear",req)
+        self.assertFalse(blocked["cleared"])
+        self.assertEqual(blocked["deleted"],[])
+        self.assertEqual(blocked["remaining"],ids)
+        self.assertTrue(blocked["error"])
+        self.assertTrue(all(p.is_file() for p in paths.values()))
+        self.assertEqual(self.call("state")["hidden_batches"],[])
+        with studio.db() as c:
+            c.execute("update records set data=? where id='protected'",(studio.encode(dict(images=[ids[-1]],archived=True)),))
+        original=studio.decide
+        def fail_second(c,ident,*args,**kwargs):
+            if ident==ids[1]:raise OSError("合成文件操作失败")
+            return original(c,ident,*args,**kwargs)
+        with patch.object(studio,"decide",side_effect=fail_second):
+            partial=self.call("batch-clear",req)
+        self.assertFalse(partial["cleared"])
+        self.assertEqual(partial["deleted"],ids[:1])
+        self.assertEqual(partial["remaining"],ids[1:])
+        self.assertEqual(self.call("state")["hidden_batches"],[])
+        self.assertFalse(paths[ids[0]].exists())
+        self.assertTrue(all(paths[x].is_file() for x in ids[1:]+[outside]))
+        final=self.call("batch-clear",req)
+        self.assertTrue(final["cleared"])
+        self.assertEqual(final["deleted"],ids)
+        self.assertEqual(final["remaining"],[])
+        self.assertEqual(self.call("batch-clear",req),final)
+        self.assertTrue(paths[outside].is_file())
+
+    def test_clear_empty_terminal_batch_but_not_running(self):
+        batch=uuid.uuid4().hex
+        with studio.db() as c:
+            key=uuid.uuid4().hex
+            plan=dict(graph={},config={"name":"Anima"},summary={"loras":[]},batch=batch)
+            c.execute("insert into jobs values(?,?,?,?,?,?,?)",(key,"运行",studio.encode(plan),studio.now(),None,"",studio.now()))
+        self.call("batch-preview",dict(batch=batch),400)
+        self.call("batch-clear",dict(batch=batch,token="wrong",request_id=uuid.uuid4().hex,confirmed=True),400)
+        with studio.db() as c:
+            c.execute("update jobs set state='失败' where id=?",(key,))
+        preview=self.call("batch-preview",dict(batch=batch))
+        self.assertEqual(preview["arts"],[])
+        result=self.call("batch-clear",dict(batch=batch,token=preview["token"],request_id=uuid.uuid4().hex,confirmed=True))
+        self.assertTrue(result["cleared"])
+        self.assertEqual(result["deleted"],[])
+        self.assertEqual(self.call("state")["hidden_batches"],[batch])
+        self.assertEqual(len(self.call("state")["jobs"]),1)
