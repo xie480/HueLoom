@@ -43,7 +43,7 @@ let compositionBoost=defaultCompositionBoost(),compositionBoostCollapsed=true
 let loadedCombo = null
 let comboCategoryFilter = 'all'
 let generating = false, stagingSnapshot = false, queueStageRequest = null
-let previousQueue = ''
+let previousQueue = '', dockLoraExpanded=false
 let overwriteUpscale = false
 let assetLists = { sources: [], loras: [] }
 let assetsReady = false, assetsRequest = null
@@ -1701,23 +1701,48 @@ function dockSelectedCombo(enabled) {
 }
 function dockQueuePresentation() {
   const count=dockQueueLabel()
-  if(queueTotal())return {label:count,title:count,aria:count}
+  if(queueTotal()||selectedPreset().enabled){
+    dockLoraExpanded=false
+    return {label:count,title:count,aria:count,drawer:false,items:[]}
+  }
   const enabled=members(),active=dockActiveLoras(enabled),name=dockSelectedCombo(enabled)
-  const names=active.map(member=>loraDisplayName(spec.name,member))
-  const chain=names.length?names.join(' + '):'未启用 LoRA'
+  const items=active.map(member=>({name:loraDisplayName(spec.name,member),file:member.file,strength:member.strength}))
+  const chain=items.length?items.length+' 个 LoRA':'未启用 LoRA'
   const selected=name?(name+(active.length!==enabled.length?' · 部分生效':'')):
     (active.length?'自定义':'')
   const label=[selected,chain].filter(Boolean).join(' · ')
-  const details=active.map((member,i)=>names[i]+' · '+member.file+' × '+member.strength).join('\n')
-  return {label,title:[count,label,details].filter(Boolean).join('\n'),aria:count+' · '+label}
+  const details=items.map(member=>member.name+' · '+member.file+' × '+member.strength).join('\n')
+  if(!items.length)dockLoraExpanded=false
+  return {label,title:[count,label,details].filter(Boolean).join('\n'),aria:count+' · '+label,
+    drawer:items.length>0,items}
+}
+function dockLoraRows(items) {
+  return items.map(member=>'<li title="'+esc(member.file+' × '+member.strength)+'">'+esc(member.name)+'</li>').join('')
+}
+function dockLoraDrawer(info) {
+  const open=info.drawer&&dockLoraExpanded
+  return '<div id="dockLoraDrawer" class="dock-lora-drawer" role="region" aria-label="当前 LoRA" '+(open?'':'hidden')+'><ul id="dockLoraRows" data-items="'+esc(JSON.stringify(info.items))+'">'+dockLoraRows(info.items)+'</ul></div>'
 }
 function refreshDockQueueIdentity() {
   const button=$('dockQueueButton')
   if(!button)return
-  const info=dockQueuePresentation()
+  const info=dockQueuePresentation(),open=info.drawer&&dockLoraExpanded
   if(button.textContent!==info.label)button.textContent=info.label
   if(button.title!==info.title)button.title=info.title
   if(button.getAttribute('aria-label')!==info.aria)button.setAttribute('aria-label',info.aria)
+  if(info.drawer){
+    button.setAttribute('aria-expanded',String(open))
+    button.setAttribute('aria-controls','dockLoraDrawer')
+  }else{
+    button.removeAttribute('aria-expanded')
+    button.removeAttribute('aria-controls')
+  }
+  const drawer=$('dockLoraDrawer'),rows=$('dockLoraRows'),key=JSON.stringify(info.items)
+  if(rows&&rows.dataset.items!==key){
+    rows.innerHTML=dockLoraRows(info.items)
+    rows.dataset.items=key
+  }
+  if(drawer)drawer.hidden=!open
 }
 function dockQueueLabel() {
   return '待生成快照 · '+queuedSnapshots().length+' 组 / '+queueTotal()+' 项'
@@ -1729,7 +1754,8 @@ function dockPresetStatus() {
 function batchDockControls() {
   const status=dockPresetStatus(),info=dockQueuePresentation()
   return '<div class="batch-dock-controls" aria-label="批次配置">'+
-    '<button type="button" id="dockQueueButton" data-op="queueManage" class="batch-dock-queue" title="'+esc(info.title)+'" aria-label="'+esc(info.aria)+'">'+esc(info.label)+'</button>'+
+    '<button type="button" id="dockQueueButton" data-op="queueManage" class="batch-dock-queue" title="'+esc(info.title)+'" aria-label="'+esc(info.aria)+'" '+(info.drawer?'aria-controls="dockLoraDrawer" aria-expanded="'+dockLoraExpanded+'"':'')+'>'+esc(info.label)+'</button>'+
+    dockLoraDrawer(info)+
     '<button type="button" id="dockQueueClear" data-op="queueClear" aria-label="清空待生成请求" '+(queueTotal()?'':'hidden')+'>清空</button>'+
     btn('batchPreset','预定 LoRA 批次')+btn('queueStageOne','追加当前 1 张')+
     '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small></div>'
@@ -2708,7 +2734,15 @@ async function action(op, key) {
         ).exit,
     )
   if (op === 'batchPreset') {if (!generating && !stagingSnapshot) return showBatchPreset();return}
-  if (op === 'queueManage' || op === 'queueBack') {if (!generating && !stagingSnapshot) return showQueueManager();return}
+  if (op === 'queueManage' || op === 'queueBack') {
+    if(generating||stagingSnapshot)return
+    if(op==='queueManage'&&dockQueuePresentation().drawer){
+      dockLoraExpanded=!dockLoraExpanded
+      refreshDockQueueIdentity()
+      return
+    }
+    return showQueueManager()
+  }
   if (['presetAdd','presetUp','presetDown','presetRemove','presetSave'].includes(op)) {
     const d=presetEditing
     if (!d || d.workflow!==spec.name) throw Error('工作流已变化')

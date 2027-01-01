@@ -1285,4 +1285,13 @@ button[aria-busy="true"]::after {
 #compositionBoostFields[hidden] { display:none }
 #compositionBoostFields textarea { min-height:60px }
 
-.batch-dock-queue { overflow:hidden;text-overflow:ellipsis;white-space:nowrap }
+/* The empty queue header is a disclosure, not a truncated LoRA chain. */
+.batch-dock-controls .batch-dock-queue { white-space:normal;overflow-wrap:anywhere;position:relative }
+.batch-dock-controls .batch-dock-queue[aria-expanded] { padding-right:24px }
+.batch-dock-queue[aria-expanded]::after { content:"";position:absolute;right:10px;top:50%;width:7px;height:7px;border:solid currentColor;border-width:0 1px 1px 0;transform:translateY(-70%) rotate(45deg) }
+.batch-dock-queue[aria-expanded="true"]::after { transform:translateY(-25%) rotate(225deg) }
+.dock-lora-drawer { grid-column:1/-1;max-height:min(140px,18dvh);overflow-y:auto;overscroll-behavior:contain;border:1px solid var(--line);border-radius:6px;background:var(--surface);scrollbar-gutter:stable }
+.dock-lora-drawer[hidden] { display:none }
+.dock-lora-drawer ul { margin:0;padding:5px 8px;list-style:none }
+.dock-lora-drawer li { font-size:12px;line-height:1.4;padding:4px 0;overflow-wrap:anywhere;white-space:normal }
+.dock-lora-drawer li+li { border-top:1px solid var(--line) }
