@@ -74,6 +74,10 @@ def record(c, key, rev):
     row = c.execute("select * from records where id=? and rev=?", (key, rev)).fetchone()
     if not row:
         raise ValueError("版本不存在")
+    if row["kind"] == "lora" and c.execute(
+        "select 1 from records where id=? and kind='lora' and json_extract(data,'$.deleted')=1", (key,)
+    ).fetchone():
+        raise ValueError("LoRA 组合已删除")
     return dict(row, data=json.loads(row["data"]))
 
 
@@ -83,10 +87,14 @@ def save(c, kind, data, key=None, rev=0):
         raise ValueError("禁止写入登录凭据")
     if kind not in KINDS or not data["name"].strip():
         raise ValueError("名称或类型无效")
+    if kind == "lora" and data.get("deleted"):
+        raise ValueError("请通过删除组合操作确认删除")
     key = key or uuid.uuid4().hex
-    last = c.execute("select kind,rev from records where id=? order by rev desc", (key,)).fetchone()
+    last = c.execute("select kind,rev,data from records where id=? order by rev desc", (key,)).fetchone()
     if (last and (last["kind"] != kind or last["rev"] != rev)) or (not last and rev):
         raise ValueError("记录已变化，请刷新")
+    if last and last["kind"] == "lora" and json.loads(last["data"]).get("deleted"):
+        raise ValueError("LoRA 组合已删除")
     if kind == "topic" or (kind == "setting" and data["name"] == "默认组合"):
         combo = record(c, *data["binding"])
         if combo["kind"] != "full" or combo["data"].get("archived"):
@@ -103,6 +111,24 @@ def save(c, kind, data, key=None, rev=0):
         compile_plan(data["config"], key)
     c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, kind, encode(data), now()))
     return [key, rev + 1]
+
+
+def delete_lora_combo(c, key, rev, confirmed):
+    """删除指定 LoRA 子组合的全部可选版本，保留不可变历史和外部文件。"""
+    if confirmed is not True:
+        raise ValueError("请先确认删除组合")
+    if not isinstance(key, str) or not key or type(rev) is not int or rev < 1:
+        raise ValueError("组合编号或版本无效")
+    item = record(c, key, rev)
+    if item["kind"] != "lora":
+        raise ValueError("只能删除 LoRA 子组合")
+    current = c.execute("select max(rev) from records where id=?", (key,)).fetchone()[0]
+    if current != rev:
+        raise ValueError("组合已变化，请刷新后再删除")
+    # 追加删除标记而非物理移除历史版本；启动导入时原记录仍在，旧组合不会复活。
+    tombstone = dict(name=item["data"]["name"], archived=True, deleted=True)
+    c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, "lora", encode(tombstone), now()))
+    return {"id": key, "rev": rev + 1, "deleted": True}
 
 
 def safe_name(text):
