@@ -319,6 +319,40 @@ function sheet(title, body, wide = false) {
   $('sheet').scrollTop = 0
 }
 
+const aspectOptions = [
+  ['', '自定义'], ['1', '1 : 1'], ['1.5', '2 : 3'],
+  ['0.66666667', '3 : 2'], ['1.77777778', '9 : 16'], ['0.5625', '16 : 9'],
+]
+function dimensionKeys() {
+  return spec.name === 'Anima'
+    ? ['1945/resolution_custom_width', '1945/resolution_custom_height']
+    : ['508/width', '508/height']
+}
+
+// 画幅从当前分辨率推导；非方形预设的宽高按 8 像素取整，允许相应误差。
+function currentAspect() {
+  const [width, height] = dimensionKeys().map(key => Number(values[key]))
+  if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) return ''
+  if (width === height) return '1'
+  return aspectOptions.slice(2).find(([key]) => {
+    const ratio = Number(key)
+    const difference = Math.abs(height - width * ratio)
+    return difference < 0.0001 ||
+      (width % 8 === 0 && height % 8 === 0 && difference <= 4 * (1 + ratio) + 0.0001)
+  })?.[0] || ''
+}
+
+// 手动编辑时同步可见文字、原生值和无障碍勾选状态，不重新渲染输入框。
+function updateAspectSelector() {
+  const field = $('aspect')
+  if (!field) return
+  field.value = currentAspect()
+  const box = field.closest('[data-selectbox]')
+  box.querySelector('.select-trigger span').textContent = field.selectedOptions[0].textContent
+  box.querySelectorAll('[data-choice]').forEach(choice =>
+    choice.setAttribute('aria-selected', String(choice.dataset.choice === field.value)))
+}
+
 // 构造下拉框，键值保持版本信息。
 function select(id, options, current = '') {
   const value = options.find(([k]) => String(k) === String(current)) || options[0]
@@ -1052,9 +1086,7 @@ function desk() {
         '2117/image': '角色参考图',
       }
     : {}
-  const dims = anima
-    ? ['1945/resolution_custom_width', '1945/resolution_custom_height']
-    : ['508/width', '508/height']
+  const dims = dimensionKeys()
   const used = new Set([
     studio,
     ...Object.keys(switches),
@@ -1105,14 +1137,7 @@ function desk() {
   <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...(cardGroups()).map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
   <div class="lora-groups" data-workflow="${esc(spec.name)}">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>${presetGallery}
-  <label>画幅${select('aspect', [
-    ['', '自定义'],
-    ['1', '1 : 1'],
-    ['1.5', '2 : 3'],
-    ['0.66666667', '3 : 2'],
-    ['1.77777778', '9 : 16'],
-    ['0.5625', '16 : 9'],
-  ])}</label>
+  <label>画幅${select('aspect', aspectOptions, currentAspect())}</label>
   <div class="dimension-heading"><small>分辨率</small>${btn('swapDimensions','⇄ 横竖互换','','quiet')}</div>
   <div class="pair">${input(dims[0], '宽度')}${input(dims[1], '高度')}</div>
   ${seeds[spec.name].map(seedControl).join('')}
@@ -2169,7 +2194,7 @@ async function action(op, key) {
     return $('workspaceResults').scrollIntoView({block:'start'})
   }
   if (op === 'swapDimensions') {
-    const [w,h]=spec.name==='Anima'?['1945/resolution_custom_width','1945/resolution_custom_height']:['508/width','508/height']
+    const [w,h]=dimensionKeys()
     ;[values[w],values[h]]=[values[h],values[w]]
     return render()
   }
@@ -2526,13 +2551,17 @@ function onInput({ target: el, inputType, isComposing }) {
   if (d.param === '2189/switch' && !el.checked) overwriteUpscale = false
   if (d.overwriteUpscale !== undefined) overwriteUpscale = el.checked
   if (['2151:1/value', '2140/value', '2189/switch'].includes(d.param)) render()
+  if (d.param && spec && dimensionKeys().includes(d.param)) updateAspectSelector()
   if (el.id === 'aspect' && el.value) {
-    const prefix = spec.name === 'Anima' ? '1945/resolution_custom_' : '508/'
-    const area = values[prefix + 'width'] * values[prefix + 'height']
-    values[prefix + 'width'] =
-      Math.round(Math.sqrt(area / Number(el.value)) / 8) * 8
-    values[prefix + 'height'] =
-      Math.round(Math.sqrt(area * Number(el.value)) / 8) * 8
+    const [w,h] = dimensionKeys()
+    const area = Number(values[w]) * Number(values[h])
+    if (!Number.isFinite(area) || values[w] <= 0 || values[h] <= 0) {
+      updateAspectSelector()
+      return note('请先填写有效宽高', true)
+    }
+    const ratio = Number(el.value)
+    values[w] = Math.max(8, Math.round(Math.sqrt(area / ratio) / 8) * 8)
+    values[h] = Math.max(8, Math.round(Math.sqrt(area * ratio) / 8) * 8)
     render()
   }
   if (d.form) {
