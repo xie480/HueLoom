@@ -1,7 +1,7 @@
 'use strict'
-const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务']
+const pages = ['生图工作台', '题材管理', '作品图库', '组合管理', '探索与任务', '发布管理']
 // 页面键由各业务入口复用；显示顺序独立于业务键，避免错误跳转。
-const navigationOrder = [0, 2, 3, 1, 4]
+const navigationOrder = [0, 2, 3, 1, 4, 5]
 // 图标按业务键索引，调整显示顺序时仍与对应页面一致。
 const navigationPaths = [
   'M4 20l1-5L17 3l4 4L9 19zM14 6l4 4',
@@ -9,6 +9,7 @@ const navigationPaths = [
   'M3 4h18v16H3zM3 17l6-6 5 5 3-3 4 4M16 8h2',
   'M2 7l10-5 10 5-10 5zM2 12l10 5 10-5M2 17l10 5 10-5',
   'M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M16 8l-2 6-6 2 2-6z',
+  'M3 12L21 3l-6 18-4-7zM11 14L21 3',
   'M3 3h18v18H3zM12 3v18M12 12h9',
 ]
 const names = {
@@ -1328,7 +1329,7 @@ function gallery(items = state.art, compact = false) {
           a.info.note,
           loraSearch(loras.workflow,loras.members),
         ].join(' ')
-        return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}${upscaleLabel}</small>
+        return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}${upscaleLabel}${compact?'':photoPublished(id)}</small>
     ${compact ? '' : `<label class="art-select" title="选择对比或批处理"><input type="checkbox" data-art="${id}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${chosen.has(id) ? 'checked' : ''}></label>`}</div>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
@@ -1800,6 +1801,7 @@ function render() {
       btn('compare', '对比') +
       btn('保留', '保留所选') +
       btn('删除', '删除所选') +
+      btn('photo', '抖音图文', '', 'primary') +
       btn('new', '发布草稿', 'release') +
       '</div><div class="grid" id="artGrid">' +
       gallery() +
@@ -1813,6 +1815,7 @@ function render() {
       '</div><div class="grid">' +
       library(['full', 'lora']) +
       '</div>'
+  if (selected === 5) photoPage()
   if (selected === 4) previousJobs = jobs()
   if (selected === 4)
     $('main').innerHTML =
@@ -2016,6 +2019,7 @@ function narrow() {
 
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
+  if (op === 'photo') return newPhotoDraft()
   if (op === 'close') return $('modal').close()
   if (op === 'candidateRefresh') return refreshCandidates(true)
   if (op === 'candidateFile') return $('candidateFileInput').click()
