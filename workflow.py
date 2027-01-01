@@ -213,7 +213,10 @@ def positive_slot_texts(config):
     if not isinstance(slots, list):
         raise ValueError("正向提示词槽位必须为列表")
     texts = []
-    for slot in slots:
+    for index, slot in enumerate(slots):
+        if isinstance(slot, dict) and slot.get("kind") == "anima_library":
+            if index != 0 or config.get("name") != "Anima":
+                raise ValueError("\u63d0\u793a\u8bcd\u5e93\u69fd\u4f4d\u683c\u5f0f\u65e0\u6548")
         if isinstance(slot, str):
             text, enabled = slot, True
         elif (isinstance(slot, dict) and isinstance(slot.get("name"), str)

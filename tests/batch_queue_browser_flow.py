@@ -273,7 +273,7 @@ def test():
                     assert saved_record["data"]["config"]["values"]["2151:2/value"]=="first snapshot positive,"
                     assert saved_record["data"]["config"]["seed_modes"]=={anima_seed:"default"}
                     assert saved_record["data"]["config"]["values"][anima_seed]==anima_default
-                    assert saved_record["data"]["config"]["positive_slots"][2]["text"]=="ordered omega,"
+                    assert saved_record["data"]["config"]["positive_slots"][3]["text"]=="ordered omega,"
                     folds.nth(3).click()
                     slots.nth(3).fill("temporary edit")
                     slot_enabled.nth(3).set_checked(True)
@@ -425,6 +425,7 @@ def test():
                             assert plan["graph"]["2151:2"]["inputs"]["value"]=="first snapshot positive, ordered alpha, ordered omega"
                             assert plan["config"]["values"]["2151:2/value"]=="first snapshot positive,"
                             assert plan["config"]["positive_slots"]==[
+                                {"kind":"anima_library","name":"提示词库","text":"","enabled":True},
                                 {"name":"alpha title <custom>","text":"ordered alpha,","enabled":True},
                                 {"name":"","text":"","enabled":True},
                                 {"name":"","text":"ordered omega,","enabled":True},

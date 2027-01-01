@@ -71,14 +71,24 @@ def test():
                     page.locator('[data-param="2151:1/value"]').check()
                     prompt=page.locator('[data-param="2151:2/value"]')
 
-                    prompt.fill("keep existing")
+                    prompt.fill("main unchanged")
+                    page.locator('[data-op="addPositiveSlot"]').click()
+                    slot=page.locator('[data-positive-slot="0"]')
+                    slot.fill("custom unchanged")
+                    library=page.locator("#animaLibraryText")
+                    expect(library).to_have_value("")
+                    expect(page.locator('[data-library-enabled]')).to_be_checked()
+                    expect(page.locator('[data-op="animaPicker"]')).to_have_count(1)
+                    expect(page.locator(".anima-library-slot [data-op=removePositiveSlot],.anima-library-slot [data-positive-slot-name]")).to_have_count(0)
+                    library.fill("keep existing")
+                    page.screenshot(path=str(test_root/"fixed-library-desktop.png"))
                     negative=page.locator('[data-param="2151:3/value"]')
                     negative.fill("negative unchanged")
                     page.locator('[data-op="queueStageOne"]').click()
                     expect(page.locator("#dockQueueClear")).to_be_visible()
                     snapshot_id=api("state")["generation_queue"][0]["id"]
                     frozen=api("queue-detail",{"id":snapshot_id})["requests"]
-                    page.locator('[data-op="animaPicker"][data-key="main"]').click()
+                    page.locator('[data-op="animaPicker"]').click()
                     frame=page.frame_locator(".anima-picker-dialog iframe")
                     expect(frame.locator(".anima-sel-overlay")).to_be_visible(timeout=25000)
                     expect(frame.locator('[data-action="kind"]')).to_have_count(8)
@@ -90,6 +100,9 @@ def test():
                     page.wait_for_timeout(300)
                     frame.locator(".anima-sel-card").first.wait_for()
                     cards=frame.locator(".anima-sel-card")
+                    for _ in range(100):
+                        if 0<cards.count()<48:break
+                        page.wait_for_timeout(100)
                     print("filtered",cards.count()); assert 0<cards.count()<48
                     cards.first.click()
                     expect(cards.first).to_have_attribute("aria-checked","true")
@@ -98,29 +111,52 @@ def test():
                     page.screenshot(path=str(test_root/"native-picker-desktop.png"))
                     frame.locator('[data-action="apply"]').first.click()
                     expect(page.locator(".anima-picker-dialog")).to_have_count(0)
-                    value=prompt.input_value()
+                    value=library.input_value()
                     assert value.startswith("keep existing, ") and len(value)>len("keep existing, "),value
-                    page.locator('[data-op="animaPicker"][data-key="main"]').click()
+                    page.locator('[data-op="animaPicker"]').click()
                     frame=page.frame_locator(".anima-picker-dialog iframe")
                     expect(frame.locator(".anima-sel-overlay")).to_be_visible()
                     frame.locator('[data-action="close"]').last.click()
                     expect(page.locator(".anima-picker-dialog")).to_have_count(0)
-                    assert prompt.input_value()==value
+                    assert library.input_value()==value
                     # Real native My Tags selection demonstrates dedup/LoRA cleanup and read-only boundary.
-                    page.locator('[data-op="animaPicker"][data-key="main"]').click()
+                    page.locator('[data-op="animaPicker"]').click()
                     frame=page.frame_locator(".anima-picker-dialog iframe")
                     expect(frame.locator(".anima-sel-overlay")).to_be_visible()
                     frame.locator('[data-action="kind"][data-kind="my_tags"]').click()
                     frame.locator(".anima-sel-card").first.click()
                     frame.locator('[data-action="apply"]').first.click()
                     expect(page.locator(".anima-picker-dialog")).to_have_count(0)
-                    value=prompt.input_value()
+                    value=library.input_value()
                     assert value.count("keep existing")==1 and "unique synthetic" in value and "ignore" not in value,value
-                    page.locator('[data-op="addPositiveSlot"]').click()
-                    slot=page.locator('[data-positive-slot="0"]')
-                    slot.fill("custom")
+                    assert prompt.input_value()=="main unchanged," and slot.input_value()=="custom unchanged,"
+                    page.locator('[data-op=toggleAnimaLibrary]').click()
+                    expect(library).not_to_be_visible()
+                    page.locator('[data-library-enabled]').uncheck()
+                    page.reload()
+                    expect(library).not_to_be_visible()
+                    expect(page.locator('[data-library-enabled]')).not_to_be_checked()
+                    assert library.input_value()==value
+                    page.locator('[data-op=toggleAnimaLibrary]').click()
+                    expect(library).to_be_visible()
+                    page.locator('[data-op=queueStageOne]').click()
+                    expect(page.locator("#dockQueueButton")).to_contain_text("2 组")
+                    group=api("state")["generation_queue"][1]
+                    disabled=api("queue-detail",{"id":group["id"]})["requests"]
+                    assert all("unique synthetic" not in item["prompts"]["positive"] and "custom unchanged" in item["prompts"]["positive"] for item in disabled)
+                    # Change workflows without affecting the saved library draft.
+                    page.locator("#workflow + .select-trigger").click()
+                    page.locator("#workflow-menu [role=option]").nth(1).click()
+                    expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
+                    expect(page.locator('[data-op=animaPicker],#animaLibraryText')).to_have_count(0)
+                    page.locator("#workflow + .select-trigger").click()
+                    page.locator("#workflow-menu [role=option]").nth(0).click()
+                    expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    expect(library).to_have_value(value)
+                    expect(page.locator('[data-library-enabled]')).not_to_be_checked()
+                    page.locator('[data-library-enabled]').check()
                     page.set_viewport_size({"width":390,"height":844})
-                    page.locator('[data-op="animaPicker"][data-key="0"]').click()
+                    page.locator('[data-op="animaPicker"]').click()
                     frame=page.frame_locator(".anima-picker-dialog iframe")
                     expect(frame.locator(".anima-sel-overlay")).to_be_visible()
                     # A parent-window forgery cannot apply even with the observed session nonce.
@@ -131,15 +167,43 @@ def test():
                     page.screenshot(path=str(test_root/"native-picker-mobile.png"))
                     frame.locator('[data-action="apply"]').first.click()
                     expect(page.locator(".anima-picker-dialog")).to_have_count(0)
-                    assert slot.input_value().startswith("custom, ") and prompt.input_value()==value
-                    assert "forged" not in slot.input_value()
+                    assert library.input_value().startswith("keep existing, ") and prompt.input_value()=="main unchanged," and slot.input_value()=="custom unchanged,"
+                    assert "forged" not in library.input_value()
+                    page.screenshot(path=str(test_root/"fixed-library-mobile.png"))
+                    page.set_viewport_size({"width":1440,"height":950})
+                    saved=library.input_value()
+                    page.locator('[data-op=new][data-key=full]').click()
+                    page.locator('#modal [data-keyfield=name]').fill("fixed library synthetic combo")
+                    page.locator('#modal [data-op=save]').click()
+                    expect(page.locator('.loaded-combo')).to_contain_text("fixed library synthetic combo")
+                    page.locator('[data-op=clearAnimaLibrary]').click()
+                    expect(library).to_have_value("")
+                    page.locator('[data-op=pickCombo]').click()
+                    page.locator('[data-combo-search*="fixed library synthetic combo"] [data-op=pickApply]').click()
+                    expect(library).to_have_value(saved)
                     with patch.object(anima_picker,"ROOT",root/"missing-plugin"):
-                        page.locator('[data-op="animaPicker"][data-key="0"]').click()
+                        page.locator('[data-op="animaPicker"]').click()
                         frame=page.frame_locator(".anima-picker-dialog iframe")
                         expect(frame.locator("#pickerError")).to_be_visible(timeout=10000)
                         frame.locator("#pickerClose").click()
                         expect(page.locator(".anima-picker-dialog")).to_have_count(0)
                     assert negative.input_value()=="negative unchanged," and api("queue-detail",{"id":snapshot_id})["requests"]==frozen
+                    page.locator('[data-op=queueStageOne]').click()
+                    expect(page.locator("#dockQueueButton")).to_contain_text("3 组")
+                    enabled_group=api("state")["generation_queue"][2]["id"]
+                    enabled=api("queue-detail",{"id":enabled_group})["requests"][0]["prompts"]["positive"]
+                    assert enabled.startswith("main unchanged, keep existing,") and enabled.endswith("custom unchanged"),enabled
+                    # Publish the frozen fixture to its isolated queue only; no worker/Comfy invocation.
+                    page.locator('[data-op=generate]').click()
+                    expect(page.locator("#dockQueueButton")).to_contain_text("0 组")
+                    jobs=api("state")["jobs"]
+                    history=next(j for j in jobs if "unique synthetic" in j["plan"]["summary"]["positive"])
+                    page.locator('[data-op=clearAnimaLibrary]').click()
+                    page.evaluate("id=>action('reuse',id)",history["id"])
+                    expect(library).to_have_value(saved)
+                    expect(page.locator('[data-library-enabled]')).to_be_checked()
+                    assert prompt.input_value()=="main unchanged," and slot.input_value()=="custom unchanged,"
+                    assert api("job",{"id":history["id"]})["config"]["positive_slots"][0]["text"]==saved
                     assert external and all(url.startswith(("https://cdn.jsdelivr.net/gh/nregret/", "https://raw.githubusercontent.com/nregret/", "https://blobs.animadex.net/Outputs/thumbs/")) for url in external),set(external)
                     print("native picker OK",len(value),len(slot.input_value()),"errors",errors)
                     assert not errors,errors

@@ -1275,3 +1275,7 @@ button[aria-busy="true"]::after {
 .anima-picker-dialog iframe { width:100%;flex:1;min-height:0;border:0 }
 
 .anima-picker-toolbar button { color:#242321;background:#faf7ef;border-color:#9b978e }
+
+.anima-library-slot { margin:12px 0 8px }
+.anima-library-slot .prompt-slot-head { flex-wrap:wrap }
+.anima-library-name { flex:1;white-space:nowrap }

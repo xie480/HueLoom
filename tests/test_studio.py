@@ -317,6 +317,25 @@ class StudioTests(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaisesRegex(ValueError,"槽位"):
                 workflow.positive_slot_texts({"positive_slots":[bad]})
 
+    def test_fixed_anima_library_slot(self):
+        library={"kind":"anima_library","name":"提示词库","text":"library tags","enabled":True}
+        ordinary={"name":"提示词库","text":"ordinary legacy tags","enabled":True}
+        self.values.update({"2151:1/value":True,"2151:2/value":"main base","2151:3/value":"negative","2177:2181/value":False})
+        self.config["positive_slots"]=[library,ordinary]
+        plan=workflow.compile_plan(self.config,"library-test")
+        self.assertEqual(plan["graph"]["2151:2"]["inputs"]["value"],"main base, library tags, ordinary legacy tags")
+        self.assertEqual(plan["summary"]["negative"],"negative")
+        library["enabled"]=False
+        disabled=workflow.compile_plan(self.config,"library-test")
+        self.assertEqual(disabled["graph"]["2151:2"]["inputs"]["value"],"main base, ordinary legacy tags")
+        self.assertTrue(plan["config"]["positive_slots"][0]["enabled"])
+        self.assertEqual(plan["config"]["positive_slots"][0]["text"],"library tags")
+        for slots in ([ordinary,library],[library,library]):
+            with self.assertRaises(ValueError):
+                workflow.positive_slot_texts({"name":"Anima","positive_slots":slots})
+        with self.assertRaises(ValueError):
+            workflow.positive_slot_texts({"name":"Krea2","positive_slots":[library]})
+
     def test_positive_slots_storyboard(self):
         """现有逐行分镜覆盖主正向，不会叠加普通槽位或污染当前草稿。"""
         self.values.update({"2151:1/value": True, "2151:2/value": "base"})
