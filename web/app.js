@@ -1800,7 +1800,7 @@ function renderPresetPicker(){
   const p=presetPicker, kinds=['combo','lora',...(spec.name==='Anima'?['checkpoint']:[])]
   const items=p.options[p.kind]
   sheet('添加队列条目','<div class="bar preset-pick-tabs">'+kinds.map(k=>btn('presetPickKind',presetKindName(k),k,k===p.kind?'primary':'')).join('')+'</div>'+
-    '<div class="preset-pick-grid">'+items.map((r,i)=>{const key=p.kind+':'+i;return '<article class="preset-pick-card" data-select-card><label><input type="checkbox" data-preset-choice="'+key+'" '+(p.chosen.has(key)?'checked':'')+' aria-label="'+esc(presetName(r))+'"></label>'+presetPreview(r)+'<strong>'+esc(presetName(r))+'</strong>'+(r.kind==='lora'?'<small>'+esc(r.file)+'</small>':'')+'</article>'}).join('')+
+    '<div class="preset-pick-grid">'+items.map((r,i)=>{const key=p.kind+':'+i;return '<article class="preset-pick-card" data-select-card="whole"><label class="art-select"><input type="checkbox" data-preset-choice="'+key+'" '+(p.chosen.has(key)?'checked':'')+' aria-label="'+esc(presetName(r))+'"></label>'+presetPreview(r)+'<strong>'+esc(presetName(r))+'</strong>'+(r.kind==='lora'?'<small>'+esc(r.file)+'</small>':'')+'</article>'}).join('')+
     (items.length?'':'<p class="sub">暂无可选条目</p>')+'</div><div class="bar"><small id="presetPickCount">已选择 '+p.chosen.size+' 项</small>'+btn('presetPickConfirm','加入队列','','primary')+'</div>',true)
 }
 function openPresetPicker(){
@@ -3812,19 +3812,21 @@ function installPageJump() {
 
 // Selection cards opt in; ordinary parameter controls and action-only cards do not.
 function installCardSelection() {
-  const exclusions='a,button,label,input,textarea,select,summary,img,picture,video,canvas,svg,[role="button"],[role="checkbox"],[contenteditable],[draggable="true"]'
+  const interactive='a,button,label,input,textarea,select,summary,video,canvas,[role="button"],[role="checkbox"],[contenteditable],[draggable="true"]'
+  const exclusions=interactive+',img,picture,svg'
   const threshold=8
   let press=null, released=null
   function targetCard(event) {
     const target=event.target
     if(!(target instanceof Element))return null
     const card=target.closest('[data-select-card]')
-    if(!card||target.closest(exclusions)||card.closest('[inert],[aria-disabled="true"]'))return null
+    const wholeCard=card?.dataset.selectCard==='whole'
+    if(!card||target.closest(wholeCard?interactive:exclusions)||card.closest('[inert],[aria-disabled="true"]'))return null
     const checkboxes=card.querySelectorAll('input[type="checkbox"]')
     if(checkboxes.length!==1||checkboxes[0].matches(':disabled')||checkboxes[0].readOnly)return null
     // A full-width title or metadata row may still have real blank space. Hit-test
     // rendered text instead of treating its entire parent rectangle as text.
-    for(const node of target.childNodes) {
+    if(!wholeCard)for(const node of target.childNodes) {
       if(node.nodeType!==Node.TEXT_NODE||!node.textContent.trim())continue
       const range=document.createRange()
       range.selectNodeContents(node)
@@ -3858,6 +3860,7 @@ function installCardSelection() {
     if(selection?.card!==prior.card||selection.checkbox!==prior.checkbox)return
     event.preventDefault()
     // Use the checkbox's native click/input/change path, not a parallel state toggle.
+    if(prior.card.dataset.selectCard==='whole')prior.checkbox.focus({preventScroll:true})
     prior.checkbox.click()
   },true)
 }
