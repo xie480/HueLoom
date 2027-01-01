@@ -22,6 +22,7 @@ from PIL import Image
 
 from bridge import ROOT, scan, HOME, digest, source
 from monitor import STEPS, listen
+import douyin_prep
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch
 from workflow import SEEDS, STUDIO, catalog
@@ -336,6 +337,8 @@ def command(c, op, data):
     if op == "record":
         return record(c, data["id"], data["rev"])
     if op == "save":
+        if data["kind"] in (douyin_prep.POST, douyin_prep.TEMPLATE):
+            raise ValueError("请从发布管理操作")
         if data["kind"] == "release" and data["data"].get("video"):
             path = (HOME / "videos" / data["data"]["video"]).resolve()
             if path.parent != (HOME / "videos").resolve() or path.suffix.lower() != ".mp4":
@@ -564,6 +567,8 @@ def edit_combo_refs(data):
 def execute(op: str, data: dict):
     """处理本机命令，长耗时 I/O 不持有写事务。"""
     try:
+        if op == "douyin":
+            return douyin_prep.run(data)
         if op == "decide":
             # 每个决定独立落库，后续文件失败不会回滚已完成的删除记录。
             released = 0
