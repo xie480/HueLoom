@@ -84,7 +84,7 @@ function photoPage() {
   photoDraft ??= structuredClone(posts[0])
   const items = posts.map(r=>`<button data-dy="pick" data-id="${r.id}" aria-pressed="${r.id===photoDraft?.id}">
     <img loading="lazy" alt="" src="/media/art/${encodeURIComponent(r.data.cover)}?thumb=true">
-    <strong>${esc(r.data.name)}</strong><small>${esc(r.data.account||'未设账号')} · ${r.data.images.length} 张</small>
+    <strong>${esc(r.data.name)}</strong><small>${esc(r.data.account||'未设账号')} · ${photoFrames(r.data).images.length} 张</small>
     <span>${esc(r.data.state)}</span><small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
   $('main').innerHTML = `<div class="bar dy-head"><h1>发布管理</h1>${btn('page','去图库选图','2','quiet')}
     ${photoDraft?'<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>':''}</div>
@@ -100,16 +100,113 @@ function photoPage() {
   }
 }
 
+// 草稿保留原始作品关系，预览及排序只处理最终投稿帧。
+function photoFrames(data=photoDraft.data) {
+  return data.cuts||data
+}
+
+// 分切模板只绑定比例与分区顺序，切换作品不继承版权确认。
+function cutOptions() {
+  const options=[['','不分切'],['horizontal','左、右、全图'],['vertical','上、下、全图']]
+  for (const item of latest('douyin_cut')) options.push([item.id,item.data.name])
+  return options
+}
+
+// 单图模式共用图库已保留的作品，换图后仍须服务端复核版本。
+function cutControls(d) {
+  if (d.images.length!==1) return ''
+  const titles=new Map(state.jobs.map(job=>[job.id,job.plan.title]))
+  const sources=state.art.filter(a=>['保留','成片'].includes(a.status)).map(a=>{
+    return [a.id,(a.info.title||titles.get(a.job)||'作品')+' · '+a.id.slice(-8)]
+  })
+  if (!sources.some(([id])=>id===d.images[0])) sources.unshift([d.images[0],'原图不可用'])
+  return `<div class="dy-cuts">
+    <div class="dy-choice"><span>原图</span>${select('dy-source',sources,d.images[0])}</div>
+    <div class="dy-choice" id="dy-cut-menu"><span>分切模板</span>${cutMenu(d)}</div>
+    <div id="dy-cut-tools" hidden>
+      <label>分界 <input type="range" min="1" max="99" id="dy-split"><output id="dy-percent"></output></label>
+      <label class="switch"><input type="checkbox" id="dy-full">全图</label>
+      <button data-dy="cut-template">保存分切模板</button>
+      <small id="dy-cut-error" role="alert" hidden></small>
+    </div></div>`
+}
+
+// 已编辑的设置与内置模式区分显示，重载后按快照恢复。
+function cutMenu(d) {
+  const options=cutOptions()
+  if (d.cuts) options.push(['current','当前分切'])
+  return select('dy-cut',options,d.cuts?'current':'')
+}
+
+// 更新编辑控件，不重新挂载文案输入框。
+function syncCuts() {
+  const {cuts}=photoDraft.data
+  if (!$('dy-cut-tools')) return
+  $('dy-cut-tools').hidden=!cuts
+  if (!cuts) $('dy-cut-error').hidden=true
+  $('dy-ratio').closest('.dy-choice').hidden=!!cuts
+  if (!cuts) return
+  $('dy-split').value=cuts.split
+  $('dy-percent').textContent=cuts.split+'%'
+  $('dy-full').checked=cuts.images.includes('全图')
+}
+
+// 按选项更新单图方案并重新计算预览，原图编号不作为分区编号。
+function editCuts(field) {
+  const d=photoDraft.data
+  const value=field.value
+  if (field.id==='dy-source') {
+    const art=state.art.find(a=>a.id===value)
+    d.images=[value]
+    d.cover=value
+    d.hashes={[value]:art.hash}
+    if (!d.cuts) photoFocus=value
+  } else if (field.id==='dy-cut') {
+    if (!value) delete d.cuts
+    else if (value==='horizontal'||value==='vertical') {
+      const images=value==='horizontal'?['左','右','全图']:['上','下','全图']
+      d.cuts={images,cover:images[0],split:50}
+    } else if (value!=='current') {
+      d.cuts=structuredClone(latest('douyin_cut').find(r=>r.id===value).data.cuts)
+    }
+    photoFocus=photoFrames().images[0]
+  } else if (field.id==='dy-split') {
+    d.cuts.split=field.valueAsNumber
+  } else if (field.id==='dy-full') {
+    const cuts=d.cuts
+    if (field.checked) cuts.images.push('全图')
+    else {
+      cuts.images=cuts.images.filter(v=>v!=='全图')
+      if (cuts.cover==='全图') cuts.cover=cuts.images[0]
+      if (photoFocus==='全图') photoFocus=cuts.cover
+    }
+  }
+  $('dy-rights').checked=false
+  photoPreview()
+}
+
+// 缩略图只显示所选分区，依据相对比例放大后对齐对应边缘。
+function cutThumb(img,part,split) {
+  const horizontal=part==='左'||part==='右'
+  const start=part==='左'||part==='上'
+  const scale=10000/(start?split:100-split)
+  img.style[horizontal?'width':'height']=scale+'%'
+  img.style[horizontal?'left':'top']='auto'
+  img.style[horizontal?(start?'left':'right'):(start?'top':'bottom')]='0'
+}
+
 // 编辑素材与文案，回填只作用于最近保存的已准备快照。
 function photoEditor() {
   const {id,data:d} = photoDraft
-  if (!d.images.includes(photoFocus)) photoFocus=d.cover
+  const frames=photoFrames(d)
+  if (!frames.images.includes(photoFocus)) photoFocus=frames.cover
   const history = id ? state.records.filter(r=>r.id===id) : []
   return `<div class="dy-edit">
-    <div class="dy-row"><h2>抖音图文 <small>${d.images.length} / 35</small></h2>
+    <div class="dy-row"><h2>抖音图文 <small id="dy-total"></small></h2>
       ${photoTool('left','前移')}${photoTool('right','后移')}${photoTool('cover','设为封面')}
       ${photoSelect('ratio','居中裁切',['原图','3:4','1:1','4:3','9:16'],d.ratio)}</div>
     <div id="dy-strip"></div>
+    ${cutControls(d)}
     <div class="dy-row dy-writing"><div id="dy-templates">${photoTemplates()}</div>
       ${photoTool('template','存为模板')}<button class="quiet" data-dy="copy">复制全文</button></div>
     ${['标题','正文','话题'].map((label,i)=>`<div class="dy-field"><label>${label}${i===1?
@@ -201,7 +298,28 @@ function phoneMarkup() {
 function phoneFit() {
   const image=$('dy-image')
   const ratio=$('dy-ratio').value
-  const [w,h]=ratio==='原图'?[image.naturalWidth,image.naturalHeight]:ratio.split(':').map(Number)
+  const cuts=photoDraft.data.cuts
+  let [w,h]=cuts||ratio==='原图'?[image.naturalWidth,image.naturalHeight]:ratio.split(':').map(Number)
+  image.style.objectPosition='center'
+  // 与 Pillow 共用向下取整的边界，按对应边缘对齐保留完整分区。
+  if (cuts && w && h) {
+    const x=Math.floor(w*cuts.split/100)
+    const y=Math.floor(h*cuts.split/100)
+    const sizes={左:[x,h],右:[w-x,h],上:[w,y],下:[w,h-y],全图:[w,h]}
+    // 分切后的每一张都要满足导出限制，换图套用模板时尤其容易超限。
+    const invalid=cuts.images.filter(part=>{
+      const [width,height]=sizes[part]
+      return Math.max(width,height)>2.2*Math.min(width,height)
+    })
+    const error=$('dy-cut-error')
+    error.hidden=!invalid.length
+    error.textContent=invalid.length?invalid.join('、')+'长短边比超过 2.2，请调整分界或方向':''
+    w=sizes[photoFocus][0]
+    h=sizes[photoFocus][1]
+  }
+  if (cuts && photoFocus!=='全图') {
+    image.style.objectPosition=({左:'left',右:'right',上:'top',下:'bottom'})[photoFocus]
+  }
   if (!w || !h) return
   const available=$('dy-phone').classList.contains('expanded')?1168:1280
   const factor=Math.min(available/w,available*1870/1280/h)
@@ -223,12 +341,13 @@ function phoneUpdate() {
   const topic=phone.querySelector('.dy-topic')
   topic.hidden=!tags.trim()
   topic.querySelector('strong').textContent='# '+tags.trim().split(/\s/)[0].replace(/^#/,'')
-  const {images}=photoDraft.data
+  const {images}=photoFrames()
   const index=images.indexOf(photoFocus)
   const image=$('dy-image')
-  if (image.dataset.id!==photoFocus) {
-    image.dataset.id=photoFocus
-    image.src='/media/art/'+encodeURIComponent(photoFocus)
+  const source=photoDraft.data.cuts?photoDraft.data.images[0]:photoFocus
+  if (image.dataset.id!==source) {
+    image.dataset.id=source
+    image.src='/media/art/'+encodeURIComponent(source)
     phone.style.setProperty('--art',`url("${image.src}")`)
   }
   // 没有登录头像，固定使用封面缩略图，翻页时账号视觉保持不变。
@@ -251,7 +370,7 @@ function phoneUpdate() {
 
 // 同步预览与编排焦点，换图不改动封面、顺序或草稿脏状态。
 function phoneSeek(index) {
-  const id=photoDraft.data.images[index]
+  const id=photoFrames().images[index]
   if (!id || id===photoFocus) return
   photoFocus=id
   photoPreview()
@@ -276,12 +395,12 @@ function phoneBind() {
     if (e.key==='Escape') expand(false)
     if (!['ArrowLeft','ArrowRight'].includes(e.key)) return
     e.preventDefault()
-    phoneSeek(photoDraft.data.images.indexOf(photoFocus)+(e.key==='ArrowLeft'?-1:1))
+    phoneSeek(photoFrames().images.indexOf(photoFocus)+(e.key==='ArrowLeft'?-1:1))
   }
   // 轨道命中范围包含横杠间隙，边缘按首尾图片处理。
   function scrub(x) {
     const rect=bars.getBoundingClientRect()
-    const count=photoDraft.data.images.length
+    const count=photoFrames().images.length
     phoneSeek(Math.max(0,Math.min(count-1,Math.floor((x-rect.left)*count/rect.width))))
   }
   let start
@@ -299,7 +418,7 @@ function phoneBind() {
     const dx=e.clientX-start.x
     const threshold=Math.max(stage.clientWidth*.09,Math.abs(e.clientY-start.y))
     if (start.track) scrub(e.clientX)
-    else if (Math.abs(dx)>threshold) phoneSeek(photoDraft.data.images.indexOf(photoFocus)-Math.sign(dx))
+    else if (Math.abs(dx)>threshold) phoneSeek(photoFrames().images.indexOf(photoFocus)-Math.sign(dx))
     start=null
   }
   stage.onpointercancel=()=>{start=null}
@@ -308,6 +427,7 @@ function phoneBind() {
 // 同步选中图片与预览，避免键入时重新加载图片。
 function photoPreview(event) {
   if (event) photoDirty=true
+  if (event?.target.closest('.dy-cuts')) return editCuts(event.target)
   if (event?.target.id==='dy-template' && event.target.value) {
     const t=latest('douyin_template').find(r=>r.id===event.target.value)
     for (const k of prefKeys) {
@@ -325,9 +445,22 @@ function photoPreview(event) {
   }
   phoneUpdate()
   if (event) return
-  const d=photoDraft.data
-  $('dy-strip').innerHTML=d.images.map((id,i)=>`<button data-dy="focus" data-id="${esc(id)}" aria-pressed="${id===photoFocus}">
-    <img alt="" src="/media/art/${encodeURIComponent(id)}?thumb=true">${i+1}${id===d.cover?' 封面':''}</button>`).join('')
+  const d=photoFrames()
+  const source=photoDraft.data
+  syncCuts()
+  $('dy-total').textContent=d.images.length+' / 35'
+  const stripKey=JSON.stringify([source.images,d.images,d.cover])
+  if ($('dy-strip').dataset.key!==stripKey) {
+    $('dy-strip').dataset.key=stripKey
+    $('dy-strip').innerHTML=d.images.map((id,i)=>`<button data-dy="focus" data-id="${esc(id)}">
+      <span><img alt="" src="/media/art/${encodeURIComponent(source.cuts?source.images[0]:id)}?thumb=true"></span>
+      ${i+1}${source.cuts?' '+esc(id):''}${id===d.cover?' 封面':''}</button>`).join('')
+  }
+  for (const button of $('dy-strip').children) {
+    const part=button.dataset.id
+    button.setAttribute('aria-pressed',String(part===photoFocus))
+    if (source.cuts && part!=='全图') cutThumb(button.querySelector('img'),part,d.split)
+  }
   const index=d.images.indexOf(photoFocus)
   $('dy').querySelector('[data-dy="left"]').disabled=index===0
   $('dy').querySelector('[data-dy="right"]').disabled=index===d.images.length-1
@@ -354,21 +487,31 @@ async function photoClick(event) {
       if (photoDirty && !await HueDialog.confirm('放弃未保存的投稿修改？')) return
       photoDirty=false
       photoDraft=structuredClone(latest(photoKind).find(r=>r.id===id))
-      photoFocus=photoDraft.data.cover
+      photoFocus=photoFrames().cover
       return photoPage()
     }
     if (['focus','left','right','cover'].includes(action)) {
+      const frames=photoFrames()
       if (action!=='focus') photoDirty=true
-      const index=d.images.indexOf(photoFocus)
+      const index=frames.images.indexOf(photoFocus)
       const next=index+(action==='left'?-1:1)
       if (action==='focus') photoFocus=id
-      else if (action==='cover') d.cover=photoFocus
-      else if (d.images[next]) [d.images[index],d.images[next]]=[d.images[next],d.images[index]]
+      else if (action==='cover') frames.cover=photoFocus
+      else if (frames.images[next]) [frames.images[index],frames.images[next]]=[frames.images[next],frames.images[index]]
       return photoPreview()
     }
     if (action==='copy') {
       await navigator.clipboard.writeText(id?prefs[id]:photoCaption(prefs))
       return note('已复制')
+    }
+    if (action==='cut-template') {
+      const name=await HueDialog.prompt('分切模板名称')
+      if (!name?.trim()) return
+      await api('douyin',{action,name,fields:d.cuts})
+      await sync()
+      $('dy-cut').closest('.selectbox').outerHTML=cutMenu(d)
+      labelPhotoMenus()
+      return note('分切模板已保存')
     }
     if (action==='template') {
       const name=await HueDialog.prompt('模板名称')
@@ -389,17 +532,19 @@ async function photoClick(event) {
       if (selected===5) photoPage()
       return note(warnings.join('、')||'已请求打开，请核对是否已提交',!!warnings.length)
     }
-    const fields={...prefs,images:d.images,hashes:d.hashes,cover:d.cover,ratio:$('dy-ratio').value,
+    const frames=photoFrames()
+    const fields={...prefs,images:d.images,hashes:d.hashes,cover:d.cover,cuts:d.cuts,ratio:d.cuts?'原图':$('dy-ratio').value,
       rights:$('dy-rights').checked,plan:$('dy-plan').value}
     const request={action,version,fields}
     if (action==='prepare') {
+      if (d.cuts && !$('dy-cut-error').hidden) throw Error($('dy-cut-error').textContent)
       const prior=state.records.find(r=>[photoKind,'release'].includes(r.kind) &&
         (r.data.folder||r.data.state==='已发布') && r.data.images?.some(i=>d.images.includes(i)))
       const warning=prior?`已有相同素材：${prior.data.account} · ${prior.data.state}。请先检查平台作品，避免重复投稿。\n`:''
       if (!fields.rights || fields.declaration==='待核对') throw Error('请核对版权与 AI 声明')
       if (!prefs.account.trim() || !photoCaption(prefs)) throw Error('请填写账号别名与文案')
       request.confirmed=await HueDialog.confirm(warning+
-        `${prefs.account} · ${fields.visibility} · ${fields.declaration}\n${fields.plan||'立即准备'} · ${d.images.length} 张 · 封面第 ${d.images.indexOf(d.cover)+1} 张 · ${fields.ratio}\n${photoCaption(prefs)}`,
+        `${prefs.account} · ${fields.visibility} · ${fields.declaration}\n${fields.plan||'立即准备'} · ${frames.images.length} 张 · 封面第 ${frames.images.indexOf(frames.cover)+1} 张 · ${d.cuts?d.cuts.images.join(' → ')+' ('+d.cuts.split+'%)':fields.ratio}\n${photoCaption(prefs)}`,
         {title:'核对投稿内容',confirmLabel:'确认未重复，准备素材'})
       if (!request.confirmed) return
     }
