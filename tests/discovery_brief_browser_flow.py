@@ -122,10 +122,19 @@ def test():
                             assert item["title"] in prompt and "原作设定依据" in prompt and "OOC" in prompt
                             if item["category"]=="小剧场":
                                 assert "禁止为用户编写任何直接或间接台词" in prompt and "Gemini" in prompt
+                                single="只设计一张"
+                                reaction="不要求连续剧情"
+                                series="设计连贯小剧场"
                                 if key=="reaction":
-                                    assert "测试角色乙" in prompt and "不要求连续剧情" in prompt
-                                elif key=="single": assert "只设计一张" in prompt
-                                else: assert "不强制固定数量" in prompt
+                                    assert "测试角色乙" in prompt and "每个角色分开呈现" in prompt
+                                    assert reaction in prompt and single not in prompt and series not in prompt
+                                    assert "不强制固定数量" not in prompt
+                                elif key=="single":
+                                    assert single in prompt and reaction not in prompt and series not in prompt
+                                    assert "不强制固定数量" not in prompt and "画面数由创作需要合理决定" not in prompt
+                                else:
+                                    assert series in prompt and "不强制固定数量" in prompt
+                                    assert single not in prompt and reaction not in prompt
                             else:
                                 assert "优先单角色" in prompt and "极端透视" in prompt
                             model_panel.locator("summary").click()
