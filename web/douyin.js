@@ -44,9 +44,38 @@ function photoPublished(id) {
     (record.kind===photoKind ? `<details><summary>投稿详情</summary>计划 ${esc(d.plan||'未设置')}<br>实际 ${esc(d.actual)}<br>${esc(d.link)}</details>` : '')
 }
 
-// 生成可编辑下拉框，选项均来自本地固定集合。
+// 图标按钮保留可读名称，鼠标悬停和辅助技术均可辨认操作。
+function photoTool(action,label,id='') {
+  const paths={
+    left:'M19 12H5m6-6-6 6 6 6',
+    right:'M5 12h14m-6-6 6 6-6 6',
+    copy:'M9 8h11v13H9zM15 5V3H4v13h2',
+    template:'M15 3H5v18l7-5 7 5v-8M19 3v7m-3.5-3.5h7',
+    cover:'M3 5h18v14H3zM3 16l6-6 5 5 3-3 4 4M15 9h.1'
+  }
+  return `<button class="dy-tool" data-dy="${action}" data-id="${id}" title="${label}" aria-label="${label}">
+    <svg aria-hidden="true" viewBox="0 0 24 24"><path d="${paths[action]}"/></svg></button>`
+}
+
+// 复用工作台选择器，沿用隐藏表单值和键盘操作。
 function photoSelect(key,label,options,value) {
-  return `<label>${label}<select id="dy-${key}">${options.map(v=>`<option ${v===value?'selected':''}>${v}</option>`).join('')}</select></label>`
+  return `<div class="dy-choice"><span>${label}</span>${select('dy-'+key,options.map(v=>[v,v]),value)}</div>`
+}
+
+// 模板保存后单独刷新菜单，保留正在输入的字段。
+function photoTemplates() {
+  const options=latest('douyin_template').map(t=>[t.id,t.data.name])
+  return select('dy-template',[['','文案模板'],...options])
+}
+
+// 为复用的菜单补充表单名称，展开时仍能读到所选值。
+function labelPhotoMenus() {
+  for (const trigger of $('dy').querySelectorAll('.select-trigger')) {
+    const label=trigger.parentElement.parentElement.querySelector(':scope > span')
+    const name=label?.textContent||'文案模板'
+    trigger.setAttribute('aria-label',name)
+    trigger.title=name
+  }
 }
 
 // 输出草稿列表及当前稿件，历史快照只读。
@@ -54,12 +83,16 @@ function photoPage() {
   const posts = latest(photoKind)
   photoDraft ??= structuredClone(posts[0])
   const items = posts.map(r=>`<button data-dy="pick" data-id="${r.id}" aria-pressed="${r.id===photoDraft?.id}">
+    <img loading="lazy" alt="" src="/media/art/${encodeURIComponent(r.data.cover)}?thumb=true">
     <strong>${esc(r.data.name)}</strong><small>${esc(r.data.account||'未设账号')} · ${r.data.images.length} 张</small>
-    ${esc(r.data.state)}<small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
-  $('main').innerHTML = `<div class="bar"><h1>发布管理</h1>${btn('page','去图库选图','2')}</div>
+    <span>${esc(r.data.state)}</span><small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
+  $('main').innerHTML = `<div class="bar dy-head"><h1>发布管理</h1>${btn('page','去图库选图','2','quiet')}
+    ${photoDraft?'<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>':''}</div>
     <div id="dy" class="dy-layout"><div class="dy-list">${items}</div>
     ${photoDraft ? photoEditor() : '<p>在作品图库勾选保留的图片，再点「抖音图文」。</p>'}</div>`
   $('dy').onclick = photoClick
+  document.querySelector('.dy-head').onclick=photoClick
+  labelPhotoMenus()
   if (photoDraft) {
     $('dy').oninput = photoPreview
     phoneBind()
@@ -72,33 +105,30 @@ function photoEditor() {
   const {id,data:d} = photoDraft
   if (!d.images.includes(photoFocus)) photoFocus=d.cover
   const history = id ? state.records.filter(r=>r.id===id) : []
-  const templates = latest('douyin_template')
   return `<div class="dy-edit">
-    <div class="bar"><h2>抖音图文</h2><small>${d.images.length} / 35 张</small>
-    <select id="dy-template" aria-label="文案模板"><option value="">选择模板</option>${templates.map(t=>`<option value="${t.id}">${esc(t.data.name)}</option>`).join('')}</select>
-    <button data-dy="template">存为模板</button></div>
+    <div class="dy-row"><h2>抖音图文 <small>${d.images.length} / 35</small></h2>
+      ${photoTool('left','前移')}${photoTool('right','后移')}${photoTool('cover','设为封面')}
+      ${photoSelect('ratio','居中裁切',['原图','3:4','1:1','4:3','9:16'],d.ratio)}</div>
     <div id="dy-strip"></div>
-    <div class="bar"><button data-dy="left">前移</button><button data-dy="right">后移</button>
-    <button data-dy="cover">设为封面</button>
-    ${photoSelect('ratio','居中裁切',['原图','3:4','1:1','4:3','9:16'],d.ratio)}</div>
+    <div class="dy-row dy-writing"><div id="dy-templates">${photoTemplates()}</div>
+      ${photoTool('template','存为模板')}<button class="quiet" data-dy="copy">复制全文</button></div>
     ${['标题','正文','话题'].map((label,i)=>`<div class="dy-field"><label>${label}${i===1?
-      `<textarea rows="4" id="dy-body">${esc(d.body)}</textarea>`:
-      `<input id="dy-${prefKeys[i]}" value="${esc(d[prefKeys[i]])}" placeholder="${i?'#话题 用空格分隔':''}">`}</label>
-      <button data-dy="copy" data-id="${prefKeys[i]}">复制${label}</button></div>`).join('')}
-    <div class="dy-pair"><label>本地账号别名<input id="dy-account" value="${esc(d.account)}"></label>
-    <label>计划时间（人工设置）<input id="dy-plan" type="datetime-local" value="${esc(d.plan)}"></label>
+      `<textarea rows="3" id="dy-body">${esc(d.body)}</textarea>`:
+      `<input id="dy-${prefKeys[i]}" value="${esc(d[prefKeys[i]])}" placeholder="${i?'#话题':''}">`}</label>
+      ${photoTool('copy','复制'+label,prefKeys[i])}</div>`).join('')}
+    <div class="dy-pair"><label>账号别名<input id="dy-account" value="${esc(d.account)}"></label>
+    <label>计划时间<input id="dy-plan" type="datetime-local" value="${esc(d.plan)}"></label>
     ${photoSelect('declaration','AI 声明',['待核对','含 AI 生成内容','不含 AI 生成内容'],d.declaration)}
-    ${photoSelect('visibility','计划可见范围',['公开','朋友可见','仅自己'],d.visibility)}</div>
-    <label class="switch"><input type="checkbox" id="dy-rights">我已核对图片与文案版权</label>
-    <div class="bar"><button class="primary" data-dy="prepare">一键准备投稿</button>
-    <button data-dy="save">保存草稿</button><button data-dy="copy">复制全文</button></div>
-    <small>仅生成本地副本，复制全文并打开文件夹与抖音。请自行选图、设置封面、声明和时间并提交。</small>
+    ${photoSelect('visibility','可见范围',['公开','朋友可见','仅自己'],d.visibility)}</div>
+    <div class="dy-row dy-check"><label class="switch"><input type="checkbox" id="dy-rights">已核对图片与文案版权</label>
+    <small>仅本地准备，需到抖音提交</small></div>
     ${d.error?`<p role="alert">${esc(d.error)}</p>`:''}
-    ${d.folder?`<div class="dy-result"><strong>${esc(d.state)}</strong> · 准备于 ${esc(d.prepared)}
-      <p>${esc(d.folder)}</p>${d.requested?`<small>请求交接于 ${esc(d.requested)}</small>`:''}<button data-dy="open">打开原包与投稿页</button>
-      <h3>回填本次准备结果 · ${esc(d.account)}</h3>
-      ${photoSelect('state','本人确认',['已提交','审核中','已发布','失败'],d.state)}
-      <label>实际时间<input id="dy-actual" type="datetime-local" value="${esc(d.actual)}"></label>
+    ${d.folder?`<div class="dy-result"><div class="dy-row"><strong>${esc(d.state)}</strong>
+      <button data-dy="open">打开原包与投稿页</button></div>
+      <details><summary>素材包 · ${esc(d.account)} · ${esc(d.prepared.slice(0,16).replace('T',' '))}</summary>
+      <p>${esc(d.folder)}</p>${d.requested?`<small>请求交接于 ${esc(d.requested)}</small>`:''}</details>
+      <div class="dy-pair">${photoSelect('state','本人确认',['已提交','审核中','已发布','失败'],d.state)}
+      <label>实际时间<input id="dy-actual" type="datetime-local" value="${esc(d.actual)}"></label></div>
       <label>抖音作品链接<input id="dy-link" value="${esc(d.link)}"></label>
       <button data-dy="report">记录结果</button></div>`:''}
     ${history.length?`<details><summary>版本记录（${history.length}）</summary>${history.map(r=>`<details><summary>v${r.rev} · ${esc(r.data.state)} · ${esc(r.stamp)}</summary><p>${esc(r.data.account)} · ${esc(r.data.ratio)} · ${esc(r.data.declaration)} · ${esc(r.data.visibility)}</p>
@@ -106,10 +136,9 @@ function photoEditor() {
       <p>${esc(r.data.folder)} ${esc(r.data.actual)} ${esc(r.data.link)} ${esc(r.data.error)}</p>
       <details><summary>素材版本与设置</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details></details>`).join('')}</details>`:''}
     </div>
-    <div class="dy-preview"><h2>观众视角</h2>
-    <small>本地预览 · 互动数据与推荐内容为示例</small>
+    <div class="dy-preview"><div class="dy-row"><h2>观众视角</h2><small>互动数据为示例</small></div>
     ${phoneMarkup()}
-    <small>按预览比例导出白底 JPEG。单张本地上限 10 MiB，数量参考分享 SDK，网页要求以投稿页为准。</small></div>`
+    <details><summary>导出说明</summary>按预览比例生成白底 JPEG，单张限 10 MiB。数量参考分享 SDK。计划时间和可见范围须在抖音核对。</details></div>`
 }
 
 // 读取模板字段，保留用户手填的换行与话题。
@@ -281,13 +310,30 @@ function photoPreview(event) {
   if (event) photoDirty=true
   if (event?.target.id==='dy-template' && event.target.value) {
     const t=latest('douyin_template').find(r=>r.id===event.target.value)
-    for (const k of prefKeys) $('dy-'+k).value=t.data[k]
+    for (const k of prefKeys) {
+      const field=$('dy-'+k)
+      field.value=t.data[k]
+      // 模板写入也要同步可见选项和菜单勾选状态。
+      if (field.tagName==='SELECT') {
+        const box=field.closest('[data-selectbox]')
+        box.querySelector('.select-trigger span').textContent=field.value
+        for (const option of box.querySelectorAll('[data-choice]')) {
+          option.setAttribute('aria-selected',String(option.dataset.choice===field.value))
+        }
+      }
+    }
   }
   phoneUpdate()
   if (event) return
   const d=photoDraft.data
   $('dy-strip').innerHTML=d.images.map((id,i)=>`<button data-dy="focus" data-id="${esc(id)}" aria-pressed="${id===photoFocus}">
     <img alt="" src="/media/art/${encodeURIComponent(id)}?thumb=true">${i+1}${id===d.cover?' 封面':''}</button>`).join('')
+  const index=d.images.indexOf(photoFocus)
+  $('dy').querySelector('[data-dy="left"]').disabled=index===0
+  $('dy').querySelector('[data-dy="right"]').disabled=index===d.images.length-1
+  const coverButton=$('dy').querySelector('[data-dy="cover"]')
+  coverButton.classList.toggle('is-cover',photoFocus===d.cover)
+  coverButton.setAttribute('aria-disabled',String(photoFocus===d.cover))
   const strip=$('dy-strip')
   const current=strip.querySelector('[aria-pressed=true]')
   strip.scrollLeft+=current.getBoundingClientRect().left-strip.getBoundingClientRect().left-(strip.clientWidth-current.offsetWidth)/2
@@ -296,7 +342,7 @@ function photoPreview(event) {
 // 处理排序、复制和版本写入，阻止连点重复交接。
 async function photoClick(event) {
   const button=event.target.closest('[data-dy]')
-  if (!button || photoBusy) return
+  if (!button || photoBusy || button.getAttribute('aria-disabled')==='true') return
   const {dy:action,id}=button.dataset
   const d=photoDraft.data
   const version=[photoDraft.id,photoDraft.rev]
@@ -327,9 +373,10 @@ async function photoClick(event) {
     if (action==='template') {
       const name=await HueDialog.prompt('模板名称')
       if (!name?.trim()) return
-      const [key]=await api('douyin',{action,name,fields:prefs})
+      await api('douyin',{action,name,fields:prefs})
       await sync()
-      $('dy-template').add(new Option(name,key))
+      $('dy-templates').innerHTML=photoTemplates()
+      labelPhotoMenus()
       return note('模板已保存')
     }
     if (action==='open') {
