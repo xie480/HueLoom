@@ -56,7 +56,8 @@ def test():
                     expect(page.locator('#main > .bar [data-op="params"]')).to_have_count(1)
                     expect(page.locator('#loraHeading [data-op="refreshLoras"]')).to_be_visible()
                     expect(page.locator('#workspaceResults')).to_be_visible()
-                    expect(page.locator('#snapshotQueueContent')).to_be_visible()
+                    expect(page.locator('.generation-dock #dockQueueButton')).to_be_visible()
+                    expect(page.locator('#snapshotQueueContent,.snapshot-queue')).to_have_count(0)
                     page.locator('#main > .bar').first.screenshot(path=str(base/"workbench-top-no-shortcuts.png"),animations="disabled")
                     page.locator('[data-op="batchPreset"]').click()
                     for ref in [combos[0],combos[1],combos[0]]:
@@ -73,6 +74,7 @@ def test():
                     page.screenshot(path=str(base/"preset-batch-editor.png"),animations="disabled")
                     page.locator('[data-op="presetSave"]').click()
                     expect(page.locator('[data-op="generate"]')).to_contain_text("预定批次")
+                    expect(page.locator(".generation-dock #dockPresetStatus")).to_contain_text("预定已启用 · 3 组")
                     assert api("state")["batch_presets"]["Anima"]["refs"]==[combos[1],combos[0],combos[1]]
                     page.reload()
                     expect(page.locator('[data-op="generate"]')).to_contain_text("预定批次")
@@ -168,6 +170,17 @@ def test():
                     expect(page.locator("#workspaceProgress")).to_contain_text("3 项任务")
                     latest=api("state")["jobs"][:3]
                     assert all("browser baseline second" in api("job",dict(id=j["id"]))["summary"]["positive"] for j in latest)
+                    # Existing one-time frozen snapshots are explicitly prioritized even with a preset enabled.
+                    page.locator('.generation-dock [data-op="queueStageOne"]').click()
+                    expect(page.locator("#dockQueueButton")).to_have_text("待生成快照 · 1 组 / 1 项")
+                    expect(page.locator("#dockPresetStatus")).to_contain_text("本次优先已有快照")
+                    expect(page.locator('.generation-dock [data-op="generate"]')).to_have_text("生成队列 · 1 项")
+                    page.locator(".generation-dock").screenshot(path=str(base/"batch-dock-preset-priority.png"),animations="disabled")
+                    page.locator('[data-op="generate"]').click()
+                    expect(page.locator("#workspaceProgress")).to_contain_text("1 项任务")
+                    one=api("state")["jobs"][0]
+                    assert "preset_combo" not in api("job",dict(id=one["id"]))
+                    assert api("state")["batch_presets"]["Anima"]["enabled"]
                     page.locator('[data-op="batchPreset"]').click()
                     page.locator("#presetEnabled").uncheck()
                     page.locator('[data-op="presetSave"]').click()

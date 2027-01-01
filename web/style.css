@@ -1060,15 +1060,19 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 .generation-dock small { display: block; margin: 5px 0 0; }
 .generation-dock .bar { margin: 8px 0 0; }
 .generation-dock [data-op="generate"] { min-height: 40px; font-weight: 700; }
-.snapshot-queue { margin:12px 0; padding:10px; border:1px solid var(--line); border-radius:8px; background:var(--surface); min-width:0; }
-.snapshot-queue h3 { margin:0 0 8px; }
+.batch-dock-controls {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px;margin-bottom:8px;padding-bottom:8px;border-bottom:1px solid var(--line);}
+.batch-dock-controls button {min-width:0;padding:6px 5px;font-size:12px;white-space:nowrap;}
+.batch-dock-controls .batch-dock-queue {font-weight:600;grid-column:1/-1;text-align:left;}
+.batch-dock-controls:has(#dockQueueClear:not([hidden])) .batch-dock-queue {grid-column:span 1;font-size:11px;}
+.batch-dock-controls:has(#dockQueueClear:not([hidden])) {grid-template-columns:minmax(0,2fr) minmax(0,1fr);}
+.batch-dock-controls #dockQueueClear {color:#a32e37;justify-self:stretch;}
+.batch-dock-controls #dockPresetStatus {grid-column:1/-1;margin:0;font-size:11px;overflow-wrap:anywhere;}
 .snapshot-row { margin:7px 0; padding:9px; border:1px solid var(--line); border-radius:6px; }
 .snapshot-header { display:flex; justify-content:space-between; align-items:flex-start; gap:6px; }
 .snapshot-header b, .snapshot-row p { overflow-wrap:anywhere; white-space:pre-wrap; }
 .snapshot-row details { margin-top:6px; }
 .snapshot-row small { display:block; margin:3px 0; overflow-wrap:anywhere; }
 .snapshot-header > .bar { flex-wrap:wrap; justify-content:flex-end; margin:0; }
-.snapshot-queue > div > .bar { flex-wrap:wrap; }
 
 
 @media (max-width: 730px) {
@@ -1173,7 +1177,7 @@ main .split:has(.generation-dock) { gap: 18px; }
 .generation-dock .bar button { padding-inline: 7px; }
 .generation-dock [data-op="generate"] { min-width: 78px; }
 .generation-dock small { color: var(--muted); }
-#loraHeading, .snapshot-queue { scroll-margin: 16px; }
+#loraHeading { scroll-margin: 16px; }
 .card summary, .card .quiet:not(:hover) { color: var(--muted); }
 textarea.hero { min-height: 108px; height: 14vh; padding: 14px; line-height: 1.7; }
 .workbench-results { padding: 14px 16px; }

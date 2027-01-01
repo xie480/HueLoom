@@ -1159,8 +1159,7 @@ function desk() {
         `<label>${label}${id === 'scenes' ? `<textarea data-form="scenes" placeholder="留空使用当前正向提示词">${esc(form.scenes)}</textarea>` : `<input data-form="${id}" value="${esc(form[id])}" type="${id === 'count' ? 'number' : 'text'}" placeholder="${id === 'title' ? '留空随机名称' : id === 'count' ? '默认 1' : '可选'}" ${id === 'count' ? 'min="1" max="100" step="1"' : ''}>`}</label>`,
     )
     .join('')}
-  ${snapshotQueuePanel()}
-  <div class="sticky generation-dock" role="region" aria-label="生成操作"><label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('queueStage', '加入批次', '', 'quiet')}${btn('generate', generationButtonLabel(), '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
+  <div class="sticky generation-dock" role="region" aria-label="生成与批次操作">${batchDockControls()}<label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('queueStage', '加入批次', '', 'quiet')}${btn('generate', generationButtonLabel(), '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
 }
 
 // 组合切换先清空上批开关，匹配失败不修改编辑区。
@@ -1513,17 +1512,13 @@ function showQueueRequests(detail) {
       (r.final_upscale?(r.overwrite_upscale?'最终放大 · 覆盖原图':'最终放大 · 保留两张'):'未启用最终放大')+'</small>'+
       '<details><summary>LoRA 与提示词（'+r.loras.length+' 个）</summary><p>'+loras+'</p>'+prompts+'</details></article>'
   }).join('')
-  sheet('批次请求 · '+detail.title,`<div data-queue-detail="${esc(detail.id)}"><p class="sub">${detail.requests.length} 项独立请求 · 按冻结顺序执行</p>${cards}</div>`,true)
+  sheet('批次请求 · '+detail.title,`<div data-queue-detail="${esc(detail.id)}"><div class="bar">${btn('queueBack','返回待生成快照','','quiet')}</div><p class="sub">${detail.requests.length} 项独立请求 · 按冻结顺序执行</p>${cards}</div>`,true)
 }
 
 function snapshotQueueContent() {
   const queue=queuedSnapshots()
-  const saved=selectedPreset()
-  const actions='<div class="bar">'+btn('batchPreset','预定 LoRA 批次','','quiet')+
-    (saved.enabled?'<small>预定已启用 · '+saved.refs.length+' 组'+(queue.length?' · 本次先执行已有快照':'')+'</small>':'')+btn('queueStageOne','追加当前 1 张','','quiet')+
-    (queue.length?btn('queueClear','清空待生成请求','','quiet'):'')+'</div>'
-  if (!queue.length) return actions+'<p class="sub">'+(saved.enabled?'点击生成时，按预定组合冻结当前配置。':'还没有快照。生成队列只使用已加入的配置。')+'</p>'
-  return actions+'<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多 100 项），按加入顺序串行生成。</p>'+
+  if (!queue.length) return '<p class="sub">暂无待生成快照</p>'
+  return '<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多100项），按加入顺序串行生成。</p>'+
     queue.map((item,index)=>{
       const loras=item.loras.map(l=>esc(l.file)+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
       const prompts=item.prompts.map((p,i)=>'<p><b>画面 '+(i+1)+' · 正向</b><br>'+esc(p.positive)+
@@ -1533,27 +1528,47 @@ function snapshotQueueContent() {
         '<details><summary>查看锁定的 LoRA 与提示词</summary><p>'+loras+'</p>'+prompts+'</details></article>'
     }).join('')
 }
-function snapshotQueuePanel() {
-  previousQueue=JSON.stringify([queuedSnapshots(),selectedPreset()])
-  return '<section class="snapshot-queue"><h3>待生成快照</h3><div id="snapshotQueueContent">'+snapshotQueueContent()+'</div></section>'
+function dockQueueLabel() {
+  return '待生成快照 · '+queuedSnapshots().length+' 组 / '+queueTotal()+' 项'
 }
-// 提交期间同步禁用冲突操作，重绘后的按钮也遵守同一状态。
+function dockPresetStatus() {
+  const p=selectedPreset()
+  return p.enabled?'预定已启用 · '+p.refs.length+' 组'+(queueTotal()?' · 本次优先已有快照':''):''
+}
+function batchDockControls() {
+  const status=dockPresetStatus()
+  return '<div class="batch-dock-controls" aria-label="批次配置">'+
+    '<button type="button" id="dockQueueButton" data-op="queueManage" class="batch-dock-queue">'+esc(dockQueueLabel())+'</button>'+
+    '<button type="button" id="dockQueueClear" data-op="queueClear" aria-label="清空待生成请求" '+(queueTotal()?'':'hidden')+'>清空</button>'+
+    btn('batchPreset','预定 LoRA 批次')+btn('queueStageOne','追加当前 1 张')+
+    '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small></div>'
+}
+function showQueueManager() {
+  previousQueue=JSON.stringify(queuedSnapshots())
+  sheet('待生成快照','<div id="snapshotQueueContent">'+snapshotQueueContent()+'</div>',true)
+  updateQueueControls()
+}
+// 提交期间禁用冲突操作；弹窗及浮动栏遵守同一状态。
 function updateQueueControls() {
   const busy = generating || stagingSnapshot
-  for (const button of document.querySelectorAll('[data-op="generate"], [data-op="queueStage"], [data-op="queueStageOne"], [data-op="queueRemove"], [data-op="queueRemoveRequest"], [data-op="queueClear"], [data-op="queueDetail"]')) {
+  for (const button of document.querySelectorAll('[data-op="generate"], [data-op="queueStage"], [data-op="queueStageOne"], [data-op="queueRemove"], [data-op="queueRemoveRequest"], [data-op="queueClear"], [data-op="queueDetail"], [data-op="queueManage"], [data-op="queueBack"], [data-op="batchPreset"], [data-op="presetSave"], [data-op="presetAdd"], [data-op="presetUp"], [data-op="presetDown"], [data-op="presetRemove"]')) {
     button.disabled = busy
   }
 }
 
 function refreshSnapshotQueue() {
   const panel=$('snapshotQueueContent')
-  if(!panel) return
-  const next=JSON.stringify([queuedSnapshots(),selectedPreset()])
-  if (next!==previousQueue) {
+  const next=JSON.stringify(queuedSnapshots())
+  if (panel && next!==previousQueue) {
     panel.innerHTML=snapshotQueueContent()
     previousQueue=next
     updateQueueControls()
   }
+  const queueButton=$('dockQueueButton')
+  if(queueButton && queueButton.textContent!==dockQueueLabel()) queueButton.textContent=dockQueueLabel()
+  if($('dockQueueClear')) $('dockQueueClear').hidden=!queueTotal()
+  const status=$('dockPresetStatus'),label=dockPresetStatus()
+  if(status){status.hidden=!label;if(status.textContent!==label)status.textContent=label}
   const generate=document.querySelector('.generation-dock [data-op="generate"]')
   if(generate) generate.textContent=generationButtonLabel()
   if ($('batchCountLabel')) $('batchCountLabel').textContent=batchCountLabel()
@@ -2496,7 +2511,8 @@ async function action(op, key) {
           })
         ).exit,
     )
-  if (op === 'batchPreset') return showBatchPreset()
+  if (op === 'batchPreset') {if (!generating && !stagingSnapshot) return showBatchPreset();return}
+  if (op === 'queueManage' || op === 'queueBack') {if (!generating && !stagingSnapshot) return showQueueManager();return}
   if (['presetAdd','presetUp','presetDown','presetRemove','presetSave'].includes(op)) {
     const d=presetEditing
     if (!d || d.workflow!==spec.name) throw Error('工作流已变化')
@@ -2598,7 +2614,7 @@ async function action(op, key) {
       const result=await api('queue-remove-request',{id,token,request_id,confirmed:true})
       await sync(true)
       if (marker?.isConnected && $('modal').open) {
-        if (!result.count) $('modal').close()
+        if (!result.count) showQueueManager()
         else {
           const detail=await api('queue-detail',{id})
           if (marker.isConnected && $('modal').open) showQueueRequests(detail)

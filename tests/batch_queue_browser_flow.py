@@ -55,7 +55,7 @@ def test():
                     page.route("**/*",lambda route: route.continue_() if route.request.url.startswith(address+"/") else route.abort())
                     page.goto(address)
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
-                    expect(page.locator('#snapshotQueueContent')).to_contain_text("还没有")
+                    expect(page.locator('#dockQueueButton')).to_contain_text("0 组 / 0 项")
                     expect(page.locator('[data-op=resetField]')).to_have_count(0)
                     def choose_seed_mode(i,mode):
                         page.locator(f'#seedMode{i} + .select-trigger').click()
@@ -83,7 +83,7 @@ def test():
                         anima_input.fill(invalid)
                         page.locator('[data-op=queueStage]').click()
                         expect(page.locator('#toast')).to_contain_text("9007199254740991")
-                        expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(0)
+                        expect(page.locator('#dockQueueButton')).to_contain_text("0 组 /")
                     anima_input.fill("0")
                     assert seed_draft("Anima")["values"][anima_seed]==0
                     choose_seed_mode(0,"random")
@@ -300,7 +300,7 @@ def test():
                     page.locator('[data-form=title]').fill("first frozen")
                     page.locator('[data-form=count]').fill("2")
                     page.locator('[data-op=queueStage]').click()
-                    expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(1)
+                    expect(page.locator('#dockQueueButton')).to_contain_text("1 组 /")
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 2 项")
                     assert api("state")["jobs"]==[]
                     first_queue=api("state")["generation_queue"][0]
@@ -319,7 +319,9 @@ def test():
                     slot_enabled.nth(3).set_checked(True)
                     assert api("state")["generation_queue"][0]==first_queue
                     assert first_queue["final_upscale"] is True and first_queue["overwrite_upscale"] is True
+                    page.locator('#dockQueueButton').click()
                     expect(page.locator('#snapshotQueueContent')).to_contain_text("放大覆盖原图")
+                    page.locator('#modal [data-op=close]').click()
                     page.locator('[data-param="2189/switch"]').set_checked(False)
                     auxiliary.locator('[data-op=offGroup]').click()
                     expect(second).not_to_be_checked()
@@ -361,10 +363,10 @@ def test():
                     page.locator('[data-form=title]').fill("second frozen")
                     page.locator('[data-form=count]').fill("1")
                     page.locator('[data-op=queueStage]').click()
-                    expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(2)
+                    expect(page.locator('#dockQueueButton')).to_contain_text("2 组 /")
                     assert api("state")["generation_queue"][0]==first_queue
                     page.reload()
-                    expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(2)
+                    expect(page.locator('#dockQueueButton')).to_contain_text("2 组 /")
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 3 项")
                     expect(page.locator('#seedMode0')).to_have_value("custom")
                     expect(krea_input).to_have_value("123456")
@@ -400,7 +402,7 @@ def test():
                     before=page.evaluate("scrollY")
                     assert before>100
                     page.locator('[data-op=generate]').click()
-                    expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(0)
+                    expect(page.locator('#dockQueueButton')).to_contain_text("0 组 /")
                     expect(page.locator('#workspaceProgress')).to_contain_text("排队 3")
                     assert abs(page.evaluate("scrollY")-before)<40
                     rows=api("state")["jobs"]
@@ -463,7 +465,7 @@ def test():
                     page.locator('[data-form=title]').fill("random seed replay")
                     page.locator('[data-form=count]').fill("2")
                     page.locator('[data-op=queueStage]').click()
-                    expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(1)
+                    expect(page.locator('#dockQueueButton')).to_contain_text("1 组 /")
                     page.locator('[data-op=generate]').click()
                     expect(page.locator('#workspaceProgress')).to_contain_text("排队 2")
                     random_rows=[j for j in api("state")["jobs"] if j["plan"]["title"]=="random seed replay"]
