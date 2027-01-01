@@ -7,6 +7,133 @@ let photoFocus
 let photoBusy = false
 let photoDirty = false
 
+let photoProfile = {nickname:'',avatar:''}
+let photoProfileLoad = 0
+
+async function loadPhotoProfile() {
+  const key=++photoProfileLoad
+  try {
+    const value=await api('douyin-profile')
+    if (key!==photoProfileLoad) return
+    photoProfile=value
+    if ($('dy-phone')) phoneUpdate()
+  } catch (error) {
+    if (selected===5) note(error.message,true)
+  }
+}
+
+function photoAvatarURL(profile=photoProfile) {
+  return profile.avatar ? '/douyin-preview-avatar?v='+encodeURIComponent(profile.avatar) : ''
+}
+
+// Preview-only settings. No draft/editor fields are changed until or after saving.
+async function editPhotoProfile() {
+  const current=await api('douyin-profile')
+  const dialog=document.createElement('dialog')
+  dialog.className='dy-profile-dialog'
+  dialog.setAttribute('aria-labelledby','dy-profile-title')
+  dialog.innerHTML=`<form id="dy-profile-form">
+    <h2 id="dy-profile-title">预览账号</h2>
+    <p class="dy-profile-hint">仅用于本地手机预览，不会修改抖音账号或投稿资料。</p>
+    <div class="dy-profile-avatar-row">
+      <canvas id="dy-profile-avatar" width="128" height="128" aria-label="头像预览"></canvas>
+      <div><label for="dy-profile-file">头像</label><input type="file" id="dy-profile-file" accept="image/png,image/jpeg,image/webp">
+        <button type="button" id="dy-profile-clear" class="quiet">使用默认头像</button></div>
+    </div>
+    <label>抖音昵称 <input id="dy-profile-nickname" maxlength="64" placeholder="未设置时使用账号备注"></label>
+    <p id="dy-profile-error" role="alert" hidden></p>
+    <div class="dy-profile-actions"><button type="button" data-profile-cancel>取消</button><button type="submit" class="primary">保存</button></div>
+  </form>`
+  document.body.append(dialog)
+  const form=dialog.querySelector('form'), input=dialog.querySelector('#dy-profile-file')
+  const canvas=dialog.querySelector('canvas'), context=canvas.getContext('2d')
+  const name=dialog.querySelector('#dy-profile-nickname'), error=dialog.querySelector('#dy-profile-error')
+  const buttons=[...dialog.querySelectorAll('button')]
+  let action='keep', uploaded='', busy=false, loading=false, invalid=false, version=0
+  name.value=current.nickname
+  function clearCanvas(){
+    context.fillStyle='#e9e2d8';context.fillRect(0,0,128,128)
+    context.fillStyle='#a99e8e';context.beginPath();context.arc(64,45,21,0,Math.PI*2);context.fill()
+    context.beginPath();context.ellipse(64,105,40,37,0,0,Math.PI*2);context.fill()
+  }
+  function draw(image,w,h){
+    const side=Math.min(w,h)
+    context.drawImage(image,(w-side)/2,(h-side)/2,side,side,0,0,128,128)
+  }
+  function showError(message){
+    error.textContent=message;error.hidden=!message
+  }
+  function defaultCanvas(){
+    clearCanvas()
+    if(!photoDraft?.data.cover)return
+    const token=version, fallback=new Image()
+    fallback.onload=()=>{
+      if(token===version&&!loading&&(action==='clear'||(action==='keep'&&!current.avatar))){
+        draw(fallback,fallback.naturalWidth,fallback.naturalHeight)
+      }
+    }
+    fallback.src='/media/art/'+encodeURIComponent(photoDraft.data.cover)+'?thumb=true'
+  }
+  if(current.avatar)clearCanvas()
+  else defaultCanvas()
+  if (current.avatar){
+    const old=new Image();old.onload=()=>{if(action==='keep'&&!loading)draw(old,old.naturalWidth,old.naturalHeight)}
+    old.src=photoAvatarURL(current)
+  }
+  input.onchange=async()=>{
+    const file=input.files[0]
+    if(!file)return
+    const token=++version
+    loading=true;invalid=false;buttons.at(-1).disabled=true;showError('')
+    try {
+      if(file.size>3*1024*1024)throw Error('头像不能超过 3 MB')
+      if(!['image/png','image/jpeg','image/webp'].includes(file.type))throw Error('请选择 PNG、JPEG 或 WebP 图片')
+      const bitmap=await createImageBitmap(file)
+      try {
+        if(Math.max(bitmap.width,bitmap.height)>4096)throw Error('头像最长边不能超过 4096 像素')
+        const bytes=new Uint8Array(await file.arrayBuffer())
+        if(token!==version)return
+        let binary=''
+        for(let i=0;i<bytes.length;i+=16384) binary+=String.fromCharCode(...bytes.subarray(i,i+16384))
+        uploaded=btoa(binary)
+        draw(bitmap,bitmap.width,bitmap.height);action='replace'
+      } finally {bitmap.close()}
+    } catch(err){
+      if(token===version){invalid=true;showError(err.message||'无法读取头像');input.value=''}
+    } finally {
+      if(token===version){loading=false;buttons.at(-1).disabled=invalid}
+    }
+  }
+  dialog.querySelector('#dy-profile-clear').onclick=()=>{
+    version++;loading=false;invalid=false;buttons.at(-1).disabled=false;action='clear';uploaded='';input.value='';defaultCanvas();showError('')
+  }
+  const close=()=>{if(!busy){version++;dialog.close();dialog.remove()}}
+  dialog.querySelector('[data-profile-cancel]').onclick=close
+  dialog.addEventListener('cancel',event=>{event.preventDefault();close()})
+  HueDialog.bindBackdrop(dialog,close)
+  form.onsubmit=async event=>{
+    event.preventDefault()
+    if(busy||loading||invalid)return
+    busy=true;for(const button of buttons)button.disabled=true
+    name.disabled=input.disabled=true;showError('')
+    try {
+      const payload={nickname:name.value,avatar_action:action}
+      if(action==='replace')payload.avatar=uploaded
+      const value=await api('douyin-profile-save',payload)
+      photoProfileLoad++;photoProfile=value
+      if($('dy-phone')) phoneUpdate()
+      busy=false;close();note('预览账号已保存')
+    } catch(err){
+      showError(err.message);busy=false
+      for(const button of buttons)button.disabled=false
+      name.disabled=input.disabled=false
+    }
+  }
+  dialog.showModal()
+  name.focus()
+}
+
+
 // 切走时确认丢弃本次未保存的表单与排序，写入中保持当前页。
 async function leavePhoto() {
   if (photoBusy) return false
@@ -87,12 +214,14 @@ function photoPage() {
     <strong>${esc(r.data.name)}</strong><small>${esc(r.data.account||'未设账号')} · ${photoFrames(r.data).images.length} 张</small>
     <span>${esc(r.data.state)}</span><small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
   $('main').innerHTML = `<div class="bar dy-head"><h1>发布管理</h1>${btn('page','去图库选图','2','quiet')}
+    <button data-dy="profile">预览账号</button>
     ${photoDraft?'<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>':''}</div>
     <div id="dy" class="dy-layout"><div class="dy-list">${items}</div>
     ${photoDraft ? photoEditor() : '<p>在作品图库勾选图片，再点「抖音图文」。</p>'}</div>`
   $('dy').onclick = photoClick
   document.querySelector('.dy-head').onclick=photoClick
   labelPhotoMenus()
+  loadPhotoProfile()
   if (photoDraft) {
     $('dy').oninput = photoPreview
     phoneBind()
@@ -331,7 +460,7 @@ function phoneFit() {
 function phoneUpdate() {
   const phone=$('dy-phone')
   const {title,body,tags,account}=photoPrefs()
-  const name=account.trim().replace(/^@/,'')||'账号别名'
+  const name=photoProfile.nickname||account.trim().replace(/^@/,'')||'账号别名'
   phone.querySelector('.dy-author strong').textContent=name
   phone.querySelector('.dy-copy strong').textContent='@'+name
   $('dy-text').textContent=photoCaption({title,body,tags})
@@ -350,14 +479,15 @@ function phoneUpdate() {
     image.src='/media/art/'+encodeURIComponent(source)
     phone.style.setProperty('--art',`url("${image.src}")`)
   }
-  // 没有登录头像，固定使用封面缩略图，翻页时账号视觉保持不变。
+  // The author uses the configured profile; the music-disc cover remains the draft cover.
   const cover=photoDraft.data.cover
-  if (phone.dataset.cover!==cover) {
-    phone.dataset.cover=cover
-    for (const avatar of phone.querySelectorAll('img:not(#dy-image)')) {
-      avatar.src='/media/art/'+encodeURIComponent(cover)+'?thumb=true'
-    }
+  const coverURL='/media/art/'+encodeURIComponent(cover)+'?thumb=true'
+  const avatarURL=photoAvatarURL()||coverURL
+  for(const avatar of phone.querySelectorAll('.dy-author img,.dy-avatar img')){
+    if(avatar.getAttribute('src')!==avatarURL)avatar.src=avatarURL
   }
+  const record=phone.querySelector('.dy-record img')
+  if(record.getAttribute('src')!==coverURL)record.src=coverURL
   phoneFit()
   const bars=$('dy-bars')
   bars.hidden=$('dy-count').hidden=images.length===1
@@ -477,6 +607,12 @@ async function photoClick(event) {
   const button=event.target.closest('[data-dy]')
   if (!button || photoBusy || button.getAttribute('aria-disabled')==='true') return
   const {dy:action,id}=button.dataset
+  if(action==='profile'){
+    button.disabled=true
+    try{await editPhotoProfile()}catch(error){note(error.message,true)}
+    finally{button.disabled=false}
+    return
+  }
   const d=photoDraft.data
   const version=[photoDraft.id,photoDraft.rev]
   const prefs=photoPrefs()
