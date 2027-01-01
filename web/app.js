@@ -36,6 +36,7 @@ let state,
   selected = 0,
   timer
 let loadedCombo = null
+let comboCategoryFilter = 'all'
 let generating = false, stagingSnapshot = false, queueStageRequest = null
 let previousQueue = ''
 let overwriteUpscale = false
@@ -1281,11 +1282,32 @@ function oldestCombos(entries) {
   }
   return [...entries].sort((a,b)=>creationOrder.get(a.id)-creationOrder.get(b.id)||a.rev-b.rev)
 }
+// 分类只影响组合库展示和选择，不改变保存的生成配置。
+function comboCategoryOptions(withAll = false) {
+  return [...(withAll ? [['all','全部分类']] : []), ['', '未分类'],
+    ...(state.combo_categories || []).map(item=>[item.id,item.name])]
+}
+function comboCategoryLabel(id) {
+  return (state.combo_categories || []).find(item=>item.id===id)?.name || '未分类'
+}
+function manageComboCategories() {
+  const rows = (state.combo_categories || []).map(item=>
+    `<article class="bar"><b>${esc(item.name)}</b>${btn('renameComboCategory','重命名',item.id)}${btn('deleteComboCategory','删除',item.id)}</article>`).join('')
+  sheet('组合分类',`<div class="bar"><input id="newComboCategory" placeholder="分类名称" maxlength="60">${btn('addComboCategory','新增分类','','primary')}</div><div>${rows || '<p class="sub">暂无自定义分类</p>'}</div>`)
+}
+function filterComboPicker() {
+  const query = $('combo-search')?.value.toLowerCase() || ''
+  const category = $('comboPickCategory')?.value || ''
+  document.querySelectorAll('[data-combo-search]').forEach(item=>{
+    item.hidden = !item.dataset.comboSearch.includes(query) ||
+      (category !== 'all' && item.dataset.comboCategory !== category)
+  })
+}
 function pickCombo() {
   const data = oldestCombos(['full','lora'].flatMap(kind=>latest(kind)))
-  sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><input id="combo-search" placeholder="搜索组合名称、模型或成员"><div class="combo-picker grid">${data.map(r => {
+  sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><div class="bar"><input id="combo-search" placeholder="搜索组合名称、模型或成员">${select('comboPickCategory',comboCategoryOptions(true),'all')}</div><div class="combo-picker grid">${data.map(r => {
     const members = loraMembers(r)
-    return `<article data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
+    return `<article data-combo-category="${esc(r.category_id || '')}" data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · ${esc(comboCategoryLabel(r.category_id))} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${btn('pickApply','载入此组合',ref(r),'primary')}</article>`
   }).join('') || '<p>尚未保存组合。</p>'}</div>`,true)
 }
 function renameCard(key) {
@@ -1317,17 +1339,18 @@ function library(kinds) {
         const current = latest(r.kind).some((x) => ref(x) === key)
         const group = r.kind === 'topic'
         const combo = ['full', 'lora'].includes(r.kind)
-        const deletable = r.kind === 'lora' && state.records.find(x=>x.id===r.id)?.rev===r.rev
-        return `<article data-text="${esc((JSON.stringify(r.data)+(combo?loraSearch(r.data.workflow||'Anima',loraMembers(r)):'')).toLowerCase())}">
-    <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}</small>
+        const deletable = combo && state.records.find(x=>x.id===r.id)?.rev===r.rev
+        const defaultCombo = r.kind === 'full' && latest('setting').some(x=>x.data.name==='默认组合' && x.data.binding?.[0]===r.id)
+        return `<article ${combo ? 'data-combo-category="'+esc(r.category_id || '')+'"' : ''} data-text="${esc((JSON.stringify(r.data)+(combo?loraSearch(r.data.workflow||'Anima',loraMembers(r)):'')).toLowerCase())}">
+    <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}${combo ? ' · '+esc(comboCategoryLabel(r.category_id)) : ''}</small>
     <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
     ${combo ? (current ? managedComboReferences(r) : comboReferences(r)) + comboLoras(r) : ''}
     <div class="bar">${btn('detail', '详情', key)}
     ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
     ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
     ${current ? btn('edit', '编辑', key) + btn('archive', '归档', key) : ''}
-    ${deletable ? btn('deleteLoraCombo', '删除组合', key) : ''}
-    ${current && r.kind === 'full' ? btn('default', '设为默认', key) : ''}
+    ${deletable ? btn('moveComboCategory','修改分类',key) + btn(r.kind==='lora'?'deleteLoraCombo':'deleteFullCombo', '删除组合', key) : ''}
+    ${deletable && defaultCombo ? btn('clearComboDefault','取消默认',key) : current && r.kind === 'full' ? btn('default', '设为默认', key) : ''}
     ${current && r.kind === 'draft' && r.data.topic ? btn('revise', '审阅修订', key) : ''}${current && r.kind === 'proposal' ? btn('accept', '转为题材', key) : ''}
     ${current && r.kind === 'release' && r.data.state === '草稿' ? btn('handoff', '核对投稿', key) : ''}</div></article>`
       })
@@ -1827,11 +1850,14 @@ function render() {
       gallery() +
       '</div><h2>发布与复盘</h2>' +
       library(['release', 'feedback'])
+  if (selected === 3 && !comboCategoryOptions(true).some(x=>x[0]===comboCategoryFilter)) comboCategoryFilter = 'all'
   if (selected === 3)
     $('main').innerHTML =
       head +
       btn('new', '保存当前完整组合', 'full', 'primary') +
       btn('new', '保存当前 LoRA', 'lora') +
+      select('comboCategoryFilter',comboCategoryOptions(true),comboCategoryFilter) +
+      btn('manageComboCategories','管理分类') +
       '</div><div class="grid">' +
       library(['full', 'lora']) +
       '</div>'
@@ -1856,6 +1882,7 @@ function render() {
     updateQueueControls()
     document.querySelector('main aside').scrollTop = inspectorTop
   }
+  if(selected===3) narrow()
   if(selected===4) refreshCandidates(true)
 }
 
@@ -1899,7 +1926,7 @@ function editor(kind, existing = null, copy = false) {
   editing = {
     kind,
     data,
-    ...(existing && !copy ? { key: existing.id, rev: existing.rev } : {}),
+    ...(existing && !copy ? { key: existing.id, rev: existing.rev, ...(['full','lora'].includes(kind)?{expected_category:existing.category_id || ''}:{}) } : {}),
   }
   let extra = ''
   if (kind === 'topic')
@@ -1936,6 +1963,7 @@ function editor(kind, existing = null, copy = false) {
       btn('check', '检查账号登录')
   if (['lora', 'full'].includes(kind))
     extra =
+      '<label>分类'+select('saveComboCategory',comboCategoryOptions(),existing?.category_id ?? (comboCategoryFilter==='all'?'':comboCategoryFilter))+'</label>' +
       `<details><summary>核对参数与成员</summary><pre>${esc(JSON.stringify(data.cards || data.config, null, 2))}</pre></details>` +
       (existing && !copy
         ? '<label class="switch">使用工作台当前参数更新<input type="checkbox" id="overwrite"></label>'
@@ -1986,6 +2014,7 @@ async function persist() {
     render()
     return note('已转为正式题材；没有创建生成或投稿任务')
   }
+  if (['full','lora'].includes(kind)) editing.category_id = $('saveComboCategory').value
   const saved = await api('save', editing)
   if (['full','lora'].includes(kind) && (selected === 0 || loadedCombo?.id === editing.key)) loadedCombo = {id:saved[0],rev:saved[1],kind,data}
   $('modal').close()
@@ -2024,7 +2053,8 @@ function narrow() {
   $('main').querySelectorAll(selected===0 ? '.lora-groups [data-text]' : '[data-text]').forEach((el) => {
     el.hidden =
       !el.dataset.text.includes(q) ||
-      !!($('category')?.value && $('category').value !== el.dataset.group)
+      !!($('category')?.value && $('category').value !== el.dataset.group) ||
+      (selected===3 && comboCategoryFilter!=='all' && el.dataset.comboCategory!==comboCategoryFilter)
   })
   document.querySelectorAll('[data-lora-section]').forEach(section => {
     const matches = !$('category')?.value || $('category').value===section.dataset.loraSection
@@ -2064,15 +2094,60 @@ async function action(op, key) {
     paintComfy(status)
     return
   }
-  if (op === 'deleteLoraCombo') {
+  if (op === 'manageComboCategories') return manageComboCategories()
+  if (['addComboCategory','renameComboCategory','deleteComboCategory'].includes(op)) {
+    if (op==='addComboCategory') {
+      await api('combo-category',{action:'create',name:$('newComboCategory').value.trim()})
+    } else {
+      const item=(state.combo_categories || []).find(x=>x.id===key)
+      if (!item) throw Error('分类已变化，请刷新')
+      if (op==='renameComboCategory') {
+        const name=await HueDialog.prompt('输入新的分类名称',{title:'重命名分类',value:item.name,confirmLabel:'保存'})
+        if (name===null) return
+        await api('combo-category',{action:'rename',id:key,expected_name:item.name,name})
+      } else {
+        if (!await HueDialog.confirm('删除「'+item.name+'」分类？其中的组合将变成未分类，不会删除组合。',{title:'删除分类',confirmLabel:'删除分类',danger:true})) return
+        await api('combo-category',{action:'delete',id:key,expected_name:item.name,confirmed:true})
+        if (comboCategoryFilter===key) comboCategoryFilter='all'
+      }
+    }
+    await sync()
+    render()
+    return manageComboCategories()
+  }
+  if (op === 'moveComboCategory') {
+    const r=await read(key)
+    return sheet('修改分类',`<p>${esc(r.data.name)}</p><label>分类${select('moveComboCategorySelect',comboCategoryOptions(),r.category_id || '')}</label>`+
+      btn('confirmMoveComboCategory','保存分类',JSON.stringify([key,r.category_id || '']),'primary'))
+  }
+  if (op === 'confirmMoveComboCategory') {
+    const [refkey,expected]=JSON.parse(key)
+    const [id,rev]=refkey.split('@')
+    await api('combo-category-move',{id,rev:Number(rev),category_id:$('moveComboCategorySelect').value,expected_category:expected})
+    $('modal').close()
+    await sync()
+    render()
+    return note('已更新分类')
+  }
+  if (op === 'clearComboDefault') {
+    const r=await read(key)
+    const last=latest('setting').find(x=>x.data.name==='默认组合' && x.data.binding?.[0]===r.id)
+    if (!last) throw Error('默认组合已变化，请刷新')
+    if (!await HueDialog.confirm('取消「'+r.data.name+'」的默认组合设置？',{title:'取消默认组合',confirmLabel:'取消默认'})) return
+    await api('save',{kind:'setting',key:last.id,rev:last.rev,data:{...last.data,archived:true}})
+    await sync()
+    render()
+    return note('已取消默认组合')
+  }
+  if (op === 'deleteLoraCombo' || op === 'deleteFullCombo') {
     const r = await read(key)
-    if (r.kind !== 'lora') throw Error('只能删除 LoRA 子组合')
-    if (!await HueDialog.confirm('删除「' + r.data.name + '」及其所有可选版本？仅删除已保存的组合入口，不影响模型文件、参考图片、当前工作台配置、其他组合及历史作品或批次快照。',{title:'删除 LoRA 子组合',confirmLabel:'确认删除',danger:true})) return
-    await api('delete-lora-combo',{id:r.id,rev:r.rev,confirmed:true})
+    if (!['lora','full'].includes(r.kind)) throw Error('只能删除组合')
+    if (!await HueDialog.confirm('删除「' + r.data.name + '」及其所有可选版本？不影响模型文件、参考图片、当前工作台配置、其他组合及历史作品或批次快照。',{title:'删除'+names[r.kind],confirmLabel:'确认删除',danger:true})) return
+    await api('delete-combo',{id:r.id,rev:r.rev,confirmed:true})
     if (loadedCombo?.id === r.id) loadedCombo = null
     await sync()
     render()
-    note('已删除 LoRA 组合')
+    note(r.kind==='lora'?'已删除 LoRA 组合':'已删除完整组合')
     return
   }
   if (op === 'pickCombo') return pickCombo()
@@ -2582,9 +2657,10 @@ function onInput({ target: el, inputType, isComposing }) {
   }
   if (d.enable !== undefined) fields[d.enable].enabled = el.checked
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
+  if (el.id === 'comboCategoryFilter') {comboCategoryFilter=el.value; narrow()}
   if (['search', 'category', 'status'].includes(el.id)) narrow()
   if (el.id === 'workflow') return load(el.value).catch((e) => note(e.message))
-  if (el.id === 'combo-search') document.querySelectorAll('[data-combo-search]').forEach(x=>{x.hidden=!x.dataset.comboSearch.includes(el.value.toLowerCase())})
+  if (['combo-search','comboPickCategory'].includes(el.id)) filterComboPicker()
   if (d.param && el.closest('[data-asset-picker]')) {
     openAssets(el.closest('[data-asset-picker]'))
     if (d.param.endsWith('/lora_name') || d.param.endsWith('/lora')) {

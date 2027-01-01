@@ -54,6 +54,8 @@ def init(import_combos=True):
         create table if not exists records(id text, rev integer, kind text, data text,
             stamp text, primary key(id, rev));
         create table if not exists combo_previews(id text primary key, refs text not null);
+        create table if not exists combo_categories(id text primary key, name text not null unique);
+        create table if not exists combo_category_members(id text primary key, category_id text not null);
         create table if not exists jobs(id text primary key, state text, plan text,
             confirmed text, remote text, detail text, stamp text);
         create table if not exists art(id text primary key, job text, path text unique,
@@ -74,27 +76,33 @@ def record(c, key, rev):
     row = c.execute("select * from records where id=? and rev=?", (key, rev)).fetchone()
     if not row:
         raise ValueError("版本不存在")
-    if row["kind"] == "lora" and c.execute(
-        "select 1 from records where id=? and kind='lora' and json_extract(data,'$.deleted')=1", (key,)
+    if row["kind"] in ("lora", "full") and c.execute(
+        "select 1 from records where id=? and kind in ('lora','full') and json_extract(data,'$.deleted')=1", (key,)
     ).fetchone():
-        raise ValueError("LoRA 组合已删除")
+        raise ValueError("组合已删除")
     return dict(row, data=json.loads(row["data"]))
 
 
-def save(c, kind, data, key=None, rev=0):
+def save(c, kind, data, key=None, rev=0, category_id=None, expected_category=None):
     """追加不可变记录，拒绝并发覆盖及未绑定的正式题材。"""
     if re.search(r'"(?:token|api[_-]?key|password|cookie|authorization|secret)"\s*:', encode(data), re.I):
         raise ValueError("禁止写入登录凭据")
     if kind not in KINDS or not data["name"].strip():
         raise ValueError("名称或类型无效")
-    if kind == "lora" and data.get("deleted"):
+    if kind in ("lora", "full") and data.get("deleted"):
         raise ValueError("请通过删除组合操作确认删除")
+    if category_id is not None and kind not in ("lora", "full"):
+        raise ValueError("仅组合支持分类")
     key = key or uuid.uuid4().hex
     last = c.execute("select kind,rev,data from records where id=? order by rev desc", (key,)).fetchone()
     if (last and (last["kind"] != kind or last["rev"] != rev)) or (not last and rev):
         raise ValueError("记录已变化，请刷新")
-    if last and last["kind"] == "lora" and json.loads(last["data"]).get("deleted"):
-        raise ValueError("LoRA 组合已删除")
+    if last and last["kind"] in ("lora", "full") and json.loads(last["data"]).get("deleted"):
+        raise ValueError("组合已删除")
+    if category_id is not None:
+        validate_combo_category(c, category_id)
+        if expected_category is not None and combo_category(c, key) != expected_category:
+            raise ValueError("组合分类已变化，请刷新")
     if kind == "topic" or (kind == "setting" and data["name"] == "默认组合"):
         combo = record(c, *data["binding"])
         if combo["kind"] != "full" or combo["data"].get("archived"):
@@ -110,25 +118,119 @@ def save(c, kind, data, key=None, rev=0):
     if kind == "full" and not data.get("archived"):
         compile_plan(data["config"], key)
     c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, kind, encode(data), now()))
+    if category_id is not None:
+        write_combo_category(c, key, category_id)
     return [key, rev + 1]
 
 
-def delete_lora_combo(c, key, rev, confirmed):
-    """删除指定 LoRA 子组合的全部可选版本，保留不可变历史和外部文件。"""
-    if confirmed is not True:
-        raise ValueError("请先确认删除组合")
+def current_combo(c, key, rev):
+    """验证待操作的组合为最新版本，拒绝无效或已删除记录。"""
     if not isinstance(key, str) or not key or type(rev) is not int or rev < 1:
         raise ValueError("组合编号或版本无效")
     item = record(c, key, rev)
-    if item["kind"] != "lora":
+    if item["kind"] not in ("lora", "full"):
+        raise ValueError("只能操作组合")
+    if c.execute("select max(rev) from records where id=?", (key,)).fetchone()[0] != rev:
+        raise ValueError("组合已变化，请刷新")
+    return item
+
+
+def delete_combo(c, key, rev, confirmed, only_lora=False):
+    """删除可选组合入口，阻止破坏有效题材、默认设置和冻结历史。"""
+    if confirmed is not True:
+        raise ValueError("请先确认删除组合")
+    item = current_combo(c, key, rev)
+    if only_lora and item["kind"] != "lora":
         raise ValueError("只能删除 LoRA 子组合")
-    current = c.execute("select max(rev) from records where id=?", (key,)).fetchone()[0]
-    if current != rev:
-        raise ValueError("组合已变化，请刷新后再删除")
-    # 追加删除标记而非物理移除历史版本；启动导入时原记录仍在，旧组合不会复活。
+    if item["kind"] == "full":
+        dependencies = c.execute("""
+            select kind,count(*) n from records r
+            where r.rev=(select max(rev) from records where id=r.id)
+            and not coalesce(json_extract(r.data,'$.archived'),0)
+            and json_extract(r.data,'$.binding[0]')=?
+            and (kind='topic' or (kind='setting' and json_extract(r.data,'$.name')='默认组合'))
+            group by kind
+        """, (key,)).fetchall()
+        counts = {r["kind"]: r["n"] for r in dependencies}
+        if counts:
+            reasons = []
+            if counts.get("topic"):
+                reasons.append(f'{counts["topic"]} 个有效题材仍绑定此组合，请先换绑或归档题材')
+            if counts.get("setting"):
+                reasons.append("此组合仍为默认组合，请先取消默认或切换默认组合")
+            raise ValueError("；".join(reasons))
+    # 追加墓碑保留历史版本及模型文件；旧导入组合不因重启而复活。
     tombstone = dict(name=item["data"]["name"], archived=True, deleted=True)
-    c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, "lora", encode(tombstone), now()))
+    c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, item["kind"], encode(tombstone), now()))
+    write_combo_category(c, key, "")
     return {"id": key, "rev": rev + 1, "deleted": True}
+
+
+def combo_category(c, key):
+    """分类是组合的展示元数据，与不可变版本和生成快照独立。"""
+    row = c.execute("select category_id from combo_category_members where id=?", (key,)).fetchone()
+    return row[0] if row else ""
+
+
+def validate_combo_category(c, category_id):
+    """空字符串表示未分类，拒绝过期分类和无效参数。"""
+    if not isinstance(category_id, str):
+        raise ValueError("分类编号无效")
+    if category_id and not c.execute("select 1 from combo_categories where id=?", (category_id,)).fetchone():
+        raise ValueError("分类已变化，请刷新")
+
+
+def write_combo_category(c, key, category_id):
+    """只更新展示关联，不增删任何组合版本。"""
+    if category_id:
+        c.execute("insert into combo_category_members values(?,?) on conflict(id) do update set category_id=excluded.category_id",
+                  (key, category_id))
+    else:
+        c.execute("delete from combo_category_members where id=?", (key,))
+
+
+def move_combo_category(c, key, rev, category_id, expected_category):
+    """移动已保存组合到指定分类，校验原分类以防止并发覆盖。"""
+    current_combo(c, key, rev)
+    validate_combo_category(c, category_id)
+    if not isinstance(expected_category, str) or combo_category(c, key) != expected_category:
+        raise ValueError("组合分类已变化，请刷新")
+    write_combo_category(c, key, category_id)
+    return {"id": key, "category_id": category_id}
+
+
+def mutate_combo_category(c, action, category_id=None, name=None, expected_name=None, confirmed=False):
+    """命名、重命名或删除用户分类；删除分类仅解除其中的组合关联。"""
+    if action not in ("create", "rename", "delete"):
+        raise ValueError("分类操作无效")
+    if action == "create":
+        category_id = None
+    else:
+        if not isinstance(category_id, str) or not category_id:
+            raise ValueError("分类编号无效")
+        current = c.execute("select name from combo_categories where id=?", (category_id,)).fetchone()
+        if not current or current["name"] != expected_name:
+            raise ValueError("分类已变化，请刷新")
+    if action == "delete":
+        if confirmed is not True:
+            raise ValueError("请先确认删除分类")
+        c.execute("delete from combo_category_members where category_id=?", (category_id,))
+        c.execute("delete from combo_categories where id=?", (category_id,))
+        return {"id": category_id, "deleted": True}
+    if not isinstance(name, str) or not name.strip() or len(name.strip()) > 60 or re.search(r"[\x00-\x1f\x7f]", name):
+        raise ValueError("请输入 1 至 60 字的分类名称")
+    name = name.strip()
+    if name in ("未分类", "全部分类"):
+        raise ValueError("分类名称与系统选项重复")
+    if any(row["id"] != category_id and row["name"].casefold() == name.casefold()
+           for row in c.execute("select * from combo_categories")):
+        raise ValueError("分类名称已存在")
+    if action == "create":
+        category_id = uuid.uuid4().hex
+        c.execute("insert into combo_categories values(?,?)", (category_id, name))
+    else:
+        c.execute("update combo_categories set name=? where id=?", (name, category_id))
+    return {"id": category_id, "name": name}
 
 
 def safe_name(text):
