@@ -1156,11 +1156,39 @@ textarea.hero { min-height: 108px; height: 14vh; padding: 14px; line-height: 1.7
 }
 .batch-summary .batch-status { margin: 0; }
 .batch-status span, article[data-state] { background: #f6f1e8; border: 0; }
-article[data-state] b { font-size: 14px; font-weight: 600; }
+/* 状态固定在标题行末，长作品名只在左列换行。 */
+.job-heading {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 12px;
+  margin-bottom: 3px;
+}
+.job-heading b { display: block; font-size: 14px; font-weight: 600; }
+.job-state {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 13px;
+  line-height: 22px;
+  font-weight: 600;
+  color: var(--muted);
+}
+.job-state svg {
+  width: 17px;
+  height: 17px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+[data-state="运行"] .job-state { color: var(--accent); }
+[data-state="完成"] .job-state { color: #23644f; }
 article[data-state="运行"], .batch-status [data-state="运行"] { background: #f8ecdc; }
 article[data-state="完成"], .batch-status [data-state="完成"] { background: #edf8f4; }
 article[data-state="失败"], .batch-status [data-state="失败"] { background: #fff0ed; }
-article[data-state="失败"] b, #toast[data-failed="true"] { color: #a32735; }
+article[data-state="失败"] .job-state, #toast[data-failed="true"] { color: #a32735; }
 #toast[data-failed="true"] { background: #fff0ed; border: 1px solid currentColor; }
 #toast { pointer-events: none; max-width: 90vw; }
 .art-card small.used-loras { padding: 0; border: 0; margin-top: 6px; }

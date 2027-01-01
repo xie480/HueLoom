@@ -1293,6 +1293,26 @@ function gallery(items = state.art, compact = false) {
   )
 }
 
+// 形状与文字同时表达任务状态，低饱和或灰度显示时仍能区分。
+const jobStatePaths = new Map([
+  ['排队', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 6v6l4 2'],
+  ['运行', 'M3 12h4l3-9 4 18 3-9h4'],
+  ['暂停', 'M6 5h4v14H6zM14 5h4v14h-4z'],
+  ['提交中', 'M12 16V3m-6 6 6-6 6 6M4 16v5h16v-5'],
+  ['待确认', 'M8 5H4v16h16V5h-4M8 3h8v4H8zM8 14l3 3 5-6'],
+  ['取消中', 'M20 8a9 9 0 1 1-5-5M9 9l6 6m0-6-6 6'],
+  ['取消', 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M6 6l12 12'],
+  ['完成', 'M4 12l5 5L20 6'],
+  ['失败', 'M12 3 2 21h20zM12 10v4m0 3v.2'],
+])
+
+// 根据服务端状态返回图标及原始名称，不以进度推断完成状态。
+function jobStateLabel(state) {
+  const path = jobStatePaths.get(state)
+  const icon = path ? `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg>` : ''
+  return `<span class="job-state">${icon}${esc(state)}</span>`
+}
+
 // 只展示当前状态允许的操作。
 function jobs(entries = state.jobs) {
   return (
@@ -1300,7 +1320,8 @@ function jobs(entries = state.jobs) {
       .map(
         (
           j,
-        ) => `<article data-state="${esc(j.state)}"><small>${j.stamp} · ${j.id.slice(0, 8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
+        ) => `<article data-state="${esc(j.state)}"><div class="job-heading"><b>${esc(j.plan.title)}</b>${jobStateLabel(j.state)}</div>
+    <small>${esc(j.stamp)} · ${esc(j.id.slice(0, 8))}</small>
     <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p>${jobProgress(j)}<div class="bar">${btn('trace', '详情', j.id)}
     ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
     ${['暂停', '排队', '待确认', '运行', '提交中'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
