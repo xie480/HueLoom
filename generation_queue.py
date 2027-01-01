@@ -33,6 +33,37 @@ def queue_token(entries):
     return hashlib.sha256(encode([entry["id"] for entry in entries]).encode("utf8")).hexdigest()
 
 
+def freeze_lora_names(c, entries):
+    """Snapshot presentation metadata separately from the actual generation plan."""
+    row = c.execute("""
+        SELECT data FROM records r WHERE kind='setting'
+        AND rev=(SELECT max(rev) FROM records WHERE id=r.id)
+        AND json_extract(data,'$.name')='LoRA 节点命名'
+        AND NOT coalesce(json_extract(data,'$.archived'),0)
+        ORDER BY rowid DESC LIMIT 1
+    """).fetchone()
+    aliases = json.loads(row[0]).get("aliases", {}) if row else {}
+    if not isinstance(aliases, dict):
+        aliases = {}
+    for entry in entries:
+        plan = entry["plan"]
+        workflow = plan["config"]["name"]
+        names = []
+        for member in plan["summary"]["loras"]:
+            alias = aliases.get(workflow + ":" + str(member.get("id", "")))
+            names.append(alias.strip() if isinstance(alias, str) and alias.strip() else member["file"])
+        entry["lora_display_names"] = names
+
+
+def display_loras(entry):
+    members = entry["plan"]["summary"]["loras"]
+    names = entry.get("lora_display_names")
+    if isinstance(names, list) and len(names) == len(members):
+        return [dict(member, display_name=name) if isinstance(name, str) and name.strip() else member
+                for member, name in zip(members, names)]
+    return members
+
+
 def view(key, entries, stamp):
     first = entries[0]["plan"]
     prompts = []
@@ -48,7 +79,7 @@ def view(key, entries, stamp):
                 model=first["summary"]["model"], count=len(entries), size=first["summary"]["size"],
                 final_upscale=first["summary"].get("final_upscale", False),
                 overwrite_upscale=first["config"].get("overwrite_upscale", False),
-                loras=first["summary"]["loras"], prompts=prompts, stamp=stamp, token=queue_token(entries))
+                loras=display_loras(entries[0]), prompts=prompts, stamp=stamp, token=queue_token(entries))
 
 
 def listing(c):
@@ -89,7 +120,7 @@ def request_view(entry, index):
              for key, value in zip(SEEDS[workflow], summary["seeds"])]
     result = dict(id=entry["id"], order=index, state="draft", count=1,
                   title=plan["title"], workflow=workflow, model=summary["model"], size=summary["size"],
-                  loras=summary["loras"], seeds=seeds,
+                  loras=display_loras(entry), seeds=seeds,
                   prompts={k:summary.get(k,"") for k in ("positive","negative","second")},
                   final_upscale=summary.get("final_upscale", False),
                   overwrite_upscale=config.get("overwrite_upscale", False))
@@ -120,6 +151,7 @@ def stage(c, data, freeze):
     plans = freeze(payload, key)
     if not plans or used + len(plans) > MAX_QUEUE_JOBS:
         raise ValueError(f"待生成批次最多 {MAX_QUEUE_JOBS} 项任务")
+    freeze_lora_names(c, plans)
     stamp = now()
     c.execute("INSERT INTO generation_snapshots VALUES(?,?,'draft',?,?,?,null)",
               (key, fingerprint, encode(plans), encode(view(key, plans, stamp)), stamp))

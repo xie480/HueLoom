@@ -1689,13 +1689,43 @@ function queueTotal() {
 function generationButtonLabel() {
   return queueTotal()?'生成队列 · '+queueTotal()+' 项':selectedPreset().enabled?'生成预定批次 · '+selectedPreset().refs.length+' 组':'生成'
 }
+// Legacy snapshots may lack frozen display names. Resolve only exact full paths
+// in the appropriate workflow, never names from a node reused for another file.
+let queueLoraSources=new Map()
+async function prepareQueueLoraSources(items) {
+  const workflows=[...new Set(items.filter(item=>item.workflow!==spec?.name &&
+    item.loras.some(l=>typeof l.display_name!=='string'||!l.display_name.trim())).map(item=>item.workflow))]
+  const sources=new Map()
+  for(const name of workflows) {
+    if(!['Anima','Krea2'].includes(name))continue
+    try{
+      const draft=readDrafts()[name],prior=draft?.config
+      const catalog=await api('catalog',prior?{name,[layoutKey(name)]:prior[layoutKey(name)]||animaEmptyLayout()}:{name})
+      sources.set(name,{cards:catalog.cards,values:validDraft(draft,catalog)?prior.values:catalog.values})
+    }catch{ /* A missing legacy catalog must not hide the frozen request. */ }
+  }
+  queueLoraSources=sources
+}
+function queueLoraName(workflow,member) {
+  if(typeof member.display_name==='string'&&member.display_name.trim())return member.display_name
+  const source=workflow===spec?.name?{cards:spec.cards,values}:queueLoraSources.get(workflow)
+  const aliases=latest('setting').find(r=>r.data.name===aliasSetting)?.data.aliases||{}
+  const suffix=workflow==='Anima'?'/lora_name':'/lora'
+  const exact=(source?.cards||[]).filter(c=>source.values[c.id+suffix]===member.file)
+  const alias=card=>{const name=aliases[workflow+':'+card.id];return typeof name==='string'&&name.trim()?name.trim():null}
+  const byId=exact.find(c=>c.id===member.id)
+  if(byId&&alias(byId))return alias(byId)
+  const names=[...new Set(exact.map(alias))]
+  return names.length===1&&names[0]?names[0]:member.file
+}
 // 按需展开具体冻结请求，不在高频进度轮询中传递完整生成图。
-function showQueueRequests(detail) {
+async function showQueueRequests(detail) {
+  await prepareQueueLoraSources(detail.requests)
   const modeLabels={random:'随机',default:'默认',custom:'自定义',unknown:'旧版未记录'}
   const cards=detail.requests.map(r=>{
     const seeds=r.seeds.map((seed,index)=>(r.workflow==='Krea2'?(index===0?'首采':'二采'):'种子')+
       ' · '+(modeLabels[seed.mode] || '旧版未记录')+' · '+esc(seed.value)).join('；')
-    const loras=r.loras.map(l=>esc(l.file)+' · '+esc(l.strength)+(l.trigger?' · '+esc(l.trigger):'')).join('<br>') || '无启用 LoRA'
+    const loras=r.loras.map(l=>esc(queueLoraName(r.workflow,l))+' · '+esc(l.strength)+(l.trigger?' · '+esc(l.trigger):'')).join('<br>') || '无启用 LoRA'
     const prompts='<p><b>正向</b><br>'+esc(r.prompts.positive)+'</p><p><b>负向</b><br>'+esc(r.prompts.negative)+'</p>'+
       (r.prompts.second?'<p><b>二采</b><br>'+esc(r.prompts.second)+'</p>':'')
     return '<article class="snapshot-row"><div class="snapshot-header"><b>请求 '+r.order+' · '+esc(r.title)+'</b>'+
@@ -1713,7 +1743,7 @@ function snapshotQueueContent() {
   if (!queue.length) return '<p class="sub">暂无待生成快照</p>'
   return '<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多100项），按加入顺序串行生成。</p>'+
     queue.map((item,index)=>{
-      const loras=item.loras.map(l=>esc(l.file)+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
+      const loras=item.loras.map(l=>esc(queueLoraName(item.workflow,l))+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
       const prompts=item.prompts.map((p,i)=>'<p><b>画面 '+(i+1)+' · 正向</b><br>'+esc(p.positive)+
         '<br><b>负向</b><br>'+esc(p.negative)+(p.second?'<br><b>二采</b><br>'+esc(p.second):'')+'</p>').join('')
       return '<article class="snapshot-row"><div class="snapshot-header"><b>'+(index+1)+'. '+esc(item.title)+'</b>'+
@@ -1822,7 +1852,8 @@ function batchDockControls() {
     btn('batchPreset','预定 LoRA 批次')+btn('queueStageOne','追加当前 1 张')+
     '<small id="dockPresetStatus" role="status" '+(status?'':'hidden')+'>'+esc(status)+'</small></div>'
 }
-function showQueueManager() {
+async function showQueueManager() {
+  await prepareQueueLoraSources(queuedSnapshots())
   previousQueue=JSON.stringify(queuedSnapshots())
   sheet('待生成快照','<div id="snapshotQueueContent">'+snapshotQueueContent()+'</div>',true)
   updateQueueControls()
@@ -2928,10 +2959,10 @@ async function action(op, key) {
       const result=await api('queue-remove-request',{id,token,request_id,confirmed:true})
       await sync(true)
       if (marker?.isConnected && $('modal').open) {
-        if (!result.count) showQueueManager()
+        if (!result.count) await showQueueManager()
         else {
           const detail=await api('queue-detail',{id})
-          if (marker.isConnected && $('modal').open) showQueueRequests(detail)
+          if (marker.isConnected && $('modal').open) await showQueueRequests(detail)
         }
       }
       // 详情仍打开时由更新后的请求数量反馈，避免每次移除再弹一个提示框。
