@@ -22,11 +22,11 @@ CREATORS = {
 }
 
 
-def asset(c, ident, retained=False):
-    """按受管编号取得原图，发布与编辑仅接受已保留的作品。"""
+def asset(c, ident):
+    """按受管编号取得原图，所有未删除的受管作品均可用于发布与编辑。"""
     row = c.execute("select * from art where id=?", (ident,)).fetchone()
-    if not row or row["status"] == "已删除" or retained and row["status"] not in ("保留", "成片"):
-        raise ValueError("请先保留指定作品")
+    if not row or row["status"] == "已删除":
+        raise ValueError("指定作品不存在或已删除")
     path = Path(row["path"])
     if path.stem != ident or not path.resolve().is_relative_to(WORKS.resolve()):
         raise ValueError("非受管文件")
@@ -35,7 +35,7 @@ def asset(c, ident, retained=False):
 
 def edited(c, ident, filename, instruction):
     """导入用户授权 Image2 的新文件，保留源图和编辑指令。"""
-    row, path = asset(c, ident, True)
+    row, path = asset(c, ident)
     src = Path(filename).resolve()
     if not src.is_relative_to((HOME / "edits").resolve()):
         raise ValueError("仅导入编辑收件箱内图片")
@@ -45,7 +45,7 @@ def edited(c, ident, filename, instruction):
     dest = path.with_name(key + src.suffix)
     src.rename(dest)
     c.execute(
-        "insert into art values(?,?,?,'待验收',?,?,?,?)",
+        "insert into art values(?,?,?,'保留',?,?,?,?)",
         (
             key,
             row["job"],
@@ -80,7 +80,7 @@ def handoff(c, key, rev):
     if item["kind"] != "release" or data["state"] != "草稿" or not data["rights"] or not data["declaration"]:
         raise ValueError("请确认授权、AI 声明及未提交的草稿")
     account_args(data["platform"], data["account"])
-    paths = [asset(c, ident, True)[1] for ident in data["images"]]
+    paths = [asset(c, ident)[1] for ident in data["images"]]
     if not paths:
         raise ValueError("请指定有序成片")
     # 使用快捷访问清单，不复制图像或创建隐蔽缓存。

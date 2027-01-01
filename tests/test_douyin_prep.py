@@ -31,7 +31,7 @@ class PhotoTests(unittest.TestCase):
         digest = studio.digest(self.path)
         with studio.db() as c:
             c.execute("insert into art values(?,?,?,?,?,?,?,?)",
-                      ("one", "job", str(self.path), "保留", self.path.stat().st_size, "{}", digest, studio.now()))
+                      ("one", "job", str(self.path), "待验收", self.path.stat().st_size, "{}", digest, studio.now()))
         self.fields = dict(account="画室", title="山水", body="", tags="#风景", declaration="含 AI 生成内容",
                            visibility="公开", rights=True, plan="", images=["one"], cover="one",
                            hashes={"one": digest}, ratio="1:1")
@@ -92,14 +92,14 @@ class PhotoTests(unittest.TestCase):
         self.assertEqual(json.loads((folder.parent / "顺序.json").read_text(encoding="utf8"))["title"], "山水")
 
     def test_checks(self):
-        """拒绝未确认、重复、超量、错误封面、未保留与过期稿件。"""
+        """拒绝未确认、重复、超量、错误封面、已删除与过期稿件。"""
         for changes in (dict(rights=False), dict(declaration="待核对"), dict(images=["one"] * 2),
                         dict(images=["one"] * 36), dict(images=[]), dict(cover="two"),
                         dict(hashes={"one": "wrong"}), dict(ratio="../")):
             with self.subTest(changes=changes), self.assertRaises(ValueError):
                 prep.run(dict(self.request, fields=dict(self.fields, **changes)))
         with studio.db() as c:
-            c.execute("update art set status='待验收'")
+            c.execute("update art set status='已删除'")
         with self.assertRaises(ValueError):
             prep.run(self.request)
 

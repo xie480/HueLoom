@@ -104,9 +104,9 @@ def save(c, kind, data, key=None, rev=0):
             raise ValueError("必须先核实实际链接")
         for image in data["images"]:
             if not c.execute(
-                "select 1 from art where id=? and status in ('保留','成片')", (image,)
+                "select 1 from art where id=? and status<>'已删除'", (image,)
             ).fetchone():
-                raise ValueError("只能使用已保留的素材")
+                raise ValueError("只能使用未删除的素材")
     if kind == "full" and not data.get("archived"):
         compile_plan(data["config"], key)
     c.execute("insert into records values(?,?,?,?,?)", (key, rev + 1, kind, encode(data), now()))
@@ -321,7 +321,7 @@ def archive(c, key, plan, history, output):
             if not dest.is_file() or src.exists():
                 raise ValueError("归档冲突")
             c.execute(
-                "insert or ignore into art values(?,?,?,'待验收',?,?,?,?)",
+                "insert or ignore into art values(?,?,?,'保留',?,?,?,?)",
                 (
                     ident,
                     key,

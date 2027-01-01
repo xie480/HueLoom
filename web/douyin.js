@@ -16,14 +16,14 @@ async function leavePhoto() {
   return true
 }
 
-// 从已保留作品建立新稿，固定选图时的摘要。
+// 从未删除作品建立新稿，固定选图时的摘要。
 function newPhotoDraft() {
   const images = [...chosen]
   const hashes = {}
   if (!images.length || images.length > 35) throw Error('请选择 1–35 张作品')
   for (const id of images) {
     const art = state.art.find(a=>a.id===id)
-    if (!['保留','成片'].includes(art?.status)) throw Error('请先保留所有所选作品')
+    if (!art || art.status === '已删除') throw Error('所选作品不存在或已删除')
     hashes[id] = art.hash
   }
   photoDraft = {id:null,rev:0,data:{images, hashes, cover:images[0], ratio:'原图', declaration:'待核对',visibility:'公开'}}
@@ -89,7 +89,7 @@ function photoPage() {
   $('main').innerHTML = `<div class="bar dy-head"><h1>发布管理</h1>${btn('page','去图库选图','2','quiet')}
     ${photoDraft?'<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>':''}</div>
     <div id="dy" class="dy-layout"><div class="dy-list">${items}</div>
-    ${photoDraft ? photoEditor() : '<p>在作品图库勾选保留的图片，再点「抖音图文」。</p>'}</div>`
+    ${photoDraft ? photoEditor() : '<p>在作品图库勾选图片，再点「抖音图文」。</p>'}</div>`
   $('dy').onclick = photoClick
   document.querySelector('.dy-head').onclick=photoClick
   labelPhotoMenus()
@@ -112,11 +112,11 @@ function cutOptions() {
   return options
 }
 
-// 单图模式共用图库已保留的作品，换图后仍须服务端复核版本。
+// 单图模式共用图库未删除的作品，换图后仍须服务端复核版本。
 function cutControls(d) {
   if (d.images.length!==1) return ''
   const titles=new Map(state.jobs.map(job=>[job.id,job.plan.title]))
-  const sources=state.art.filter(a=>['保留','成片'].includes(a.status)).map(a=>{
+  const sources=state.art.filter(a=>a.status!=='已删除').map(a=>{
     return [a.id,(a.info.title||titles.get(a.job)||'作品')+' · '+a.id.slice(-8)]
   })
   if (!sources.some(([id])=>id===d.images[0])) sources.unshift([d.images[0],'原图不可用'])

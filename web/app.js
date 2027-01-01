@@ -519,7 +519,7 @@ async function sync(light = false) {
     .filter((a) => a.status !== '已删除')
     .reduce((s, a) => s + a.size, 0)
   $('meter').textContent =
-    `待验收 ${state.art.filter((a) => a.status === '待验收').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
+    `作品 ${state.art.filter((a) => a.status !== '已删除').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
   if (light && $('jobs')) {
     const markup = jobs()
     if (markup !== previousJobs) {
@@ -1310,7 +1310,7 @@ function library(kinds) {
   )
 }
 
-// 显示筛选后的验收图、成片和历史记录。
+// 显示全部未删除的作品和历史记录。
 function gallery(items = state.art, compact = false) {
   return (
     items.filter(a=>a.status!=='已删除')
@@ -1319,26 +1319,24 @@ function gallery(items = state.art, compact = false) {
         const p = j.plan
         const loras = artworkLoras(j)
         const id = a.id
-        const label = a.status === '成片' ? '保留' : a.status
         const upscaleLabel = p.upscale ? ' · 放大后' : p.summary?.final_upscale ? (id.includes('-900105-') ? ' · 放大前' : ' · 放大后') : ''
         const text = [
           p.group,
           p.title,
           p.date,
           p.character,
-          label,
           a.info.rating,
           a.info.note,
           loraSearch(loras.workflow,loras.members),
         ].join(' ')
-        return `<article class="art-card" data-text="${esc(text.toLowerCase())}" data-status="${label}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date} · ${label}${upscaleLabel}${compact?'':photoPublished(id)}</small>
+        return `<article class="art-card" data-text="${esc(text.toLowerCase())}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date}${upscaleLabel}${compact?'':photoPublished(id)}</small>
     ${compact ? '' : `<label class="art-select" title="选择对比或批处理"><input type="checkbox" data-art="${id}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${chosen.has(id) ? 'checked' : ''}></label>`}</div>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
       a.status === '已删除'
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true&v=${esc(a.hash)}"></a>
-    <div class="bar">${label === '待验收' ? btn('保留', '保留', id) : ''}${btn('删除', '删除', id)}${btn('folder', '目录', id)}
+    <div class="bar">${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('comic', '漫画编辑', id)}${(j.workflow||p.config?.name)==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
     ${usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
@@ -1796,12 +1794,7 @@ function render() {
   if (selected === 2)
     $('main').innerHTML =
       head +
-      select(
-        'status',
-        ['全部', '待验收', '保留'].map((s) => [s, s]),
-      ) +
       btn('compare', '对比') +
-      btn('保留', '保留所选') +
       btn('删除', '删除所选') +
       btn('photo', '抖音图文', '', 'primary') +
       btn('new', '发布草稿', 'release') +
@@ -2000,18 +1993,13 @@ function review(plans) {
   )
 }
 
-// 根据搜索词、卡片分类或图片状态过滤。
+// 根据搜索词或卡片分类过滤。
 function narrow() {
   const q = $('search')?.value.toLowerCase() || ''
   $('main').querySelectorAll(selected===0 ? '.lora-groups [data-text]' : '[data-text]').forEach((el) => {
     el.hidden =
       !el.dataset.text.includes(q) ||
-      !!($('category')?.value && $('category').value !== el.dataset.group) ||
-      !!(
-        $('status') &&
-        $('status').value !== '全部' &&
-        el.dataset.status !== $('status').value
-      )
+      !!($('category')?.value && $('category').value !== el.dataset.group)
   })
   document.querySelectorAll('[data-lora-section]').forEach(section => {
     const matches = !$('category')?.value || $('category').value===section.dataset.loraSection
@@ -2152,13 +2140,13 @@ async function action(op, key) {
   }
   if (op === 'image2') {
     const a = state.art.find((x) => x.id === key)
-    if (!['保留', '成片'].includes(a.status)) throw Error('请先保留该图片')
+    if (!a || a.status === '已删除') throw Error('该作品不存在或已删除')
     const instruction = await HueDialog.prompt(
       '输入编辑要求。复制指令后，在 Codex 中明确授权本次 Image2 编辑。', {title:'Image2 编辑要求',confirmLabel:'复制指令'},
     )
     if (!instruction) return
     const message =
-      '使用 hueloom Skill，仅对已保留作品 ' +
+      '使用 hueloom Skill，仅对指定作品 ' +
       key +
       ' 进行 Image2 编辑并另存新版本。编辑要求为 ' +
       instruction
@@ -2368,14 +2356,9 @@ async function action(op, key) {
           .join('') +
         '</div>',
     )
-  if (['保留', '删除', 'feedback'].includes(op)) {
+  if (['删除', 'feedback'].includes(op)) {
     let ids = key ? [key] : [...chosen]
     if (!ids.length) throw Error('请先选图')
-    // Only pending artwork needs acceptance; retained/final items remain selectable for comparison.
-    if (op === '保留') {
-      ids = ids.filter((id) => state.art.some((a) => a.id === id && a.status === '待验收'))
-      if (!ids.length) return note('所选作品已保留')
-    }
     if (
       op === '删除' &&
       !await HueDialog.confirm(

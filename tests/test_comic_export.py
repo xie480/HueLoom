@@ -69,7 +69,7 @@ class ComicExportTest(unittest.TestCase):
             rows = {r["id"]: r for r in json.loads(self.manifest.read_text("utf8"))["files"]}
             self.assertEqual(rows[ext]["info"]["note"], "备注")
             self.assertEqual(rows[ext]["status"], "保留")
-            self.assertEqual(rows[copy["id"]]["status"], "待验收")
+            self.assertEqual(rows[copy["id"]]["status"], "保留")
             for key in (ext, copy["id"]):
                 path = Path(rows[key]["path"])
                 self.assertEqual(path.parent, self.path.parent)

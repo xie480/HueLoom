@@ -362,7 +362,7 @@ def check():
                     c.execute("insert into art values(?,?,?,?,?,?,?,?)",("browser-test-art",job_id,str(Path(work)/"browser-test-art.png"),"待验收",123,"{}","synthetic",studio.now()))
                 server.STEPS.pop(remote,None)
                 expect(page.locator("#workspaceArt a[data-image-preview]")).to_be_visible(timeout=10000)
-                expect(page.locator("#workspaceArt [data-op=保留]")).to_be_visible()
+                expect(page.locator("#workspaceArt [data-op=保留]")).to_have_count(0)
                 expect(page.locator("#workspaceArt [data-op=成片]")).to_have_count(0)
                 # A historical raw prompt retains @ tags; only the clipboard is filtered.
                 raw_positive = r"@artist, 1girl, (@weighted \(name\):0.3), (blue hair:1.2), @other, detail eyes, text@example.com, (red, blue:1.1)"
@@ -376,21 +376,22 @@ def check():
                 with studio.db() as c:
                     c.execute("update jobs set plan=? where id=?", (studio.encode(original),job_id))
 
-                # Pending work has a keep action; both retained status variants do not.
+                # Historical pending/retained/final works all have the same gallery actions.
                 with studio.db() as c:
                     for ident,status in (("browser-retained","\u4fdd\u7559"),("browser-final","\u6210\u7247")):
                         c.execute("insert into art values(?,?,?,?,?,?,?,?)",(ident,job_id,str(Path(work)/(ident+".png")),status,123,"{}","synthetic",studio.now()))
                 # Fixture inserts do not emit a workbench event; sync the test page explicitly.
                 page.evaluate("() => sync(true)")
                 expect(page.locator("#workspaceArt .art-card")).to_have_count(3,timeout=10000)
-                expect(page.locator("#workspaceArt [data-op=\u4fdd\u7559]")).to_have_count(1)
+                expect(page.locator("#workspaceArt [data-op=\u4fdd\u7559]")).to_have_count(0)
                 expect(page.locator("#workspaceArt [data-art]")).to_have_count(0)
                 page.locator("nav button").nth(2).click()
-                pending=page.locator('.art-card[data-status="\u5f85\u9a8c\u6536"]')
-                retained=page.locator('.art-card[data-status="\u4fdd\u7559"]')
-                expect(pending.locator("[data-op=\u4fdd\u7559]")).to_have_count(1)
-                expect(retained).to_have_count(2)
-                expect(retained.locator("[data-op=\u4fdd\u7559]")).to_have_count(0)
+                pending=page.locator('.art-card:has([data-art="browser-test-art"])')
+                retained=page.locator('.art-card:has([data-art="browser-retained"]), .art-card:has([data-art="browser-final"])')
+                expect(page.locator('#artGrid .art-card')).to_have_count(3)
+                expect(page.locator('[data-op=\u4fdd\u7559]')).to_have_count(0)
+                expect(page.locator('#status')).to_have_count(0)
+                expect(pending.locator("[data-op=\u5220\u9664]")).to_have_count(1)
                 expect(retained.locator("[data-op=\u5220\u9664]")).to_have_count(2)
                 box=pending.locator(".art-card-header input[data-art]")
                 expect(box).to_be_visible()
@@ -408,6 +409,10 @@ def check():
                 expect(page.locator("#modal .pair a[data-image-preview]")).to_have_count(2)
                 page.keyboard.press("Escape")
                 expect(page.locator("#modal")).to_be_hidden()
+                # Previously pending art can go directly into a local photo draft.
+                page.click('[data-op="photo"]')
+                expect(page.locator('#dy-strip button')).to_have_count(2)
+                page.locator("nav button").nth(2).click()
                 box.uncheck()
                 second.uncheck()
                 with studio.db() as c:

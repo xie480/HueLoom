@@ -677,7 +677,7 @@ class StudioTests(unittest.TestCase):
             self.assertEqual(c.execute("select count(*) from art where job=?",(key,)).fetchone()[0],0)
 
     def test_release(self):
-        """素材交接必须保留，二次交接冲突，禁止清理引用。"""
+        """所有未删除素材可交接，二次交接冲突，禁止清理引用。"""
         with studio.db() as c:
             row = self.fixture(c)
             data = dict(
@@ -689,9 +689,7 @@ class StudioTests(unittest.TestCase):
                 account="test",
                 images=[row["id"]],
             )
-            with self.assertRaises(ValueError):
-                studio.save(c, "release", data)
-            studio.decide(c, row["id"], "保留")
+            c.execute("update art set status=? where id=?", ("待验收", row["id"]))
             version = studio.save(c, "release", data)
             self.assertEqual(delivery.handoff(c, *version)["files"], [row["path"]])
             with self.assertRaises(ValueError):
@@ -720,21 +718,19 @@ class StudioTests(unittest.TestCase):
                 server.sync_cloud(c, payload)
 
     def test_edited_version(self):
-        """测试图只在保留后允许另存，原图不被替换。"""
+        """历史待验收作品也可另存，原图不被替换。"""
         with studio.db() as c:
             row = self.fixture(c)
             folder = self.root / "edits"
             folder.mkdir()
             edited = folder / "edited.png"
             Image.new("RGB", (16, 16), "red").save(edited)
-            with self.assertRaises(ValueError):
-                delivery.edited(c, row["id"], edited, "编辑")
-            studio.decide(c, row["id"], "保留")
+            c.execute("update art set status=? where id=?", ("待验收", row["id"]))
             child = delivery.edited(c, row["id"], edited, "编辑")
             saved, dest = delivery.asset(c, child)
             self.assertTrue(dest.exists())
             self.assertTrue(Path(row["path"]).exists())
-            self.assertEqual(saved["status"], "待验收")
+            self.assertEqual(saved["status"], "保留")
 
     def test_http_plan(self):
         """走 HTTP 冻结原图配置，不进入执行队列。"""

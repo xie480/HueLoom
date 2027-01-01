@@ -84,7 +84,7 @@ def save_frame(ident, expected, mode, confirmed, raw):
             else:
                 info = dict(parent=ident, instruction="漫画编辑", sourceHash=expected)
                 c.execute(
-                    "insert into art values(?,?,?,'待验收',?,?,?,?)",
+                    "insert into art values(?,?,?,'保留',?,?,?,?)",
                     (key, row["job"], str(dest), staged.stat().st_size,
                      studio.encode(info), digest, stamp),
                 )

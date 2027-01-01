@@ -130,9 +130,9 @@ Open an artwork copy from results or the gallery. Alternatively, import multiple
 
 - Search, drag, and favorite assets; preview fonts, weight, and effects with the current dialogue. Adjust bubble tails, size, and rotation; use layers, multiselect, and undo/redo.
 - The Script tool assigns lines to panels or targets explicit panels, for example `1 | 云朵 | 下雨啦！`. Assignment appends layers.
-- Download, save as, or confirm overwrite for one image. Gallery panels may be saved in the original folder as new images pending review. Batch PNG export writes ordered panels into a new folder under the chosen destination.
+- Download, save as, or confirm overwrite for one image. Gallery panels may be saved in the original folder as new images kept by default. Batch PNG export writes ordered panels into a new folder under the chosen destination.
 - Project copies autosave in IndexedDB for the current browser and site, allowing editing to resume. Clearing site data loses projects; deleting gallery entries does not clear saved editor copies.
-- Initiate Image2 edits on explicitly selected retained works through the Codex Skill. The result is registered as a new version without overwriting the original.
+- Initiate Image2 edits on explicitly selected existing works through the Codex Skill. The result is registered as a new version without overwriting the original.
 
 **Comic editor**
 

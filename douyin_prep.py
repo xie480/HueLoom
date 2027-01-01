@@ -77,13 +77,13 @@ def caption(data):
 
 
 def sources(c, data):
-    """核对保留状态和数据库版本，返回有序路径，拒绝重复素材。"""
+    """核对未删除状态和数据库版本，返回有序路径，拒绝重复素材。"""
     ids = data["images"]
     if len(set(ids)) != len(ids) or set(ids) != set(data["hashes"]) or data["cover"] not in ids:
         raise ValueError("图片重复、版本不完整或封面未选")
     paths = []
     for ident in ids:
-        row, path = delivery.asset(c, ident, True)
+        row, path = delivery.asset(c, ident)
         if row["hash"] != data["hashes"][ident]:
             raise ValueError("素材版本已变化，请从图库重新选择")
         paths.append(path)
