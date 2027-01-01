@@ -77,18 +77,20 @@ def test():
                     }});""")
                     page.goto(loom.BASE)
                     expect(page.locator('#main')).to_contain_text("尚未加载兼容工作流")
-                    navigation=[("0","01","生图工作台"),("2","02","作品图库"),("3","03","组合管理"),("1","04","题材管理"),("4","05","探索与任务")]
+                    navigation=[("0","生图工作台"),("2","作品图库"),("3","组合管理"),("1","题材管理"),("4","探索与任务")]
                     buttons=page.locator('#nav button[data-op="page"]')
                     expect(buttons).to_have_count(5)
-                    for index,(key,number,title) in enumerate(navigation):
+                    for index,(key,title) in enumerate(navigation):
                         button=buttons.nth(index)
                         expect(button).to_have_attribute("data-key",key)
-                        expect(button.locator('small')).to_have_text(number)
+                        expect(button.locator('svg')).to_be_visible()
+                        expect(button).to_have_accessible_name(title)
                         expect(button).to_contain_text(title)
                         button.click()
                         expect(page.locator('#main h1')).to_have_text(title)
                         expect(page.locator('#nav button.active')).to_have_attribute("data-key",key)
-                    expect(page.locator('#nav [data-op="comic"] small')).to_have_text("06")
+                    expect(page.locator('#nav [data-op="comic"]')).to_have_accessible_name("漫画编辑")
+                    expect(page.locator('#nav button').last).to_have_attribute("data-op","comic")
                     page.locator('[data-op="page"][data-key="4"]').click()
                     expect(page.locator('#candidateInbox')).to_be_visible()
                     page.locator('[data-op="explore"]').click()

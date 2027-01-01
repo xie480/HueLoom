@@ -417,7 +417,7 @@ dialog::backdrop {
   left: 50%;
   transform: translateX(-50%);
   padding: 14px 22px;
-  background: #29251e;
+  background: #202539;
   color: white;
   border-radius: 9px;
   z-index: 5;
@@ -897,7 +897,7 @@ a[data-image-preview] { cursor: zoom-in; }
 #hue-dialog-input { margin-top: 6px; min-height: 40px; color: var(--ink); }
 .hue-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
 #hue-dialog .hue-dialog-actions button { min-width: 90px; padding: 9px 16px; min-height: 40px; }
-#hue-dialog[data-tone="danger"] #hue-dialog-confirm { background: var(--accent); border-color: var(--accent); }
+#hue-dialog[data-tone="danger"] #hue-dialog-confirm { background: #af3038; border-color: #af3038; }
 #hue-dialog[data-tone="danger"] #hue-dialog-confirm:hover { background: #902526; }
 @media (max-width: 480px) {
   .hue-dialog-form { padding: 20px; }
@@ -976,12 +976,12 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 
 /* Keep the actual batch field and existing single generation action in a
    viewport dock. The surrounding panel keeps enough scrollable clearance. */
-#main:has(.generation-dock) { padding-bottom: 164px; }
-.split aside:has(.generation-dock) { padding-bottom: 164px; }
+
+
 .generation-dock {
   position: fixed;
   z-index: 12;
-  right: 24px;
+  right: 2vw;
   bottom: max(16px, env(safe-area-inset-bottom));
   width: clamp(260px, 23vw, 350px);
   max-width: calc(100vw - 32px);
@@ -1007,9 +1007,7 @@ button.dialog-close:disabled { opacity: .5; cursor: wait; }
 .snapshot-row details { margin-top:6px; }
 .snapshot-row small { display:block; margin:3px 0; }
 
-@media (max-width: 1050px) {
-  .generation-dock { right: 16px; }
-}
+
 @media (max-width: 730px) {
   .dialog-heading { padding: 15px 16px 10px; }
   .dialog-scroll-body { padding: 0 16px 18px; }
@@ -1096,4 +1094,86 @@ dialog::backdrop { background: #14192d70; }
   nav button { padding-inline: 2px; font-size: 12px; }
   nav svg { width: 15px; }
   #meter { font-size: 12px; }
+}
+
+/* 参数面板独立滚动，底部保留生成栏及安全间距。 */
+:root { --dock-height: 144px; }
+#main:has(.generation-dock) { padding-bottom: calc(var(--dock-height) + 42px); }
+main aside:has(.generation-dock) {
+  max-height: max(120px, calc(var(--available-height, 60dvh) - 10px));
+  top: 10px;
+  overscroll-behavior: contain;
+}
+main .split:has(.generation-dock) { gap: 18px; }
+.generation-dock { padding: 10px 12px; border-radius: 9px; box-shadow: 0 5px 18px #18234012; }
+.generation-dock .bar { flex-wrap: wrap; gap: 4px; }
+.generation-dock .bar button { padding-inline: 7px; }
+.generation-dock [data-op="generate"] { min-width: 78px; }
+.generation-dock small { color: var(--muted); }
+#loraHeading, .snapshot-queue { scroll-margin: 16px; }
+.card:has(.card-main .switch input:checked) { border-color: #9999e5; }
+.card-title b { flex: 1 1 100%; }
+.card-title { justify-content: flex-start; gap: 2px; }
+textarea.hero { min-height: 108px; height: 14vh; padding: 14px; line-height: 1.7; }
+.workbench-results { padding: 14px 16px; }
+.workbench-results .batch-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  background: transparent;
+  border: 0;
+  padding: 0;
+}
+.batch-summary .batch-status { margin: 0; }
+.batch-status span, article[data-state] { background: #f5f6fb; border: 0; }
+article[data-state] { border-left: 3px solid var(--line); }
+article[data-state="运行"], .batch-status [data-state="运行"] { border-color: var(--accent); background: #f0efff; }
+article[data-state="完成"], .batch-status [data-state="完成"] { border-color: #26816a; background: #edf8f4; }
+article[data-state="失败"], .batch-status [data-state="失败"] { border-color: #b33943; background: #fff0ed; }
+article[data-state="失败"] b, #toast[data-failed="true"] { color: #a32735; }
+#toast[data-failed="true"] { background: #fff0ed; border: 1px solid currentColor; }
+#toast { pointer-events: none; max-width: 90vw; }
+.art-card small.used-loras { padding: 0; border: 0; margin-top: 6px; }
+article .bar [data-op="apply"], article .bar [data-op="enter"] { color: var(--accent); font-weight: 600; }
+button[aria-busy="true"] { cursor: progress; position: relative; }
+button[aria-busy="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 10% 2px;
+  height: 2px;
+  background: currentColor;
+  animation: submitting .8s ease-in-out infinite alternate;
+}
+@keyframes submitting { from { transform: scaleX(.25); } to { transform: scaleX(1); } }
+@media (prefers-reduced-motion: reduce) {
+  button[aria-busy="true"]::after { animation: none; }
+}
+@media (max-width: 730px), (max-height: 470px) {
+  main aside:has(.generation-dock) { max-height: none; position: static; overflow: visible; }
+  html:has(.generation-dock) { scroll-padding-bottom: calc(var(--dock-height) + 24px); }
+  body:has(.generation-dock) #toast { bottom: calc(var(--dock-height) + 16px); width: max-content; }
+  .jump { display: inline-block; }
+}
+
+#main > .bar [data-op="jumpLora"],
+#main > .bar [data-op="results"],
+#main > .bar [data-op="snapshots"],
+#main > .bar [data-op="params"] {
+  background: transparent;
+  border-color: transparent;
+  color: var(--accent);
+  padding-inline: 5px;
+}
+#main > .bar button[data-op]:hover:not(.primary) { background: #eaeaff; }
+#main > .bar [data-op="pickCombo"] { font-weight: 600; }
+#main > .grid:not(#artGrid) { grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); }
+#main > .grid:not(#artGrid) article { display: flex; flex-direction: column; }
+#main > .grid:not(#artGrid) article > .bar:last-child { margin-top: auto; padding-top: 8px; }
+#main > .grid article > p:empty { display: none; }
+@media (max-width: 730px) {
+  #main > .bar:first-child:has(#workflow) h1 { width: 100%; }
+  #main > .bar:first-child:has(#workflow) { gap: 4px; }
+  #main > .bar:first-child:has(#workflow) .selectbox { flex: 1 1 35%; }
+  .generation-dock .bar button { font-size: 13px; }
 }

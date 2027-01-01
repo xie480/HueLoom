@@ -263,8 +263,9 @@ async function api(op, data = {}) {
 }
 
 // 将错误和结果送到当前可见层。
-function note(message) {
+function note(message, failed = false) {
   if ($('modal').open) return HueDialog.alert(message)
+  $('toast').dataset.failed = String(failed)
   $('toast').textContent = message
   $('toast').hidden = false
   clearTimeout(timer)
@@ -478,6 +479,7 @@ async function refreshComfy() {
   finally {comfyChecking=false}
 }
 // 刷新本机索引，不覆盖编辑中的配置。
+let previousJobs
 async function sync(light = false) {
   state = { ...state, ...(await api(light ? 'progress' : 'state')) }
   const size = state.art
@@ -485,7 +487,13 @@ async function sync(light = false) {
     .reduce((s, a) => s + a.size, 0)
   $('meter').textContent =
     `待验收 ${state.art.filter((a) => a.status === '待验收').length} 张　·　${(size / 1048576).toFixed(2)} MB　·　队列 ${state.jobs.filter((j) => ['运行', '排队'].includes(j.state)).length}`
-  if (light && $('jobs')) $('jobs').innerHTML = jobs()
+  if (light && $('jobs')) {
+    const markup = jobs()
+    if (markup !== previousJobs) {
+      $('jobs').innerHTML = markup
+      previousJobs = markup
+    }
+  }
   if (light) {refreshWorkbenchResults(); refreshSnapshotQueue(); if(selected===4) refreshCandidates()}
 }
 
@@ -1013,18 +1021,18 @@ function desk() {
   const active = spec.presets.find(p => p.model === values[spec.profile.model])
   const presetGallery = anima ? references(active?.refs, 'anima_checkpoint_examples', '模型参考图') : '<small class="empty-ref">当前 Krea 2 工作流没有模型预设参考图</small>'
   const loaded = loadedCombo ? `<div class="loaded-combo"><span>已载入 <b>${esc(loadedCombo.data.name)}</b> · v${loadedCombo.rev}</span>${btn('edit','重命名已载入组合',ref(loadedCombo),'quiet')}</div>` : ''
-  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数 ↓', '', 'jump')}${btn('results','当前批次 ↓')}${select(
+  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数', '', 'jump')}${btn('jumpLora','LoRA')}${btn('results','当前批次')}${btn('snapshots','批次快照')}${select(
     'workflow',
     [
       ['Anima', 'Anima · V2'],
       ['Krea2', 'Krea 2 · FP8'],
     ],
     spec.name,
-  )}${btn('pickCombo','选择载入组合','', 'primary')}${btn('new','保存完整组合','full')}</div>${loaded}
+  )}${btn('pickCombo','载入组合')}${btn('new','保存完整组合','full')}</div>${loaded}
   ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
   ${workbenchResults()}
-  <div class="bar"><h2>LoRA 卡片</h2>${btn('refreshLoras','刷新 LoRA 列表','','quiet')}${btn('new', '命名并保存已选 LoRA', 'lora')}</div>
+  <div class="bar" id="loraHeading"><h2>LoRA</h2>${btn('refreshLoras','刷新 LoRA 列表','','quiet')}${btn('new', '保存已选 LoRA', 'lora')}</div>
   <div class="bar"><input id="search" placeholder="搜索 LoRA">${select('category', [['', '全部分类'], ...(cardGroups()).map((x) => [x, x])])}${btn('off', '全部关闭')}</div>
   <div class="lora-groups" data-workflow="${esc(spec.name)}">${cards()}</div></section>
   <aside><h2>生成参数</h2><label>模型预设${preset}</label>${presetGallery}
@@ -1142,7 +1150,7 @@ function loraSearch(workflow,members) {
 }
 function usedLoras(workflow,members,label) {
   if(!Array.isArray(members)) return `<section class="used-loras"><strong>${esc(label)}</strong><small>旧记录未保存 LoRA 信息</small></section>`
-  if(!members.length)return `<section class="used-loras"><strong>${esc(label)} · 0</strong><small>未使用 LoRA</small></section>`
+  if(!members.length)return `<small class="used-loras">未使用 LoRA</small>`
   return `<section class="used-loras" aria-label="${esc(label)}"><strong>${esc(label)} · ${members.length}</strong><ul>${members.map(m=>`<li><span title="${esc(loraDisplayName(workflow,m))}">${esc(loraDisplayName(workflow,m))}${!m.id?' <small class="lora-name-fallback">文件名回退</small>':''}</span><code title="${esc(m.file)}">${esc(m.file)}</code></li>`).join('')}</ul></section>`
 }
 function comboLoras(r) {
@@ -1276,7 +1284,7 @@ function jobs(entries = state.jobs) {
       .map(
         (
           j,
-        ) => `<article><small>${j.stamp} · ${j.id.slice(0, 8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
+        ) => `<article data-state="${esc(j.state)}"><small>${j.stamp} · ${j.id.slice(0, 8)}</small><b>${esc(j.plan.title)}　${j.state}</b>
     <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p>${jobProgress(j)}<div class="bar">${btn('trace', '详情', j.id)}
     ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
     ${['暂停', '排队', '待确认', '运行', '提交中'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
@@ -1317,7 +1325,7 @@ function generationButtonLabel() {
 }
 function snapshotQueueContent() {
   const queue=queuedSnapshots()
-  if (!queue.length) return '<p class="sub">还没有待生成快照。调整好 LoRA、提示词与参数后，点击「加入批次」；未加入的配置不参与批次队列。</p>'
+  if (!queue.length) return '<p class="sub">还没有快照。生成队列只使用已加入的配置。</p>'
   return '<p class="sub">'+queue.length+' 组 · '+queueTotal()+' 项（最多 100 项），按加入顺序串行生成。</p>'+
     queue.map((item,index)=>{
       const loras=item.loras.map(l=>esc(l.file)+' · '+esc(l.strength)).join('<br>') || '无启用 LoRA'
@@ -1330,7 +1338,7 @@ function snapshotQueueContent() {
 }
 function snapshotQueuePanel() {
   previousQueue=JSON.stringify(queuedSnapshots())
-  return '<section class="snapshot-queue"><h3>批次任务 · 待生成快照</h3><div id="snapshotQueueContent">'+snapshotQueueContent()+'</div></section>'
+  return '<section class="snapshot-queue"><h3>待生成快照</h3><div id="snapshotQueueContent">'+snapshotQueueContent()+'</div></section>'
 }
 function refreshSnapshotQueue() {
   const panel=$('snapshotQueueContent')
@@ -1367,11 +1375,11 @@ function batchCancelButton() {
 }
 function currentBatchProgress() {
   const list = currentBatchJobs()
-  if (!list.length) return '<p class="sub">确认生成后，当前批次的执行进度会显示在这里。</p>'
+  if (!list.length) return '<p class="sub">暂无生成任务</p>'
   const counts = ['完成','运行','提交中','排队','暂停','取消中','失败','取消'].map(name=>[name,list.filter(j=>j.state===name).length])
   const snapshots = new Set(list.map(j=>j.plan.queue_snapshot).filter(Boolean))
   const title = snapshots.size ? '批次队列 · '+snapshots.size+' 组' : list[0].plan.title
-  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span>${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
+  return `<div class="batch-summary"><b>${esc(title)}</b><small>${list.length} 项任务</small><div class="batch-status">${counts.filter(([,count])=>count>0).map(([name,count])=>`<span data-state="${esc(name)}">${esc(name)} ${count}</span>`).join('')}</div></div><div class="grid batch-jobs">${jobs(list)}</div>`
 }
 function currentBatchArt() {
   const list = currentBatchJobs()
@@ -1642,7 +1650,24 @@ async function importCandidateFile(file){
 }
 
 // 按页面组织操作，保留工作台内存状态。
+// 仅计算右栏与生成栏之间的可用高度，避免标题换行或滚动后操作被挡住。
+function fitInspector(dock) {
+  const inspector = dock.closest('aside')
+  const available = dock.getBoundingClientRect().top - inspector.getBoundingClientRect().top
+  inspector.style.setProperty('--available-height', Math.floor(available) + 'px')
+}
+
+// 用生成栏实际高度为参数和键盘焦点留出空间，批次数量换行后同步更新。
+const dockSize = new ResizeObserver(([entry]) => {
+  fitInspector(entry.target)
+  document.documentElement.style.setProperty('--dock-height', entry.borderBoxSize[0].blockSize + 'px')
+})
+
 function render() {
+  const inspector = document.querySelector('main aside')
+  const sameWorkflow = selected === 0 && spec && document.querySelector('.lora-groups')?.dataset.workflow === spec.name
+  const inspectorTop = sameWorkflow ? inspector.scrollTop : 0
+  dockSize.disconnect()
   // No typing cursor is affected: render replaces the workbench controls.
   if (spec && values && fields) {
     values = normalizedValues(values)
@@ -1654,7 +1679,7 @@ function render() {
   $('nav').innerHTML = [...navigationOrder, pages.length].map(index => {
     const comic = index === pages.length
     const active = index === selected
-    return `<button data-op="${comic ? 'comic' : 'page'}" data-key="${index}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${navigationPaths[index]}"/></svg>${comic ? '漫画编辑' : pages[index]}</button>`
+    return `<button data-op="${comic ? 'comic' : 'page'}" data-key="${comic ? '' : index}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${navigationPaths[index]}"/></svg>${comic ? '漫画编辑' : pages[index]}</button>`
   }).join('')
   const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
   const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
@@ -1689,6 +1714,7 @@ function render() {
       '</div><div class="grid">' +
       library(['full', 'lora']) +
       '</div>'
+  if (selected === 4) previousJobs = jobs()
   if (selected === 4)
     $('main').innerHTML =
       head +
@@ -1697,10 +1723,16 @@ function render() {
       btn('explore', '手动探索指令') +
       '</div>' + candidateWorkspace() +
       '<div class="split"><section><h2>执行队列与历史</h2><div id="jobs">' +
-      jobs() +
+      previousJobs +
       '</div></section><section><h2>手动探索提案</h2>' +
       library(['proposal']) +
       '</section></div>'
+  const dock = document.querySelector('.generation-dock')
+  if (dock) {
+    fitInspector(dock)
+    dockSize.observe(dock)
+    document.querySelector('main aside').scrollTop = inspectorTop
+  }
   if(selected===4) refreshCandidates(true)
 }
 
@@ -1836,20 +1868,22 @@ async function persist() {
   $('modal').close()
   await sync()
   render()
+  note('已保存 · ' + data.name)
 }
 
-// 显示冻结计划，关闭对话框不会提交。
+// 跟踪已提交的任务 ID，保留正在编辑的工作台。
 async function showSubmittedBatch(ids) {
-  const keepScroll = window.scrollY
   watchedJobs = [...ids]
   setResultsCollapsed(false)
   sessionStorage.setItem(workbenchWatchKey, watchedJobs.join(','))
   if ($('modal').open) $('modal').close()
-  selected = 0
   await sync()
-  render()
-  // 生成成功不再自动跳到结果区，保留当前编辑位置。
-  window.scrollTo({top:keepScroll,behavior:'instant'})
+  // 提交期间用户仍可能编辑、切页，仅更新仍在显示的批次，保留光标与输入法状态。
+  if (selected !== 0 || !$('workspaceProgress')) return
+  const scroll = window.scrollY
+  refreshWorkbenchResults()
+  refreshSnapshotQueue()
+  window.scrollTo({top: scroll, behavior: 'instant'})
 }
 function review(plans) {
   pending = plans.map((p) => p.id)
@@ -2014,6 +2048,15 @@ async function action(op, key) {
     await navigator.clipboard.writeText(message)
     return note('已复制编辑请求，粘贴到 Codex 后确认')
   }
+  if (op === 'jumpLora') {
+    $('loraHeading').scrollIntoView({block: 'start'})
+    return $('search').focus({preventScroll: true})
+  }
+  if (op === 'snapshots') {
+    const queue = document.querySelector('.snapshot-queue')
+    queue.scrollIntoView({block: 'start'})
+    return
+  }
   if (op === 'params') return document.querySelector('aside').scrollIntoView()
   if (op === 'toggleResults') return setResultsCollapsed(!resultsCollapsed)
   if (op === 'results') {
@@ -2160,6 +2203,11 @@ async function action(op, key) {
   }
   if (op === 'confirm') {
     await api('task', { ids: pending, action: '确认生成' })
+    // 图库放大与历史任务确认仍按原流程返回工作台。
+    if (selected !== 0) {
+      selected = 0
+      render()
+    }
     return showSubmittedBatch(pending)
   }
   if (op === 'cancelBatch') {
@@ -2405,11 +2453,13 @@ async function onClick(event) {
   const button = event.target.closest('button[data-op]')
   if (!button) return
   button.disabled = true
+  button.setAttribute('aria-busy', 'true')
   try {
     await action(button.dataset.op, button.dataset.key)
   } catch (error) {
-    note(error.message)
+    note(error.message, true)
   } finally {
+    button.removeAttribute('aria-busy')
     button.disabled = false
   }
 }
@@ -2608,6 +2658,7 @@ function installPageJump() {
     // mobile layouts and the optional cancel control.
     const dock=document.querySelector('.generation-dock')
     if(dock){
+      fitInspector(dock)
       const rect=dock.getBoundingClientRect()
       if(innerWidth<=730){
         group.style.right='12px'
