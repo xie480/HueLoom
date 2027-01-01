@@ -168,6 +168,10 @@ def test():
                     primary.locator('[data-op=offGroup]').click()
                     expect(first).not_to_be_checked()
                     expect(second).to_be_checked()
+                    # 关闭仅影响当前组，计数和按钮同时更新。
+                    expect(primary.locator('.group-summary small')).to_have_attribute('data-active', 'false')
+                    expect(primary.locator('[data-op=offGroup]')).to_be_disabled()
+                    expect(auxiliary.locator('.group-summary small')).to_have_attribute('data-active', 'true')
                     page.locator('[data-param="2151:1/value"]').set_checked(True)
                     test_positive=page.locator('[data-param="2151:2/value"]')
                     assert paste_text(test_positive,"<lora:renh-000030:1.0>, first snapshot positive, @artist")

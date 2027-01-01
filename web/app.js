@@ -935,12 +935,28 @@ function visibleCards() {
   return spec.cards.filter(c => spec.name !== 'Anima' || !c.refine)
     .sort((a,b)=>rank(a)-rank(b)||(display.get(a.id) ?? Infinity)-(display.get(b.id) ?? Infinity)||a.id.localeCompare(b.id,'en',{numeric:true}))
 }
+// 返回组内启用数与总数，空组单独说明，避免把未添加误读为全部关闭。
+function groupCount(enabled, total) {
+  return total ? `已启用 ${enabled} / ${total}` : '未添加'
+}
+
 function cards() {
   const groups = cardGroups()
   return groups.map(group => {
     const list = visibleCards().filter(c => category(c) === group)
     const enabled = list.filter(c => values[keys(c)[0]]).length
-    return `<section class="lora-section" data-lora-section="${esc(group)}"><header class="group-heading"><h3>${esc(group)}</h3><small>${enabled} / ${list.length} 启用</small>${btn('offGroup','关闭全部'+group,group,'quiet')}${btn('addAnimaCard','＋ 新增',group,'quiet')}</header><div class="grid">${list.map(c => {
+    return `<section class="lora-section" data-lora-section="${esc(group)}" aria-label="${esc(group)}">
+      <div class="group-heading">
+        <div class="group-summary">
+          <h3>${esc(group)}</h3>
+          <small aria-live="polite" data-active="${enabled > 0}">${groupCount(enabled, list.length)}</small>
+        </div>
+        <div class="group-actions">
+          ${list.length ? `<button data-op="offGroup" data-key="${esc(group)}" aria-label="关闭全部${esc(group)}" ${enabled ? '' : 'disabled'}>关闭本组</button>` : ''}
+          <button data-op="addAnimaCard" data-key="${esc(group)}" aria-label="新增${esc(group)}">＋ 新增</button>
+        </div>
+      </div>
+      <div class="grid">${list.map(c => {
       const [on,file,w,t] = keys(c)
       const name = cardName(c)
       const text = String(values[file] || '')
@@ -2414,7 +2430,10 @@ function onInput({ target: el, inputType, isComposing }) {
       const group = section.dataset.loraSection
       const cards = spec.cards.filter(c => category(c) === group)
       const enabled = cards.filter(c => values[keys(c)[0]]).length
-      section.querySelector('.group-heading small').textContent = enabled + ' / ' + cards.length + ' 启用'
+      const count = section.querySelector('.group-summary small')
+      count.textContent = groupCount(enabled, cards.length)
+      count.dataset.active = String(enabled > 0)
+      section.querySelector('[data-op="offGroup"]').disabled = !enabled
     }
   }
   if (d.param === '2189/switch' && !el.checked) overwriteUpscale = false
