@@ -14,6 +14,7 @@
       <label id="hue-dialog-input-row" hidden>输入内容
         <input id="hue-dialog-input" type="text" autocomplete="off">
       </label>
+      <p id="hue-dialog-input-error" role="alert" hidden></p>
       <div class="hue-dialog-actions">
         <button type="button" id="hue-dialog-cancel">取消</button>
         <button type="button" id="hue-dialog-alternative" hidden>保留</button>
@@ -25,6 +26,7 @@
   const message = dialog.querySelector('#hue-dialog-message')
   const input = dialog.querySelector('#hue-dialog-input')
   const inputRow = dialog.querySelector('#hue-dialog-input-row')
+  const inputError = dialog.querySelector('#hue-dialog-input-error')
   const cancel = dialog.querySelector('#hue-dialog-cancel')
   const confirm = dialog.querySelector('#hue-dialog-confirm')
   const alternative = dialog.querySelector('#hue-dialog-alternative')
@@ -45,6 +47,10 @@
     icon.textContent = options.danger ? '!' : kind === 'prompt' ? '✎' : kind === 'alert' ? 'i' : '?'
     inputRow.hidden = kind !== 'prompt'
     input.value = String(options.value ?? '')
+    input.placeholder = options.placeholder || ''
+    input.readOnly = false
+    confirm.disabled = cancel.disabled = false
+    clearInputError()
     cancel.hidden = kind === 'alert'
     alternative.hidden = kind !== 'choose'
     alternative.textContent = options.alternativeLabel || '保留'
@@ -82,15 +88,44 @@
     })
   }
 
-  dialog.querySelector('form').addEventListener('submit', event => {
+  function clearInputError() {
+    inputError.hidden = true
+    inputError.textContent = ''
+    input.removeAttribute('aria-invalid')
+    input.removeAttribute('aria-describedby')
+  }
+
+  input.addEventListener('input', clearInputError)
+  dialog.querySelector('form').addEventListener('submit', async event => {
     event.preventDefault()
+    if (!active || active.pending) return
+    const current = active
+    if (current.kind === 'prompt' && current.options.onSubmit) {
+      current.pending = true
+      input.readOnly = confirm.disabled = cancel.disabled = true
+      clearInputError()
+      try {
+        await current.options.onSubmit(input.value)
+      } catch (error) {
+        current.pending = false
+        input.readOnly = confirm.disabled = cancel.disabled = false
+        inputError.textContent = error.message || String(error)
+        inputError.hidden = false
+        input.setAttribute('aria-invalid', 'true')
+        input.setAttribute('aria-describedby', inputError.id)
+        input.focus()
+        return
+      }
+      current.pending = false
+      input.readOnly = confirm.disabled = cancel.disabled = false
+    }
     finish(true)
   })
-  cancel.addEventListener('click', () => finish(false))
+  cancel.addEventListener('click', () => { if (!active?.pending) finish(false) })
   alternative.addEventListener('click', () => finish('alternative'))
   dialog.addEventListener('cancel', event => {
     event.preventDefault()
-    finish(false)
+    if (!active?.pending) finish(false)
   })
 
   // 外部页面只使用这些异步方法，不直接操作对话框节点。

@@ -943,6 +943,8 @@ a[data-image-preview] { cursor: zoom-in; }
 }
 #hue-dialog-input-row { display: block; margin-top: 16px; color: var(--muted); }
 #hue-dialog-input { margin-top: 6px; min-height: 40px; color: var(--ink); }
+#hue-dialog-input-error { margin-top: 8px; color: #aa312c; font-size: 13px; }
+#hue-dialog-input[aria-invalid="true"] { border-color: #aa312c; }
 .hue-dialog-actions { display: flex; justify-content: flex-end; flex-wrap: wrap; gap: 10px; border-top: 1px solid var(--line); margin-top: 20px; padding-top: 16px; }
 #hue-dialog .hue-dialog-actions button { min-width: 90px; padding: 9px 16px; min-height: 40px; }
 #hue-dialog[data-tone="danger"] #hue-dialog-confirm { background: #af3038; border-color: #af3038; }

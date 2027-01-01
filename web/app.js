@@ -1293,7 +1293,7 @@ function comboCategoryLabel(id) {
 function manageComboCategories() {
   const rows = (state.combo_categories || []).map(item=>
     `<article class="bar"><b>${esc(item.name)}</b>${btn('renameComboCategory','重命名',item.id)}${btn('deleteComboCategory','删除',item.id)}</article>`).join('')
-  sheet('组合分类',`<div class="bar"><input id="newComboCategory" placeholder="分类名称" maxlength="60">${btn('addComboCategory','新增分类','','primary')}</div><div>${rows || '<p class="sub">暂无自定义分类</p>'}</div>`)
+  sheet('组合分类',`<div class="bar">${btn('addComboCategory','新增分类','','primary')}</div><div>${rows || '<p class="sub">暂无自定义分类</p>'}</div>`)
 }
 function filterComboPicker() {
   const query = $('combo-search')?.value.toLowerCase() || ''
@@ -2118,20 +2118,24 @@ async function action(op, key) {
   }
   if (op === 'manageComboCategories') return manageComboCategories()
   if (['addComboCategory','renameComboCategory','deleteComboCategory'].includes(op)) {
-    if (op==='addComboCategory') {
-      await api('combo-category',{action:'create',name:$('newComboCategory').value.trim()})
+    const creating=op==='addComboCategory'
+    const item=creating ? null : (state.combo_categories || []).find(x=>x.id===key)
+    if (!creating && !item) throw Error('分类已变化，请刷新')
+    if (creating || op==='renameComboCategory') {
+      const name=await HueDialog.prompt('输入分类名称（1 至 60 字）',{
+        title:creating?'新增分类':'重命名分类',value:item?.name || '',
+        placeholder:'分类名称',confirmLabel:creating?'创建':'保存',
+        onSubmit:async value=>{
+          const name=value.trim()
+          if (!name || [...name].length>60 || /[\x00-\x1f\x7f]/.test(value)) throw Error('请输入 1 至 60 字的分类名称')
+          await api('combo-category',creating?{action:'create',name}:{action:'rename',id:key,expected_name:item.name,name})
+        },
+      })
+      if (name===null) return
     } else {
-      const item=(state.combo_categories || []).find(x=>x.id===key)
-      if (!item) throw Error('分类已变化，请刷新')
-      if (op==='renameComboCategory') {
-        const name=await HueDialog.prompt('输入新的分类名称',{title:'重命名分类',value:item.name,confirmLabel:'保存'})
-        if (name===null) return
-        await api('combo-category',{action:'rename',id:key,expected_name:item.name,name})
-      } else {
-        if (!await HueDialog.confirm('删除「'+item.name+'」分类？其中的组合将变成未分类，不会删除组合。',{title:'删除分类',confirmLabel:'删除分类',danger:true})) return
-        await api('combo-category',{action:'delete',id:key,expected_name:item.name,confirmed:true})
-        if (comboCategoryFilter===key) comboCategoryFilter='all'
-      }
+      if (!await HueDialog.confirm('删除「'+item.name+'」分类？其中的组合将变成未分类，不会删除组合。',{title:'删除分类',confirmLabel:'删除分类',danger:true})) return
+      await api('combo-category',{action:'delete',id:key,expected_name:item.name,confirmed:true})
+      if (comboCategoryFilter===key) comboCategoryFilter='all'
     }
     await sync()
     render()
