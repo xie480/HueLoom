@@ -99,6 +99,67 @@ class StudioTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 comfy_connection.port_owners()
 
+    def test_generation_seed_modes_and_frozen_replay(self):
+        key = "890:1864/seed"
+        default = workflow.catalog("Anima")["values"][key]
+        self.config["seed_modes"] = {key: "default"}
+        self.values[key] = None  # mode, not a typed number, selects the native default
+        with patch.object(workflow, "randbelow", side_effect=AssertionError("default must not randomize")):
+            first = workflow.compile_plan(self.config, "seed-default")
+            self.assertEqual(first["summary"]["seeds"], [default])
+            self.assertEqual(first["graph"]["890:1864"]["inputs"]["seed"], default)
+            self.assertEqual(workflow.compile_plan(first["config"],"seed-default"),first)
+        self.assertIsNone(self.values[key])
+        self.assertNotIn("seed_modes_resolved", self.config)
+        self.config["seed_modes"] = {key: "random"}
+        self.values[key] = 111  # stale form value cannot override explicit random
+        with patch.object(workflow,"randbelow",side_effect=[321,654]) as random:
+            a=workflow.compile_plan(self.config,"r1")
+            b=workflow.compile_plan(self.config,"r2")
+            replay=workflow.compile_plan(a["config"],"r1")
+            self.assertEqual(random.call_count,2)
+        self.assertEqual(a["summary"]["seeds"],[321])
+        self.assertEqual(b["summary"]["seeds"],[654])
+        self.assertEqual(a,replay)
+        self.assertEqual(a["config"]["seed_modes"],{key:"random"})
+        self.assertIs(a["config"]["seed_modes_resolved"],True)
+        self.config["seed_modes"] = {key: "custom"}
+        for value in (None,-1,0.5,2**53,True):
+            self.values[key]=value
+            with self.assertRaises(ValueError):
+                workflow.compile_plan(self.config,"bad-seed")
+        for value in (0,2**53-1):
+            self.values[key]=value
+            self.assertEqual(workflow.compile_plan(self.config,"valid-seed")["summary"]["seeds"],[value])
+        for value in (None, {}, {key:"unknown"}, {key:"random","extra":"custom"}):
+            self.config["seed_modes"]=value
+            with self.assertRaises(ValueError):
+                workflow.compile_plan(self.config,"invalid-mode")
+        self.config.pop("seed_modes")
+        self.values[key]=123  # legacy numeric inputs mean custom; legacy null means random
+        self.assertEqual(workflow.compile_plan(self.config,"legacy")["config"]["seed_modes"],{key:"custom"})
+        self.values[key]=None
+        with patch.object(workflow,"randbelow",return_value=42):
+            self.assertEqual(workflow.compile_plan(self.config,"legacy")["config"]["seed_modes"],{key:"random"})
+
+    def test_krea_independent_seed_modes(self):
+        spec=workflow.catalog("Krea2")
+        primary,secondary=workflow.SEEDS["Krea2"]
+        cfg=dict(spec,values=dict(spec["values"]),seed_modes={primary:"custom",secondary:"default"})
+        cfg["values"][primary]=123456
+        cfg["values"][secondary]=None
+        plan=workflow.compile_plan(cfg,"krea-seed")
+        self.assertEqual(plan["summary"]["seeds"],[123456,spec["values"][secondary]])
+        self.assertEqual(plan["graph"]["504"]["inputs"]["seed"],123456)
+        self.assertEqual(plan["graph"]["19"]["inputs"]["seed"],spec["values"][secondary])
+        self.assertEqual(plan["config"]["seed_modes"],cfg["seed_modes"])
+        cfg["seed_modes"]={primary:"default",secondary:"random"}
+        with patch.object(workflow,"randbelow",return_value=42):
+            plan=workflow.compile_plan(cfg,"krea-mixed")
+        self.assertEqual(plan["summary"]["seeds"],[spec["values"][primary],42])
+        self.assertEqual(plan["graph"]["504"]["inputs"]["seed"],spec["values"][primary])
+        self.assertEqual(plan["graph"]["19"]["inputs"]["seed"],42)
+
     def test_prompt_editor_comma_model_positive_boundary(self):
         for card in workflow.catalog("Anima")["cards"]:
             self.values[card["id"] + "/enabled"] = False

@@ -479,6 +479,9 @@ def edit_anima_card(data):
         new_spec = catalog(name, layout)
         values = {key: config["values"].get(key, default) for key, default in new_spec["values"].items()}
         new_config = dict(name=name, version=spec["version"], values=values, **{field: layout})
+        for key in ("seed_modes", "seed_modes_resolved"):
+            if key in config:
+                new_config[key] = copy.deepcopy(config[key])
         filename = "anima-card-layout.json" if anima else krea_cards.LAYOUT_FILE
         anima_cards.atomic_json(workflow.HOME / filename, {"version": spec["version"], "layout": layout})
         new_spec["default_layout"] = layout

@@ -57,6 +57,44 @@ def test():
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
                     expect(page.locator('#snapshotQueueContent')).to_contain_text("还没有")
                     expect(page.locator('[data-op=resetField]')).to_have_count(0)
+                    def choose_seed_mode(i,mode):
+                        page.locator(f'#seedMode{i} + .select-trigger').click()
+                        page.locator(f'#seedMode{i}-menu [data-choice="{mode}"]').click()
+                        expect(page.locator(f'#seedMode{i}')).to_have_value(mode)
+                    def seed_draft(name):
+                        return page.evaluate("""name=>JSON.parse(localStorage.getItem('hueloom-workbench-drafts-v1'))[name].config""",name)
+                    anima_seed="890:1864/seed"
+                    anima_default=api("catalog",{"name":"Anima"})["values"][anima_seed]
+                    anima_input=page.locator(f'[data-param="{anima_seed}"]')
+                    expect(page.locator('#seedMode0')).to_have_value("random")
+                    expect(anima_input).to_have_count(0)
+                    assert seed_draft("Anima")["values"][anima_seed] is None
+                    # Old numeric drafts are custom, old blank drafts random.
+                    page.evaluate("""key=>{
+                        const storage='hueloom-workbench-drafts-v1',draft=JSON.parse(localStorage.getItem(storage))
+                        delete draft.Anima.config.seed_modes
+                        draft.Anima.config.values[key]=7654321
+                        localStorage.setItem(storage,JSON.stringify(draft))
+                    }""",anima_seed)
+                    page.reload()
+                    expect(page.locator('#seedMode0')).to_have_value("custom")
+                    expect(anima_input).to_have_value("7654321")
+                    for invalid in ("-1","0.5","9007199254740992",""):
+                        anima_input.fill(invalid)
+                        page.locator('[data-op=queueStage]').click()
+                        expect(page.locator('#toast')).to_contain_text("9007199254740991")
+                        expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(0)
+                    anima_input.fill("0")
+                    assert seed_draft("Anima")["values"][anima_seed]==0
+                    choose_seed_mode(0,"random")
+                    expect(anima_input).to_have_count(0)
+                    assert seed_draft("Anima")["values"][anima_seed] is None
+                    choose_seed_mode(0,"default")
+                    expect(anima_input).to_have_count(0)
+                    assert seed_draft("Anima")["values"][anima_seed]==anima_default
+                    page.reload()
+                    expect(page.locator('#seedMode0')).to_have_value("default")
+                    expect(anima_input).to_have_count(0)
                     # Unit-level coverage of the exact sanitizer used by the page.
                     cases=[
                         ("1girl, <lora:renh-000030:1.0>, portrait", "1girl, portrait"),
@@ -233,6 +271,8 @@ def test():
                     saved_record=api("record",{"id":saved_combo["id"],"rev":saved_combo["rev"]})
                     assert "positiveSlotCollapsed" not in saved_record["data"]["config"]
                     assert saved_record["data"]["config"]["values"]["2151:2/value"]=="first snapshot positive,"
+                    assert saved_record["data"]["config"]["seed_modes"]=={anima_seed:"default"}
+                    assert saved_record["data"]["config"]["values"][anima_seed]==anima_default
                     assert saved_record["data"]["config"]["positive_slots"][2]["text"]=="ordered omega,"
                     folds.nth(3).click()
                     slots.nth(3).fill("temporary edit")
@@ -242,6 +282,8 @@ def test():
                     expect(slots.nth(3)).to_have_value("inactive content,")
                     expect(slot_enabled.nth(3)).not_to_be_checked()
                     expect(slot_names.nth(0)).to_have_value("alpha title <custom>")
+                    expect(page.locator('#seedMode0')).to_have_value("default")
+                    expect(anima_input).to_have_count(0)
                     # 载入另一完整组合默认展开，不继承上一个布局的槽位索引。
                     for i in range(4):
                         expect(slots.nth(i)).to_be_visible()
@@ -262,6 +304,8 @@ def test():
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 2 项")
                     assert api("state")["jobs"]==[]
                     first_queue=api("state")["generation_queue"][0]
+                    choose_seed_mode(0,"custom")
+                    anima_input.fill("6789")
                     assert "first snapshot positive, ordered alpha, ordered omega" in first_queue["prompts"][0]["positive"]
                     assert "@actual_trigger" in first_queue["prompts"][0]["positive"]
                     assert ",," not in first_queue["prompts"][0]["positive"]
@@ -284,6 +328,14 @@ def test():
                     page.locator('#workflow-menu [role=option]').nth(1).click()
                     expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
                     expect(slots).to_have_count(0)
+                    krea_primary,krea_secondary="504/seed","19/seed"
+                    krea_defaults=api("catalog",{"name":"Krea2"})["values"]
+                    for i in (0,1): expect(page.locator(f'#seedMode{i}')).to_have_value("random")
+                    choose_seed_mode(0,"custom")
+                    krea_input=page.locator(f'[data-param="{krea_primary}"]')
+                    krea_input.fill("123456")
+                    choose_seed_mode(1,"default")
+                    expect(page.locator(f'[data-param="{krea_secondary}"]')).to_have_count(0)
                     krea_positive=page.locator('[data-param="537/value"]')
                     assert paste_text(krea_positive,"second snapshot positive, <lora:krea-primary:1>")
                     expect(krea_positive).to_have_value("second snapshot positive,")
@@ -314,6 +366,9 @@ def test():
                     page.reload()
                     expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(2)
                     expect(page.locator('[data-op=generate]')).to_have_text("生成队列 · 3 项")
+                    expect(page.locator('#seedMode0')).to_have_value("custom")
+                    expect(krea_input).to_have_value("123456")
+                    expect(page.locator('#seedMode1')).to_have_value("default")
                     expect(slots).to_have_count(2)
                     expect(slots.nth(0)).to_be_hidden()
                     expect(slots.nth(1)).to_be_visible()
@@ -325,6 +380,8 @@ def test():
                     page.locator('#workflow + .select-trigger').click()
                     page.locator('#workflow-menu [role=option]').nth(0).click()
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
+                    expect(page.locator('#seedMode0')).to_have_value("custom")
+                    expect(anima_input).to_have_value("6789")
                     expect(slots).to_have_count(4)
                     expect(slots.nth(0)).to_be_hidden()
                     expect(slots.nth(1)).to_be_visible()
@@ -358,7 +415,11 @@ def test():
                         stored=[json.loads(row[0]) for row in conn.execute("select plan from jobs")]
                     for plan in stored:
                         assert "positiveSlotCollapsed" not in plan["config"]
+                        assert plan["config"]["seed_modes_resolved"] is True
                         if plan["config"]["name"]=="Anima":
+                            assert plan["config"]["seed_modes"]=={anima_seed:"default"}
+                            assert plan["summary"]["seeds"]==[anima_default]
+                            assert plan["graph"]["890:1864"]["inputs"]["seed"]==anima_default
                             assert plan["graph"]["2151:2"]["inputs"]["value"]=="first snapshot positive, ordered alpha, ordered omega"
                             assert plan["config"]["values"]["2151:2/value"]=="first snapshot positive,"
                             assert plan["config"]["positive_slots"]==[
@@ -367,6 +428,10 @@ def test():
                                 {"name":"","text":"ordered omega,","enabled":True},
                                 {"name":"disabled title","text":"inactive content,","enabled":False}]
                         else:
+                            assert plan["config"]["seed_modes"]=={krea_primary:"custom",krea_secondary:"default"}
+                            assert plan["summary"]["seeds"]==[123456,krea_defaults[krea_secondary]]
+                            assert plan["graph"]["504"]["inputs"]["seed"]==123456
+                            assert plan["graph"]["19"]["inputs"]["seed"]==krea_defaults[krea_secondary]
                             assert plan["graph"]["537"]["inputs"]["value"]==plan["summary"]["positive"]
                             assert "second snapshot positive, krea slot" in plan["graph"]["537"]["inputs"]["value"]
                             assert plan["config"]["values"]["537/value"]=="second snapshot positive,"
@@ -384,6 +449,39 @@ def test():
                     expect(page.locator('#stickyCancel button')).to_be_visible()
                     page.locator('#stickyCancel button').click()
                     expect(page.locator('#workspaceProgress')).to_contain_text("取消 3")
+                    # Historical continue/fixed-seed buttons dispatch the same action handler.
+                    # Use a frozen Krea job ID and verify the real workbench after each action.
+                    history=next(j for j in rows if j["workflow"]=="Krea2")
+                    page.evaluate("id=>action('retry',id)",history["id"])
+                    expect(page.locator('#seedMode0')).to_have_value("custom")
+                    expect(krea_input).to_have_value("123456")
+                    expect(page.locator('#seedMode1')).to_have_value("default")
+                    page.evaluate("id=>action('reuse',id)",history["id"])
+                    for i in (0,1): expect(page.locator(f'#seedMode{i}')).to_have_value("random")
+                    expect(krea_input).to_have_count(0)
+                    assert api("job",{"id":history["id"]})["config"]["seed_modes"]=={krea_primary:"custom",krea_secondary:"default"}
+                    page.locator('[data-form=title]').fill("random seed replay")
+                    page.locator('[data-form=count]').fill("2")
+                    page.locator('[data-op=queueStage]').click()
+                    expect(page.locator('#snapshotQueueContent .snapshot-row')).to_have_count(1)
+                    page.locator('[data-op=generate]').click()
+                    expect(page.locator('#workspaceProgress')).to_contain_text("排队 2")
+                    random_rows=[j for j in api("state")["jobs"] if j["plan"]["title"]=="random seed replay"]
+                    assert len(random_rows)==2
+                    random_plans=[api("job",{"id":j["id"]}) for j in random_rows]
+                    assert random_plans[0]["summary"]["seeds"]!=random_plans[1]["summary"]["seeds"]
+                    for frozen in random_plans:
+                        assert frozen["config"]["seed_modes"]=={krea_primary:"random",krea_secondary:"random"}
+                        assert frozen["config"]["seed_modes_resolved"] is True
+                        assert frozen["graph"]["504"]["inputs"]["seed"]==frozen["summary"]["seeds"][0]
+                        assert frozen["graph"]["19"]["inputs"]["seed"]==frozen["summary"]["seeds"][1]
+                    page.locator('#stickyCancel button').click()
+                    expect(page.locator('#workspaceProgress')).to_contain_text("取消 2")
+                    page.evaluate("id=>action('retry',id)",random_rows[0]["id"])
+                    for i,key in enumerate((krea_primary,krea_secondary)):
+                        expect(page.locator(f'#seedMode{i}')).to_have_value("custom")
+                        expect(page.locator(f'[data-param="{key}"]')).to_have_value(str(random_plans[0]["summary"]["seeds"][i]))
+                    assert api("job",{"id":random_rows[0]["id"]})["config"]["seed_modes"]=={krea_primary:"random",krea_secondary:"random"}
                     assert not errors,errors
                     browser.close()
                     print("batch queue: real Chrome, two models / frozen prompts / LoRA groups / refresh / FIFO launch / scroll / cancel")

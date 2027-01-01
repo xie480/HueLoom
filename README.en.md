@@ -70,6 +70,7 @@ The initial release directly supports **Anima** and **Krea 2**, controlling exis
 | LoRA cards | Separate art-style and auxiliary-style categories; toggle independently, adjust weights, inspect triggers, and save display aliases |
 | Dynamic cards | Add, remove, or reorder Anima style / auxiliary-style and Krea2 first- and second-pass nodes by dragging or buttons; supports bulk reference upload, replacement, unlinking, and cover selection |
 | Visual presets | Browse preset reference images, name and save presets, load by version, and preserve the original connection order |
+| Seeds | Random, default (the original workflow seed), or custom integer. Krea 2 has independent first- and second-stage settings; each batch freezes the actual seeds. |
 | Generation controls | Original workflow switches for speed/quality mode, HighRez, face/eye refinement, and final upscaling |
 | Candidates and storyboards | Multiple candidates, multiple panels, random or fixed-seed retries, and sequential generation |
 | Automatic drafts | Anima / Krea 2 remember their last prompts, LoRA toggles and weights, presets, and parameters; restore after refresh or restart in the same browser without automatically generating images |
