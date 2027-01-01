@@ -15,7 +15,9 @@
 .dy-phone {margin:14px auto;background:var(--surface);border:6px solid var(--ink);border-radius:26px;overflow:hidden;max-width:300px;padding:22px 0}
 .dy-phone img {width:100%;display:block;object-fit:cover;background:white}
 .dy-phone p {padding:14px;max-height:200px;overflow:auto}
-.dy-layout .switch {margin:14px 0}
+.dy-layout .switch {margin:14px 0;justify-content:flex-start}
+.dy-layout .switch input {margin:0}
+.art-card-header details {overflow-wrap:anywhere;white-space:normal}
 @media(max-width:1000px){
   .dy-layout {grid-template-columns:minmax(0,1fr) 235px}
   .dy-list {grid-column:1/-1;display:flex}

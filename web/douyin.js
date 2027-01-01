@@ -5,6 +5,16 @@ const prefKeys = ['title','body','tags','account','declaration','visibility']
 let photoDraft
 let photoFocus
 let photoBusy = false
+let photoDirty = false
+
+// 切走时确认丢弃本次未保存的表单与排序，写入中保持当前页。
+async function leavePhoto() {
+  if (photoBusy) return false
+  if (photoDirty && !await HueDialog.confirm('放弃未保存的投稿修改？')) return false
+  photoDraft=undefined
+  photoDirty=false
+  return true
+}
 
 // 从已保留作品建立新稿，固定选图时的摘要。
 function newPhotoDraft() {
@@ -17,7 +27,9 @@ function newPhotoDraft() {
     hashes[id] = art.hash
   }
   photoDraft = {id:null,rev:0,data:{images, hashes, cover:images[0], ratio:'原图', declaration:'待核对',visibility:'公开'}}
+  photoDirty = true
   photoFocus = images[0]
+  window.scrollTo(0,0)
   selected = 5
   render()
 }
@@ -26,10 +38,13 @@ function newPhotoDraft() {
 function photoPublished(id) {
   const record = state.records.find(r=>[photoKind,'release'].includes(r.kind) &&
     r.data.state==='已发布' && r.data.images?.includes(id))
-  return record ? ' · 已发布记录 '+esc(record.data.account) : ''
+  if (!record) return ''
+  const d=record.data
+  return ' · 已发布记录 '+esc(d.account)+
+    (record.kind===photoKind ? `<details><summary>投稿详情</summary>计划 ${esc(d.plan||'未设置')}<br>实际 ${esc(d.actual)}<br>${esc(d.link)}</details>` : '')
 }
 
-// 生产可编辑下拉框，选项均来自本地固定集合。
+// 生成可编辑下拉框，选项均来自本地固定集合。
 function photoSelect(key,label,options,value) {
   return `<label>${label}<select id="dy-${key}">${options.map(v=>`<option ${v===value?'selected':''}>${v}</option>`).join('')}</select></label>`
 }
@@ -79,13 +94,16 @@ function photoEditor() {
     <small>仅生成本地副本，复制全文并打开文件夹与抖音。请自行选图、设置封面、声明和时间并提交。</small>
     ${d.error?`<p role="alert">${esc(d.error)}</p>`:''}
     ${d.folder?`<div class="dy-result"><strong>${esc(d.state)}</strong> · 准备于 ${esc(d.prepared)}
-      <p>${esc(d.folder)}</p><button data-dy="open">打开原包与投稿页</button>
+      <p>${esc(d.folder)}</p>${d.requested?`<small>请求交接于 ${esc(d.requested)}</small>`:''}<button data-dy="open">打开原包与投稿页</button>
       <h3>回填本次准备结果 · ${esc(d.account)}</h3>
       ${photoSelect('state','本人确认',['已提交','审核中','已发布','失败'],d.state)}
       <label>实际时间<input id="dy-actual" type="datetime-local" value="${esc(d.actual)}"></label>
       <label>抖音作品链接<input id="dy-link" value="${esc(d.link)}"></label>
       <button data-dy="report">记录结果</button></div>`:''}
-    ${history.length?`<details><summary>版本记录（${history.length}）</summary>${history.map(r=>`<details><summary>v${r.rev} · ${esc(r.data.state)} · ${esc(r.stamp)}</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details>`).join('')}</details>`:''}
+    ${history.length?`<details><summary>版本记录（${history.length}）</summary>${history.map(r=>`<details><summary>v${r.rev} · ${esc(r.data.state)} · ${esc(r.stamp)}</summary><p>${esc(r.data.account)} · ${esc(r.data.ratio)} · ${esc(r.data.declaration)} · ${esc(r.data.visibility)}</p>
+      <pre>${esc(photoCaption(r.data))}</pre>
+      <p>${esc(r.data.folder)} ${esc(r.data.actual)} ${esc(r.data.link)} ${esc(r.data.error)}</p>
+      <details><summary>素材版本与设置</summary><pre>${esc(JSON.stringify(r.data,null,2))}</pre></details></details>`).join('')}</details>`:''}
     </div>
     <div class="dy-preview"><h2>手机近似预览</h2>
     <div class="dy-phone"><img id="dy-image" alt="图片不可用"><p id="dy-text"></p></div>
@@ -104,19 +122,23 @@ function photoCaption(prefs) {
 
 // 同步选中图片与预览，避免键入时重新加载图片。
 function photoPreview(event) {
+  if (event) photoDirty=true
   if (event?.target.id==='dy-template' && event.target.value) {
     const t=latest('douyin_template').find(r=>r.id===event.target.value)
     for (const k of prefKeys) $('dy-'+k).value=t.data[k]
   }
   $('dy-text').textContent=photoCaption(photoPrefs())
   const image=$('dy-image')
-  image.style.aspectRatio=$('dy-ratio').value.replace(':','/') === '原图' ? 'auto' : $('dy-ratio').value.replace(':','/')
+  const ratio=$('dy-ratio').value
+  image.style.aspectRatio=ratio==='原图'?'auto':ratio.replace(':','/')
   if (event) return
   const d=photoDraft.data
   image.src='/media/art/'+encodeURIComponent(photoFocus)
   $('dy-strip').innerHTML=d.images.map((id,i)=>`<button data-dy="focus" data-id="${esc(id)}" aria-pressed="${id===photoFocus}">
     <img alt="" src="/media/art/${encodeURIComponent(id)}?thumb=true">${i+1}${id===d.cover?' 封面':''}</button>`).join('')
-  $('dy-strip').querySelector('[aria-pressed=true]').scrollIntoView({block:'nearest',inline:'nearest'})
+  const strip=$('dy-strip')
+  const current=strip.querySelector('[aria-pressed=true]')
+  strip.scrollLeft+=current.getBoundingClientRect().left-strip.getBoundingClientRect().left-(strip.clientWidth-current.offsetWidth)/2
 }
 
 // 处理排序、复制和版本写入，阻止连点重复交接。
@@ -131,11 +153,14 @@ async function photoClick(event) {
   photoBusy=true
   try {
     if (action==='pick') {
+      if (photoDirty && !await HueDialog.confirm('放弃未保存的投稿修改？')) return
+      photoDirty=false
       photoDraft=structuredClone(latest(photoKind).find(r=>r.id===id))
       photoFocus=photoDraft.data.cover
       return photoPage()
     }
     if (['focus','left','right','cover'].includes(action)) {
+      if (action!=='focus') photoDirty=true
       const index=d.images.indexOf(photoFocus)
       const next=index+(action==='left'?-1:1)
       if (action==='focus') photoFocus=id
@@ -156,7 +181,13 @@ async function photoClick(event) {
       return note('模板已保存')
     }
     if (action==='open') {
-      const warnings=await api('douyin',{action,version})
+      if (!await HueDialog.confirm('请先核对平台是否已有投稿。打开上次素材包将重新载入已保存版本。')) return
+      root.inert=true
+      const {warnings,version:opened}=await api('douyin',{action,version})
+      await sync()
+      photoDraft=structuredClone(state.records.find(r=>r.id===opened[0] && r.rev===opened[1]))
+      photoDirty=false
+      if (selected===5) photoPage()
       return note(warnings.join('、')||'已请求打开，请核对是否已提交',!!warnings.length)
     }
     const fields={...prefs,images:d.images,hashes:d.hashes,cover:d.cover,ratio:$('dy-ratio').value,
@@ -180,7 +211,7 @@ async function photoClick(event) {
     root.inert=true
     note('正在处理…')
     const result=await api('douyin',request)
-    const newVersion=result.version||result
+    let newVersion=result.version||result
     const warnings=[]
     if (action==='prepare' && !result.error) {
       try {
@@ -189,7 +220,9 @@ async function photoClick(event) {
         warnings.push('复制失败，请手动复制')
       }
       try {
-        warnings.push(...await api('douyin',{action:'open',version:newVersion}))
+        const opened=await api('douyin',{action:'open',version:newVersion})
+        newVersion=opened.version
+        warnings.push(...opened.warnings)
       } catch (error) {
         warnings.push(error.message)
       }
@@ -197,6 +230,7 @@ async function photoClick(event) {
     await sync()
     photoDraft=structuredClone(state.records.find(r=>r.id===newVersion[0] && r.rev===newVersion[1]))
     if (selected===5) photoPage()
+    photoDirty=false
     note(result.error||warnings.join('、')||(action==='prepare'?'已准备并复制，尚未上传':'已保存'),!!result.error||!!warnings.length)
   } catch (error) {
     note(error.message,true)

@@ -4,8 +4,11 @@ import hashlib
 import io
 import os
 import re
+import tempfile
 import uuid
+from contextlib import ExitStack
 from datetime import datetime
+from pathlib import Path
 from typing import Literal
 
 from PIL import Image, ImageOps
@@ -71,6 +74,8 @@ def export_image(path, expected, ratio, dest):
     """从同一份已校验字节居中裁切并白底合成，返回 JPEG 字节数。"""
     if not path.is_file():
         raise ValueError("找不到源图，请核对图库")
+    if path.stat().st_size > 100_000_000:
+        raise ValueError("本地源文件上限为 100 MB")
     raw = path.read_bytes()
     if hashlib.sha256(raw).hexdigest() != expected:
         raise ValueError("源图已变化，请核对版本")
@@ -96,15 +101,16 @@ def export_image(path, expected, ratio, dest):
     return dest.stat().st_size
 
 
-def package(data, paths):
+def package(data, paths, staging):
     """写入唯一目录，清单最后完成，失败时不向用户交接半成品。"""
     root = studio.HOME.resolve() / "douyin"
     root.mkdir(exist_ok=True)
     if root.resolve() != root:
         raise ValueError("投稿目录不能是链接")
     folder = root / uuid.uuid4().hex
-    folder.mkdir()
-    pictures = folder / "图片"
+    work = Path(staging.enter_context(tempfile.TemporaryDirectory(dir=root))) / "package"
+    work.mkdir()
+    pictures = work / "图片"
     pictures.mkdir()
     files = []
     for index, (ident, path) in enumerate(zip(data["images"], paths), 1):
@@ -114,14 +120,17 @@ def package(data, paths):
         except (OSError, ValueError, Image.DecompressionBombError) as exc:
             raise ValueError(f"第 {index} 张导出失败，请检查格式、空间和权限。{exc}") from exc
         files.append(dict(file=name, id=ident, bytes=size))
-    (folder / "文案.txt").write_text(caption(data), encoding="utf-8")
-    (folder / "顺序.json").write_text(studio.encode(dict(data, files=files)), encoding="utf-8")
-    return pictures
+    (work / "文案.txt").write_text(caption(data), encoding="utf-8")
+    data.update(folder=str(folder / "图片"), prepared=studio.now(), state="已准备，待人工投稿")
+    (work / "顺序.json").write_text(studio.encode(dict(data, files=files)), encoding="utf-8")
+    return work, folder
 
 
 def previous(c, request):
     """读取当前图文版本，拒绝旧标签页重放和跨业务修改。"""
     key, rev = request["version"]
+    if type(rev) is not int or (key is not None and not isinstance(key, str)):
+        raise ValueError("无效的草稿版本")
     if key is None and rev == 0:
         return {}
     item = studio.record(c, key, rev)
@@ -130,16 +139,33 @@ def previous(c, request):
     return item["data"]
 
 
+def local_time(value):
+    """解析本机分钟精度的时间，拒绝日期缺失和时区混用。"""
+    try:
+        return datetime.strptime(value, "%Y-%m-%dT%H:%M")
+    except ValueError as exc:
+        raise ValueError("请填写完整的本地日期与时间") from exc
+
+
 def run(request):
     """执行一次人工操作，返回新版本和交接反馈，耗时编码不占写锁。"""
     action = request["action"]
+    if action == "open":
+        with studio.db() as c:
+            old = previous(c, request)
+            if not old.get("folder"):
+                raise ValueError("请先准备素材")
+            # 仅记请求时间，系统启动返回不能证明用户成功打开或已提交。
+            version = studio.save(c, POST, dict(old, requested=studio.now()), *request["version"])
+        return dict(version=version, warnings=open_package(old))
     with studio.db() as c:
         if action == "template":
-            prefs = Copy.model_validate(request["fields"]).model_dump()
+            try:
+                prefs = Copy.model_validate(request["fields"]).model_dump()
+            except ValidationError as exc:
+                raise ValueError("请检查模板字段和长度") from exc
             return studio.save(c, TEMPLATE, dict(prefs, name=request["name"]))
         old = previous(c, request)
-        if action == "open":
-            return open_package(old)
         if action == "report":
             if not old.get("folder"):
                 raise ValueError("请先准备素材")
@@ -147,9 +173,11 @@ def run(request):
             if status not in ("已提交", "审核中", "已发布", "失败"):
                 raise ValueError("请选择实际状态")
             link, actual = request["link"], request["actual"]
-            if link and not LINK.fullmatch(link) or status == "已发布" and not (link and actual):
+            if not isinstance(link, str) or not isinstance(actual, str):
+                raise ValueError("链接和时间必须是文本")
+            if (link and not LINK.fullmatch(link)) or (status == "已发布" and not (link and actual)):
                 raise ValueError("请填写实际发布时间和抖音作品链接（去掉查询参数）")
-            if actual and datetime.fromisoformat(actual) > datetime.now():
+            if actual and local_time(actual) > datetime.now():
                 raise ValueError("实际时间不能在未来")
             return studio.save(c, POST, dict(old, state=status, actual=actual, link=link), *request["version"])
         if action not in ("save", "prepare"):
@@ -161,7 +189,7 @@ def run(request):
         if data["ratio"] not in RATIOS:
             raise ValueError("不支持该裁切比例")
         if data["plan"]:
-            datetime.fromisoformat(data["plan"])
+            local_time(data["plan"])
         paths = sources(c, data)
         data.update(name=data["title"].strip() or "未命名图文", state="待准备" if data["plan"] else "草稿")
         if action == "save":
@@ -170,15 +198,20 @@ def run(request):
             raise ValueError("请确认版权、AI 声明及未重复投稿")
         if not data["account"].strip() or not caption(data):
             raise ValueError("请填写账号别名和文案")
-    try:
-        pictures = package(data, paths)
-    except (ValueError, OSError) as exc:
-        data.update(state="准备失败", error=str(exc))
-    else:
-        data.update(state="已准备，待人工投稿", folder=str(pictures), prepared=studio.now())
-    with studio.db() as c:
-        sources(c, data)
-        version = studio.save(c, POST, data, *request["version"])
+    with ExitStack() as staging:
+        try:
+            snapshot = data.copy()
+            work, folder = package(snapshot, paths, staging)
+            data = snapshot
+        except (ValueError, OSError) as exc:
+            data.update(state="准备失败", error=str(exc))
+
+        # 竞争失败时只清理由本次创建的临时目录，旧版本素材包始终保留。
+        with studio.db() as c:
+            sources(c, data)
+            version = studio.save(c, POST, data, *request["version"])
+            if "error" not in data:
+                work.rename(folder)
     if "error" in data:
         return dict(version=version, error=data["error"])
     return dict(version=version, caption=caption(data))
@@ -186,14 +219,12 @@ def run(request):
 
 def open_package(data):
     """复制结束后仅打开已记录且仍在受管目录内的图片包和固定入口。"""
-    from pathlib import Path
-
     pictures = Path(data["folder"])
     root = studio.HOME.resolve() / "douyin"
     if (pictures.parent.parent != root or pictures.name != "图片"
             or not re.fullmatch("[a-f0-9]{32}", pictures.parent.name)
             or pictures.resolve() != pictures or not pictures.is_dir()):
-        raise ValueError("素材目录不存在或路径异常")
+        return ["素材目录不存在或路径异常，未打开投稿页"]
     warnings = []
     for target, label in ((str(pictures), "素材目录"), (UPLOAD, "抖音入口")):
         try:

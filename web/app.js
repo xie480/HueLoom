@@ -2019,6 +2019,7 @@ function narrow() {
 
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key) {
+  if (selected === 5 && op === 'page' && !await leavePhoto()) return
   if (op === 'photo') return newPhotoDraft()
   if (op === 'close') return $('modal').close()
   if (op === 'candidateRefresh') return refreshCandidates(true)
