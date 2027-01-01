@@ -2039,6 +2039,8 @@ function candidateCard(row) {
     ? btn('candidateDetail','详情',row.id) + btn('candidateAccept','转为题材',row.id,'primary') +
       btn('candidateIgnore','忽略',row.id,'quiet')+btn('candidateDelete','删除',row.id,'quiet')
     : row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)
+  const copy = row.status!=='deleted' && (c.schema_version===2 || c.panels?.length)
+    ? btn('candidateQuickCopy','复制提示词',row.id) : ''
   return '<article class="candidate-card" data-candidate-id="'+esc(row.id)+'" data-text="'+esc(metadata)+'">'+
     '<div class="candidate-card-meta"><small>'+esc(row.date)+' · '+esc(row.group)+'</small><span class="candidate-state" data-candidate-status="'+esc(row.status)+'">'+esc(candidateLabels[row.status])+'</span></div>'+
     '<h3>'+esc(title)+'</h3>'+
@@ -2048,7 +2050,7 @@ function candidateCard(row) {
     (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
     (c.schema_version===2 ? '<small class="candidate-prompt-count">'+esc(c.format || '精美插画')+' · '+(c.format?'Gemini 创作委托':'Anima / Krea2 创作指令')+'</small>' : '')+
     (c.panels?.length ? '<small class="candidate-prompt-count">Anima / Krea2 · '+c.panels.length+' 张独立画面</small>':'')+
-    '<div class="bar candidate-actions">'+controls+'</div></article>'
+    '<div class="bar candidate-actions">'+copy+controls+'</div></article>'
 }
 function candidateResults(data) {
   if (!data) return '<p class="sub">正在读取本机候选收件箱…</p>'
@@ -2245,6 +2247,21 @@ function candidatePromptMarkup(row, panel, index) {
     (panel.caption?'<p class="candidate-caption">'+esc(panel.caption)+'</p>':'')+
     '<div class="candidate-ai"><p class="candidate-model-label">'+label+' · 发给 AI 的提示词生成指令</p>'+
     '<div class="candidate-models">'+models+'</div></div></li>'
+}
+function candidateQuickCopy(id) {
+  const row=candidateRow(id), c=row.data
+  const brief=c.schema_version===2
+  const panels=brief?[null]:(c.panels||[])
+  if(!panels.length) return
+  const options=panels.map((panel,index)=>{
+    const title=brief?'':(row.category==='小剧场'?'分镜 ':'画面 ')+(index+1)
+    return '<section>'+(title?'<h3>'+title+'</h3>':'')+
+      '<div class="bar">'+CANDIDATE_PROMPT_MODELS.map(model=>
+        btn('copyCandidateAi','复制'+model+'提示词',JSON.stringify([id,index,model]))+
+        '<small class="candidate-copy-status" role="status" data-prompt-index="'+index+'" data-prompt-model="'+model+'"></small>'
+      ).join('')+'</div></section>'
+  }).join('')
+  sheet('复制提示词', '<p class="sub">'+esc(c.title)+(brief&&row.category==='小剧场'?' · Gemini 创作委托':'')+'</p>'+options)
 }
 function showCandidate(id) {
   const row=candidateRow(id), c=row.data
@@ -2590,6 +2607,7 @@ async function action(op, key) {
   if (op === 'candidateRefresh') return refreshCandidates(true)
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
+  if (op === 'candidateQuickCopy') return candidateQuickCopy(key)
   if (op === 'copyCandidateAi') {
     const [id,index,model] = JSON.parse(key)
     await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index,model))

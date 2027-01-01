@@ -80,6 +80,20 @@ def test():
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
                     page.locator('nav [data-key="4"]').click()
                     expect(page.locator('[data-candidate-id="legacy"]')).to_be_visible()
+                    before_copy=api("candidate-list",{"date":"all"})["candidates"]
+                    page.locator('[data-candidate-id="legacy"] [data-op="candidateQuickCopy"]').click()
+                    expect(page.locator('#modalTitle')).to_have_text("复制提示词")
+                    legacy_copies={}
+                    for i,token in enumerate(("第一图旧画面","第二图旧画面")):
+                        for model in ("Anima","Krea2"):
+                            button=page.locator('#sheet').get_by_role("button",name=f"复制{model}提示词").nth(i)
+                            button.click()
+                            copied=page.evaluate("navigator.clipboard.readText()")
+                            assert token in copied and ("第二图旧画面" if i==0 else "第一图旧画面") not in copied
+                            expect(page.locator(f'#sheet [data-prompt-index="{i}"][data-prompt-model="{model}"]')).to_have_text("已复制")
+                            legacy_copies[i,model]=copied
+                    page.locator('#modal [data-op="close"]').click()
+                    assert api("candidate-list",{"date":"all"})["candidates"]==before_copy
                     page.locator('[data-candidate-id="legacy"] [data-op="candidateDetail"]').click()
                     expect(page.locator('#sheet .candidate-ai')).to_have_count(2)
                     for i,token in enumerate(("第一图旧画面","第二图旧画面")):
@@ -87,6 +101,9 @@ def test():
                         copied=page.evaluate("navigator.clipboard.readText()")
                         assert token in copied and ("第二图旧画面" if i==0 else "第一图旧画面") not in copied
                         assert "Gemini" not in copied and "正向提示词：" in copied
+                        assert copied==legacy_copies[i,"Anima"]
+                        page.locator('#sheet .candidate-ai').nth(i).get_by_role("button",name="复制Krea2提示词").click()
+                        assert page.evaluate("navigator.clipboard.readText()")==legacy_copies[i,"Krea2"]
                     page.locator('#modal [data-op="close"]').click()
                     page.locator('#candidateFileInput').set_input_files(fixture)
                     page.locator('#hue-dialog-confirm').click()
@@ -102,6 +119,16 @@ def test():
 
                     for item in items:
                         key=item["id"]
+                        candidate_before=api("candidate-list",{"date":"all"})["candidates"]
+                        page.locator(f'[data-candidate-id="{key}"] [data-op="candidateQuickCopy"]').click()
+                        expect(page.locator('#modalTitle')).to_have_text("复制提示词")
+                        quick_copies={}
+                        for model in ("Anima","Krea2"):
+                            page.locator('#sheet').get_by_role("button",name=f"复制{model}提示词").click()
+                            quick_copies[model]=page.evaluate("navigator.clipboard.readText()")
+                            expect(page.locator(f'#sheet [data-prompt-model="{model}"]')).to_have_text("已复制")
+                        page.locator('#modal [data-op="close"]').click()
+                        assert api("candidate-list",{"date":"all"})["candidates"]==candidate_before
                         page.locator(f'[data-candidate-id="{key}"] [data-op="candidateDetail"]').click()
                         expect(page.locator('#sheet')).to_contain_text("原作设定依据")
                         expect(page.locator('#sheet .candidate-ai')).to_have_count(0)
@@ -120,6 +147,7 @@ def test():
                             prompt=page.evaluate("navigator.clipboard.readText()")
                             assert model in prompt and prompt.replace("\r\n","\n")==model_panel.locator("pre").text_content(), (model,repr(prompt[:90]),repr(model_panel.locator("pre").text_content()[:90]))
                             assert item["title"] in prompt and "原作设定依据" in prompt and "OOC" in prompt
+                            assert prompt==quick_copies[model]
                             if item["category"]=="小剧场":
                                 assert "禁止为用户编写任何直接或间接台词" in prompt and "Gemini" in prompt
                                 single="只设计一张"
