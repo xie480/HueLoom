@@ -8,7 +8,7 @@
     <form class="hue-dialog-form">
       <div class="hue-dialog-heading">
         <span class="hue-dialog-icon" aria-hidden="true"></span>
-        <div><span class="hue-dialog-brand">HUELOOM · 绘序</span><h2 id="hue-dialog-title"></h2></div>
+        <h2 id="hue-dialog-title"></h2>
       </div>
       <p id="hue-dialog-message"></p>
       <label id="hue-dialog-input-row" hidden>输入内容

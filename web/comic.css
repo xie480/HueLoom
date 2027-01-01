@@ -4,7 +4,7 @@
   flex-direction: column;
   overflow: hidden;
   font-size: 13px;
-  --warm: #ffffff;
+  --warm: var(--surface);
 }
 .comic button,
 .comic button.primary {
@@ -41,16 +41,13 @@
 #back {
   text-decoration: none;
   color: var(--ink);
-  font:
-    600 16px "Microsoft YaHei UI",
-    serif;
+  font-size: 16px;
+  font-weight: 600;
   padding-right: 14px;
   border-right: 1px solid var(--line);
 }
 #back strong {
-  font:
-    700 20px "Segoe UI",
-    serif;
+  font-size: 20px;
   letter-spacing: -1px;
 }
 .comic b {
@@ -119,7 +116,7 @@
 .choices button.chosen,
 #tabs button:hover,
 .choices button:hover {
-  background: #d9deeb;
+  background: #ded6c8;
   color: var(--red);
 }
 #tabs button.chosen {
@@ -165,7 +162,7 @@
   font-size: 16px;
 }
 #desk {
-  background: #eff2f8 radial-gradient(#d9deeb 0.7px, transparent 0.8px) 0 0/11px
+  background: #f3eee4 radial-gradient(#ded6c8 0.7px, transparent 0.8px) 0 0/11px
     11px;
 }
 .controls,
@@ -200,16 +197,16 @@
   position: relative;
   text-align: center;
   padding: 24px;
-  background: #ffffffef;
+  background: #fffdf8ef;
   border: 1px solid var(--line);
   box-shadow: 0 6px 24px #42322012;
 }
 #empty span {
   color: var(--red);
-  font: 700 14px SimSun;
+  font-size: 13px; font-weight: 600;
 }
 #empty h1 {
-  font: 700 26px SimSun;
+  font-size: 22px;
   margin: 16px 0;
 }
 #empty p,
@@ -243,7 +240,7 @@
   left: 1px;
   background: var(--ink);
   color: white;
-  font: 11px Georgia;
+  font-size: 12px;
   padding: 2px 5px;
 }
 #frames .chosen {
@@ -297,7 +294,7 @@
   border-bottom: 1px solid var(--line);
 }
 .layer.active {
-  background: #d9deeb;
+  background: #ded6c8;
 }
 .layer button {
   border: 0;
@@ -447,12 +444,12 @@
   width: 100%;
   height: 132px;
   object-fit: contain;
-  background: #eff2f8;
+  background: #f3eee4;
   margin-bottom: 5px;
 }
 #artPicker button[aria-pressed=true] {
   border-color: var(--red);
-  background: #d9deeb;
+  background: #ded6c8;
 }
 #artPicker span:not(:empty) {
   position: absolute;
@@ -510,11 +507,10 @@
 #props canvas {
   width: 100%;
   display: block;
-  background: #eff2f8;
+  background: #f3eee4;
 }
 #props .specimen {
-  border-left: 3px solid var(--red);
-  background: linear-gradient(115deg, #eff2f8, #d9deeb);
+  background: #f3eee4;
 }
 #props .adjust {
   display: grid;
@@ -531,7 +527,7 @@
 }
 
 .tile .lightArt {
-  background: #59627a;
+  background: #695f54;
 }
 #frameOrder {
   display: flex;
@@ -544,13 +540,13 @@
   width: 46px;
   height: 38px;
   object-fit: contain;
-  background: #eff2f8;
+  background: #f3eee4;
   flex: none;
 }
 
 .comic .tools { flex-wrap: wrap; }
-.comic #desk { background-color: #e2e6f0; }
-.comic .layer.chosen, .comic button.chosen { background: #eaeaff; color: var(--accent); }
+.comic #desk { background-color: #e9e1d4; }
+.comic .layer.chosen, .comic button.chosen { background: #f5e1d6; color: var(--accent); }
 .comic #saved[data-state="pending"] { color: var(--accent); }
 .comic #saved[data-state="error"] { color: #aa312c; font-weight: 700; }
 .comic #saved[data-state="saved"] { color: #14735f; }
