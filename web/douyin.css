@@ -173,3 +173,5 @@ body:has(#dy-phone) .page-jump {position:static;width:max-content;margin:-55px 2
 @media(max-width:440px){.dy-profile-dialog {padding:16px}.dy-profile-avatar-row {gap:10px}.dy-profile-avatar-row canvas {width:68px;height:68px}}
 
 .dy-preparation-hint {color:var(--muted);font-size:13px;margin:14px 0}
+
+.dy-title-count {float:right;margin-right:2px;color:var(--muted);font-variant-numeric:tabular-nums;font-weight:400}

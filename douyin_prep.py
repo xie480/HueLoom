@@ -25,6 +25,7 @@ CUT_TEMPLATE = "douyin_cut"
 FULL = "全图"
 # 数量与比例参考抖音分享 SDK，文件体积与解码预算是本地策略。
 MAX_COUNT = 35
+TITLE_LIMIT = 20
 MAX_BYTES = 10 * 1024 ** 2
 MAX_PIXELS = 40_000_000
 RATIOS = {"原图": None, "3:4": (3, 4), "1:1": (1, 1), "4:3": (4, 3), "9:16": (9, 16)}
@@ -71,6 +72,12 @@ class Draft(Copy):
     plan: str = ""
     rights: bool = False
     cuts: CutPlan | None = None
+
+
+def check_title(title, previous=""):
+    """Count Unicode code points, accepting unchanged legacy longer titles."""
+    if len(title) > TITLE_LIMIT and title != previous:
+        raise ValueError("标题最多 20 个字符")
 
 
 def caption(data):
@@ -210,6 +217,7 @@ def run(request):
         if action == "template":
             try:
                 prefs = Copy.model_validate(request["fields"]).model_dump()
+                check_title(prefs["title"])
             except ValidationError as exc:
                 raise ValueError("请检查模板字段和长度") from exc
             return studio.save(c, TEMPLATE, dict(prefs, name=request["name"]))
@@ -235,6 +243,7 @@ def run(request):
             data = draft.model_dump(exclude_none=True)
         except ValidationError as exc:
             raise ValueError("请检查投稿字段、裁切选项和图片数量（1–35 张）") from exc
+        check_title(data["title"], old.get("title", ""))
         if draft.cuts:
             draft.cuts.checked()
             if len(data["images"]) != 1 or data["ratio"] != "原图":

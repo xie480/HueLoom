@@ -2,6 +2,7 @@
 // 发布管理独立维护编辑态，轮询和预览切换不重建工作台。
 const photoKind = 'douyin_photo'
 const prefKeys = ['title','body','tags']
+const PHOTO_TITLE_LIMIT = 20
 let photoDraft
 let photoFocus
 let photoBusy = false
@@ -224,6 +225,7 @@ function photoPage() {
   loadPhotoProfile()
   if (photoDraft) {
     $('dy').oninput = photoPreview
+    bindPhotoTitle()
     phoneBind()
     photoPreview()
   }
@@ -337,9 +339,9 @@ function photoEditor() {
     ${cutControls(d)}
     <div class="dy-row dy-writing"><div id="dy-templates">${photoTemplates()}</div>
       ${photoTool('template','存为模板')}<button class="quiet" data-dy="copy">复制全文</button></div>
-    ${['标题','正文','话题'].map((label,i)=>`<div class="dy-field"><label>${label}${i===1?
+    ${['标题','正文','话题'].map((label,i)=>`<div class="dy-field"><label>${label}${i===0?'<small class="dy-title-count" id="dy-title-count"></small>':''}${i===1?
       `<textarea rows="3" id="dy-body">${esc(d.body)}</textarea>`:
-      `<input id="dy-${prefKeys[i]}" value="${esc(d[prefKeys[i]])}" placeholder="${i?'#话题':''}">`}</label>
+      `<input id="dy-${prefKeys[i]}" ${i===0?'aria-describedby="dy-title-count"':''} value="${esc(d[prefKeys[i]])}" placeholder="${i?'#话题':''}">`}</label>
       ${photoTool('copy','复制'+label,prefKeys[i])}</div>`).join('')}
     <p class="dy-preparation-hint">仅本地准备，须由你在抖音提交。</p>
     ${d.error?`<p role="alert">${esc(d.error)}</p>`:''}
@@ -362,8 +364,44 @@ function photoEditor() {
 }
 
 // 读取模板字段，保留用户手填的换行与话题。
+function bindPhotoTitle() {
+  const field=$('dy-title')
+  field.dataset.lastValue=field.value
+  field.addEventListener('compositionstart',()=>{field.dataset.composing='true'})
+  field.addEventListener('compositionend',event=>{
+    delete field.dataset.composing
+    photoPreview(event)
+  })
+  updatePhotoTitleCount()
+}
+
+// Count Unicode code points, matching Python len (astral emoji are one,
+// a joined sequence consists of its individual code points).
+function normalizePhotoTitle(force=false) {
+  const field=$('dy-title')
+  if (!force && field.value===field.dataset.lastValue) return
+  field.dataset.edited='true'
+  const chars=Array.from(field.value)
+  if(chars.length>PHOTO_TITLE_LIMIT){
+    const cursor=field.selectionStart
+    field.value=chars.slice(0,PHOTO_TITLE_LIMIT).join('')
+    const position=Math.min(cursor,field.value.length)
+    field.setSelectionRange(position,position)
+  }
+  field.dataset.lastValue=field.value
+}
+
 function photoPrefs() {
-  return Object.fromEntries(prefKeys.map(k=>[k,$('dy-'+k).value]))
+  const prefs=Object.fromEntries(prefKeys.map(k=>[k,$('dy-'+k).value]))
+  if($('dy-title').dataset.edited!=='true' && typeof photoDraft.data.title==='string'){
+    prefs.title=photoDraft.data.title
+  }
+  return prefs
+}
+
+function updatePhotoTitleCount() {
+  const count=Array.from(photoPrefs().title).length
+  $('dy-title-count').textContent=count+' / '+PHOTO_TITLE_LIMIT+(count>PHOTO_TITLE_LIMIT?' （历史标题）':'')
 }
 
 // 组合复制与导出使用同一字段顺序。
@@ -552,11 +590,16 @@ function phoneBind() {
 function photoPreview(event) {
   if (event) photoDirty=true
   if (event?.target.closest('.dy-cuts')) return editCuts(event.target)
+  if(event?.target.id==='dy-title'){
+    if(event.isComposing||event.target.dataset.composing==='true')return
+    normalizePhotoTitle()
+  }
   if (event?.target.id==='dy-template' && event.target.value) {
     const t=latest('douyin_template').find(r=>r.id===event.target.value)
     for (const k of prefKeys) {
       const field=$('dy-'+k)
-      field.value=t.data[k]
+      field.value=t.data[k]??''
+      if(k==='title')normalizePhotoTitle(true)
       // 模板写入也要同步可见选项和菜单勾选状态。
       if (field.tagName==='SELECT') {
         const box=field.closest('[data-selectbox]')
@@ -567,6 +610,7 @@ function photoPreview(event) {
       }
     }
   }
+  updatePhotoTitleCount()
   phoneUpdate()
   if (event) return
   const d=photoFrames()

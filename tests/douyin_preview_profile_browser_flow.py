@@ -32,7 +32,10 @@ def test():
                 c.execute("insert into jobs values(?,?,?,?,?,?,?)",("job","完成",studio.encode(plan),"","","",studio.now()))
                 c.execute("insert into art values(?,?,?,?,?,?,?,?)",
                              ("sample","job",str(path),"保留",path.stat().st_size,"{}",digest,studio.now()))
-            version=douyin_prep.run(dict(action="save",fields=fields,version=[None,0]))
+            legacy_title="标"*25
+            fields["title"]=legacy_title
+            with studio.db() as c:
+                version=studio.save(c,douyin_prep.POST,dict(fields,name=legacy_title,state="草稿"))
             service=uvicorn.Server(uvicorn.Config(server.app,host="127.0.0.1",port=port,log_level="error",lifespan="off"))
             thread=threading.Thread(target=service.run,kwargs={"sockets":[sock]},daemon=True);thread.start()
             try:
@@ -58,6 +61,8 @@ def test():
                         expect(page.locator('#dy-phone')).to_be_visible()
                     publishing()
                     expect(page.locator(".dy-copy strong")).to_have_text("@draft account")
+                    expect(page.locator("#dy-title")).to_have_value(legacy_title)
+                    expect(page.locator("#dy-title-count")).to_contain_text("25 / 20")
                     assert requests.get(addr+"/douyin-preview-avatar").status_code==404
                     page.locator("#dy-title").fill("unsaved caption")
                     page.locator('[data-dy="profile"]').click()
@@ -89,7 +94,7 @@ def test():
                     page.reload()
                     publishing()
                     expect(page.locator(".dy-copy strong")).to_have_text("@Demo user")
-                    expect(page.locator("#dy-title")).to_have_value("preview title")
+                    expect(page.locator("#dy-title")).to_have_value(legacy_title)
                     page.set_viewport_size({"width":390,"height":844})
                     page.locator('[data-dy="profile"]').click()
                     expect(page.locator("#dy-profile-nickname")).to_have_value("Demo user")
@@ -102,7 +107,7 @@ def test():
                     expect(page.locator(".dy-copy strong")).to_have_text("@draft account")
                     assert requests.get(addr+"/douyin-preview-avatar").status_code==404
                     with studio.db() as c:
-                        assert studio.record(c,*version)["data"]["title"]=="preview title"
+                        assert studio.record(c,*version)["data"]["title"]==legacy_title
                         assert c.execute("select count(*) from records").fetchone()[0]==1
                     assert api("douyin-profile")=={"nickname":"","avatar":""}
                     with studio.db() as c:
@@ -123,6 +128,39 @@ def test():
                     page.locator('[data-art="sample"]').check()
                     page.locator('[data-op="photo"]').click()
                     expect(page.locator("#dy-title")).to_have_value("")
+                    title=page.locator("#dy-title")
+                    counter=page.locator("#dy-title-count")
+                    expect(counter).to_have_text("0 / 20")
+                    title.fill("字"*20)
+                    expect(title).to_have_value("字"*20)
+                    expect(counter).to_have_text("20 / 20")
+                    title.fill("字"*21)
+                    expect(title).to_have_value("字"*20)
+                    title.fill("")
+                    title.evaluate("""(input)=>{input.value='字'.repeat(21);
+                        input.dispatchEvent(new InputEvent('input',{bubbles:true,inputType:'insertFromPaste'}));}""")
+                    expect(title).to_have_value("字"*20)
+                    title.fill("😀"*21)
+                    expect(title).to_have_value("😀"*20)
+                    expect(counter).to_have_text("20 / 20")
+                    title.fill("")
+                    title.evaluate("""(input)=>{input.dispatchEvent(new CompositionEvent('compositionstart',{bubbles:true}));
+                        input.value='字'.repeat(21);
+                        input.dispatchEvent(new InputEvent('input',{bubbles:true,isComposing:true}));}""")
+                    expect(title).to_have_value("字"*21)
+                    title.evaluate("(input)=>input.dispatchEvent(new CompositionEvent('compositionend',{bubbles:true}))")
+                    expect(title).to_have_value("字"*20)
+                    expect(counter).to_have_text("20 / 20")
+                    title.fill("")
+                    title.focus()
+                    cdp=page.context.new_cdp_session(page)
+                    cdp.send("Input.imeSetComposition",{"text":"字"*21,"selectionStart":21,"selectionEnd":21})
+                    cdp.send("Input.insertText",{"text":"字"*21})
+                    expect(title).to_have_value("字"*20)
+                    expect(counter).to_have_text("20 / 20")
+                    cdp.detach()
+                    title.fill("")
+                    expect(counter).to_have_text("0 / 20")
                     expect(page.locator("#dy-body")).to_have_value("")
                     expect(page.locator("#dy-tags")).to_have_value("")
                     expect(page.locator("#dy-account,#dy-plan,#dy-declaration,#dy-visibility,#dy-rights")).to_have_count(0)
@@ -154,7 +192,7 @@ def test():
                     assert api("douyin-profile")["nickname"]=="empty-page profile"
                     assert not errors,errors
                     browser.close()
-                print("Real Chrome: actual publishing settings, local avatar and nickname, feed/detail, draft preserved, reload, cancel, narrow and reset; direct blank and normal preparation with real packages and mocked platform handoff")
+                print("Real Chrome: actual publishing settings, local avatar and nickname, feed/detail, draft preserved, reload, cancel, narrow and reset; direct blank and normal preparation with real packages and mocked platform handoff; 20/21 code-point title, paste and IME boundaries, legacy unchanged")
             finally:
                 service.should_exit=True;thread.join(timeout=10)
 

@@ -139,6 +139,32 @@ class PhotoTests(unittest.TestCase):
         self.assertFalse(new["platform_requirements_confirmed"])
         self.assertEqual(result["caption"],prep.caption(fields))
 
+    def test_title_limit_and_legacy(self):
+        for title in ("", "标"*20, "a"*20, "😀"*20):
+            result=prep.run(dict(self.request, action="save",fields=dict(self.fields,title=title)))
+            with studio.db() as c:
+                self.assertEqual(studio.record(c,*result)["data"]["title"],title)
+        for title in ("标"*21,"a"*21,"😀"*21):
+            for action in ("save","prepare"):
+                with self.assertRaisesRegex(ValueError,"20"):
+                    prep.run(dict(self.request,action=action,fields=dict(self.fields,title=title)))
+            with self.assertRaisesRegex(ValueError,"20"):
+                prep.run(dict(action="template",name="fixture",fields={"title":title}))
+        # Simulate a pre-existing draft from the old version, no migration.
+        legacy="标"*25
+        with studio.db() as c:
+            old_version=studio.save(c,prep.POST,dict(self.fields,title=legacy,name=legacy,state="草稿"))
+            immutable=studio.record(c,*old_version)["data"]
+        result=prep.run(dict(action="prepare",fields=dict(self.fields,title=legacy),version=old_version))
+        self.assertEqual(result["caption"].splitlines()[0],legacy)
+        with studio.db() as c:
+            self.assertEqual(studio.record(c,*old_version)["data"],immutable)
+        with self.assertRaisesRegex(ValueError,"20"):
+            prep.run(dict(action="prepare",fields=dict(self.fields,title="标"*24),version=result["version"]))
+        revised=prep.run(dict(action="save",fields=dict(self.fields,title="😀"*20),version=result["version"]))
+        with studio.db() as c:
+            self.assertEqual(studio.record(c,*revised)["data"]["title"],"😀"*20)
+
     def test_missing_changed(self):
         """缺失与外部修改必须记录失败。"""
         self.path.rename(self.path.with_suffix(".bak"))
