@@ -1291,6 +1291,7 @@ function library(kinds) {
         const current = latest(r.kind).some((x) => ref(x) === key)
         const group = r.kind === 'topic'
         const combo = ['full', 'lora'].includes(r.kind)
+        const deletable = r.kind === 'lora' && state.records.find(x=>x.id===r.id)?.rev===r.rev
         return `<article data-text="${esc((JSON.stringify(r.data)+(combo?loraSearch(r.data.workflow||'Anima',loraMembers(r)):'')).toLowerCase())}">
     <small>${esc(names[r.kind])} · v${r.rev} · ${r.stamp.slice(0, 10)} ${current ? '当前' : r.data.archived ? '已归档' : '历史'}</small>
     <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
@@ -1299,6 +1300,7 @@ function library(kinds) {
     ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
     ${group ? btn('enter', '进入工作台', key) + btn('history', '历史作品', key) : ''}
     ${current ? btn('edit', '编辑', key) + btn('archive', '归档', key) : ''}
+    ${deletable ? btn('deleteLoraCombo', '删除组合', key) : ''}
     ${current && r.kind === 'full' ? btn('default', '设为默认', key) : ''}
     ${current && r.kind === 'draft' && r.data.topic ? btn('revise', '审阅修订', key) : ''}${current && r.kind === 'proposal' ? btn('accept', '转为题材', key) : ''}
     ${current && r.kind === 'release' && r.data.state === '草稿' ? btn('handoff', '核对投稿', key) : ''}</div></article>`
@@ -2042,6 +2044,17 @@ async function action(op, key) {
     if (!await HueDialog.confirm('ComfyUI 已断开或无响应。确认启动/重启已识别的本机 ComfyUI？若有其他工作流正在生成，请先等待完成。绘序有运行或排队任务时不会重启。', {title:'恢复 ComfyUI 连接', confirmLabel:'确认恢复', danger:true})) return
     const status=await api('comfy-recover',{confirmed:true})
     paintComfy(status)
+    return
+  }
+  if (op === 'deleteLoraCombo') {
+    const r = await read(key)
+    if (r.kind !== 'lora') throw Error('只能删除 LoRA 子组合')
+    if (!await HueDialog.confirm('删除「' + r.data.name + '」及其所有可选版本？仅删除已保存的组合入口，不影响模型文件、参考图片、当前工作台配置、其他组合及历史作品或批次快照。',{title:'删除 LoRA 子组合',confirmLabel:'确认删除',danger:true})) return
+    await api('delete-lora-combo',{id:r.id,rev:r.rev,confirmed:true})
+    if (loadedCombo?.id === r.id) loadedCombo = null
+    await sync()
+    render()
+    note('已删除 LoRA 组合')
     return
   }
   if (op === 'pickCombo') return pickCombo()

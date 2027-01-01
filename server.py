@@ -23,7 +23,7 @@ from PIL import Image
 from bridge import ROOT, scan, HOME, digest, source
 from monitor import STEPS, listen
 from delivery import account_args, asset, backup, edited, handoff, sau
-from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch
+from studio import WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch, delete_lora_combo
 from workflow import SEEDS, STUDIO, catalog
 import workflow
 import anima_cards
@@ -169,8 +169,15 @@ def state(c, light=False):
         catalogs = {}
         previews = {row["id"]: json.loads(row["refs"]) for row in c.execute("select id,refs from combo_previews")}
         seen = set()
+        deleted_loras = set()
         for r in c.execute("select * from records order by rowid desc"):
             data = json.loads(r["data"])
+            # 删除标记先于早期版本出现；从可选择的组合库隐藏该编号的所有版本。
+            if r["kind"] == "lora":
+                if data.get("deleted"):
+                    deleted_loras.add(r["id"])
+                if r["id"] in deleted_loras:
+                    continue
             refs = [item["file"] for item in data.pop("refs", [])]
             custom = r["id"] not in seen and r["kind"] in ("full", "lora") and r["id"] in previews
             seen.add(r["id"])
@@ -335,6 +342,8 @@ def command(c, op, data):
         return state(c, op == "progress")
     if op == "record":
         return record(c, data["id"], data["rev"])
+    if op == "delete-lora-combo":
+        return delete_lora_combo(c, data.get("id"), data.get("rev"), data.get("confirmed"))
     if op == "save":
         if data["kind"] == "release" and data["data"].get("video"):
             path = (HOME / "videos" / data["data"]["video"]).resolve()
