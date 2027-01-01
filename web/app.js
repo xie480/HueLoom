@@ -2129,8 +2129,52 @@ function candidateFilterControls(data) {
     select('candidate-'+key,options,candidateFilters[key])+'</div>'
   ).join('')
 }
+// Metadata lives in direction for V1/V2 compatibility; never mutate the stored candidate.
+function candidateDirection(row) {
+  const original=String(row.data.direction||'')
+  let direction=original, orientation='', tracks=[], bgmStatus=''
+  const marker=/【\s*BGM\s*(?:备选|推荐|候选)?[^】]*】|(?:^|\n)\s*(?:BGM\s*(?:备选|推荐|候选)|推荐\s*BGM)\s*[:：]/i.exec(direction)
+  if(marker){
+    let tail=direction.slice(marker.index+marker[0].length).trim()
+    direction=direction.slice(0,marker.index).trim()
+    const status=/(?:抖音(?:投稿)?(?:实际)?可用性|可用性)\s*[:：]?\s*([^。；;\n]+)/.exec(tail)
+    if(status) bgmStatus=status[1].trim()
+    tail=tail.split(/(?:[。；;\n]\s*)?(?:曲目信息|曲目来源|来源链接|来源|抖音(?:投稿)?(?:实际)?可用性|可用性)\s*[:：]?|https?:\/\//i)[0]
+    const rows=tail.replace(/\r/g,'').split(/[；;\n]+/).map(x=>x.trim()).filter(Boolean)
+    tracks=rows.map(item=>{
+      let text=item.replace(/^\s*(?:\d+[.、．)）]|[-•])\s*/,'').replace(/[。；;]+$/,'').trim()
+      if(!text||/^未(?:核实|确认)|^不足/.test(text))return {title:text,meta:'',copy:false}
+      let title=text,meta=''
+      // Fullwidth parentheses in current records are credits/evidence; ASCII
+      // parentheses within a title (e.g. a pure-music edition) remain intact.
+      const credit=/^(.*?)\s*（([^（）]+)）$/.exec(title)
+      if(credit&&!/^(?:纯音(?:乐)?版?|钢琴版|伴奏版|纯享版|现场版|Live|Instrumental|Piano Version|Acoustic)$/i.test(credit[2].trim())){title=credit[1].trim();meta=credit[2].trim()}
+      else{
+        const separated=/^(.*?)\s+[—–－-]\s+(.+)$/.exec(title)
+        if(separated){title=separated[1].trim();meta=separated[2].trim()}
+      }
+      title=title.replace(/^《([^》]+)》$/,'$1').trim()
+      return {title,meta,copy:!!title&&!/https?:\/\//i.test(title)}
+    }).filter(t=>t.title).slice(0,3)
+  }
+  const shape=/(?:^|[\n。；;])\s*(?:推荐画幅|画幅建议|建议画幅)\s*[:：]\s*(横图|竖图|横版|竖版|横板|竖板)\s*(?:[（(]\s*(\d{1,3}\s*[:：]\s*\d{1,3})\s*[）)]|(\d{1,3}\s*[:：]\s*\d{1,3}))?\s*[。；;]?/.exec(direction)
+  if(shape){
+    orientation=(shape[1].startsWith('横')?'横图':'竖图')
+    const ratio=(shape[2]||shape[3]||'').replace(/\s/g,'').replace('：',':')
+    if(ratio)orientation+='（'+ratio+'）'
+    direction=(direction.slice(0,shape.index)+(shape.index>0&&/^[。；;]/.test(shape[0])?shape[0][0]:'')+direction.slice(shape.index+shape[0].length)).trim()
+  }
+  return {direction,orientation,tracks,bgmStatus}
+}
+function candidateMetadataMarkup(row,info=candidateDirection(row)){
+  return (info.orientation?'<p class="candidate-orientation"><strong>推荐画幅</strong><span>'+esc(info.orientation)+'</span></p>':'')+
+    (info.tracks.length?'<div class="candidate-bgm"><strong>推荐 BGM</strong><ul>'+info.tracks.map((track,index)=>
+      '<li>'+(track.copy?'<button type="button" class="candidate-track" data-op="copyCandidateBgm" data-key="'+esc(JSON.stringify([row.id,index]))+'" title="复制曲名">'+esc(track.title)+'</button>':'<span>'+esc(track.title)+'</span>')+
+      (track.meta?'<small>'+esc(track.meta)+'</small>':'')+'</li>').join('')+'</ul>'+
+      (info.bgmStatus?'<small class="candidate-bgm-status">投稿可用性：'+esc(info.bgmStatus)+'</small>':'')+'<small role="status" class="candidate-bgm-copy-status"></small></div>':'')
+}
 function candidateCard(row) {
-  const c = row.data
+  const c = row.data, info=candidateDirection(row)
   const title = c.title || '已删除候选'
   const metadata = [row.group,c.ip,row.category,row.date,c.title,c.summary,c.direction,c.persona,c.format,c.relationships,c.conflict,c.popularity,...(c.characters||[]),c.source?.author].join(' ').toLowerCase()
   const controls = row.status === 'pending'
@@ -2144,7 +2188,8 @@ function candidateCard(row) {
     '<h3>'+esc(title)+'</h3>'+
     (c.summary ? '<p class="candidate-summary">'+esc(c.summary)+'</p>' : '<p class="sub">已移除候选正文，保留去重记录。</p>')+
     (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
-    (c.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(c.direction)+'</p>':'')+
+    (info.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(info.direction)+'</p>':'')+
+    candidateMetadataMarkup(row,info)+
     (c.source ? '<small class="candidate-source">'+esc(c.source.author)+' · '+esc(c.source.type)+'</small>':'')+
     (c.schema_version===2 ? '<small class="candidate-prompt-count">'+esc(c.format || '精美插画')+' · '+(c.format?'Gemini 创作委托':'Anima / Krea2 创作指令')+'</small>' : '')+
     (c.panels?.length ? '<small class="candidate-prompt-count">Anima / Krea2 · '+c.panels.length+' 张独立画面</small>':'')+
@@ -2230,7 +2275,7 @@ function candidateLink(url) {
 const CANDIDATE_PROMPT_MODELS = ['Anima','Krea2']
 // V2 只提供创作框架，故事分镜数量由 Gemini 后续创作决定。
 function candidateBriefPrompt(row, model) {
-  const c=row.data, story=row.category==='小剧场', isAnima=model==='Anima'
+  const c=row.data, story=row.category==='小剧场', isAnima=model==='Anima', info=candidateDirection(row)
   const storyFormats = {
     '单图情境':'只设计一张完整、可独立理解的画面，在其中体现核心冲突。',
     '多人反应集':'共用同一故事前提，每个角色分开呈现，不要求连续剧情或相同反应；各角色的回应必须与其人设、关系匹配。避免无关角色同框。画面数由创作需要合理决定。',
@@ -2248,7 +2293,8 @@ function candidateBriefPrompt(row, model) {
     story?'小剧场形式：'+c.format:'类型：精美插画',
     story?'第一人称代入身份：'+c.persona:'',
     (story?'故事前提：':'插画情境：')+c.summary,
-    (story?'情绪/框架方向：':'构图方向：')+c.direction,
+    (story?'情绪/框架方向：':'构图方向：')+info.direction,
+    info.orientation?'推荐画幅：'+info.orientation:'',
     story?'人物关系：'+c.relationships:'',
     story?'核心情绪冲突：'+c.conflict:'',
     '原作设定依据：',
@@ -2280,13 +2326,13 @@ function candidateBriefMarkup(row) {
     '</p><div class="candidate-models">'+models+'</div></section>'
 }
 function candidateBriefDetail(row) {
-  const c=row.data, story=row.category==='小剧场'
+  const c=row.data, story=row.category==='小剧场', info=candidateDirection(row)
   return '<section><h3>'+(story?'故事框架':'插画情境')+'</h3>'+
     '<p>作品：'+esc(c.ip)+' · 角色：'+esc(c.characters.join('、'))+'</p>'+
     (story?'<p><b>形式</b> '+esc(c.format)+'</p><p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
     '<p class="candidate-body"><b>'+(story?'故事前提':'原创情境')+'</b>'+esc(c.summary)+'</p>'+
-    (story?'<p><b>人物关系</b> '+esc(c.relationships)+'</p><p><b>核心冲突</b> '+esc(c.conflict)+'</p><p><b>情绪方向</b> '+esc(c.direction)+'</p>':
-     '<p><b>构图方向</b> '+esc(c.direction)+'</p><p><b>人气依据</b> '+esc(c.popularity)+'</p>')+'</section>'+
+    (story?'<p><b>人物关系</b> '+esc(c.relationships)+'</p><p><b>核心冲突</b> '+esc(c.conflict)+'</p><p><b>情绪方向</b> '+esc(info.direction)+'</p>':
+     '<p><b>构图方向</b> '+esc(info.direction)+'</p><p><b>人气依据</b> '+esc(c.popularity)+'</p>')+candidateMetadataMarkup(row,info)+'</section>'+
     '<section><h3>原作设定依据</h3>'+c.canon.map(item=>'<p><b><a href="'+esc(item.url)+'" target="_blank" rel="noopener noreferrer">'+esc(item.title)+'</a></b></p><p class="candidate-body">'+esc(item.evidence)+'</p>').join('')+'</section>'+
     candidateBriefMarkup(row)
 }
@@ -2301,7 +2347,7 @@ function candidateAiPrompt(row, index, model) {
   if (!Number.isInteger(index) || !p) throw Error('分镜已经变化，请重新打开候选详情')
   if (!CANDIDATE_PROMPT_MODELS.includes(model)) throw Error('未知提示词模型')
   const story = row.category === '小剧场'
-  const isAnima = model === 'Anima'
+  const isAnima = model === 'Anima', info=candidateDirection(row)
   const lines = [
     isAnima?'请作为 ComfyUI Anima 二次元生图提示词专家，将下方这一张画面的创作需求转换为 Anima 可用的英文标签提示词。不要生成图片，也不要返回剧情、分析或其他分镜。':
       '请作为 ComfyUI Krea2 二次元生图提示词专家，将下方这一张画面的创作需求转换为 Krea2 可用的英文自然语言提示词。不要生成图片，也不要返回剧情、分析或其他分镜。',
@@ -2312,7 +2358,8 @@ function candidateAiPrompt(row, index, model) {
     '当前画面：第 '+(index+1)+' / '+c.panels.length+' 张（仅生成这一张）',
     c.characters?.length?'候选角色（仅按本张实际出镜选择）：'+c.characters.join('、'):'',
     c.persona?'用户代入身份：'+c.persona:'',
-    '原创方向（仅作理解，不添加其他画面的内容）：'+c.direction,
+    '原创方向（仅作理解，不添加其他画面的内容）：'+info.direction,
+    info.orientation?'推荐画幅：'+info.orientation:'',
     '本张画面：'+p.visual,
     p.caption?'本张文案（仅用于理解情绪，不要求画中文字）：'+p.caption:'',
     '',
@@ -2427,7 +2474,7 @@ function showCandidate(id) {
     '<div class="candidate-detail"><section><h3>来源与实际证据</h3><p>'+esc(c.source.title||'未填写原作标题')+' · '+esc(c.source.author)+' · '+esc(c.source.type)+' · '+esc(c.source.published_at||'发布时间未核实')+'</p>'+
     candidateLink(c.source.url)+'<p class="candidate-body">'+esc(c.source.evidence)+'</p></section>'+
     (c.schema_version===2?candidateBriefDetail(row):
-    '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(c.direction)+'</p>'+
+    '<section><h3>原创方向</h3><p class="candidate-body">'+esc(c.summary)+'</p><p>'+esc(candidateDirection(row).direction)+'</p>'+candidateMetadataMarkup(row)+
     (c.persona?'<p><b>第一人称代入</b> '+esc(c.persona)+'</p>':'')+
     '<p>IP：'+esc(c.ip||row.group)+' · 角色：'+esc(c.characters.join('、')||'未指定')+'</p></section>'+
     '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供 Anima（英文标签）与 Krea2（英文自然语言）两份独立指令。复制后粘贴给任意 AI 获取对应正负向提示词，不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
@@ -2765,6 +2812,14 @@ async function action(op, key, button) {
   if (op === 'candidateFile') return $('candidateFileInput').click()
   if (op === 'candidateDetail') return showCandidate(key)
   if (op === 'candidateQuickCopy') return candidateQuickCopy(key,button)
+  if (op === 'copyCandidateBgm') {
+    const [id,index]=JSON.parse(key), track=candidateDirection(candidateRow(id)).tracks[index]
+    if(!track?.copy)throw Error('曲目已变化，请刷新候选')
+    await navigator.clipboard.writeText(track.title)
+    const status=button.closest('.candidate-bgm')?.querySelector('.candidate-bgm-copy-status')
+    if(status){status.textContent='已复制';setTimeout(()=>{status.textContent=''},1800)}
+    return
+  }
   if (op === 'copyCandidateQuick') {
     const [id,index,model]=JSON.parse(key)
     await navigator.clipboard.writeText(candidateAiPrompt(candidateRow(id),index,model))

@@ -64,6 +64,8 @@ def test():
                        brief("reaction",form="多人反应集",title="合成多人反应"),
                        brief("series",form="连续小剧场",title="合成连续"),
                        brief("illustration",group="Nikke",category="精美插画",title="合成插画")]
+                items[-1]["direction"]="推荐画幅：横图（16:9）。合成构图方向。【BGM备选·仅投稿参考，不写入剧情/分镜/生图提示词】Piano: A Beautiful Song（Piano Collections NieR:Automata）；幻昼3.0 (纯音版)（合成作者）；City In Slow time（Prologue，公开榜元数据）。曲目来源：https://example.org/music；抖音投稿可用性未核验。"
+                items[0]["direction"]="合成原创框架。\n【BGM备选·仅投稿参考】\n1. Someone In The Crowd(纯音乐) — BlastW\n2. Tomorrow — Kevin Penkin\n3. Piano: Vague Hope — Piano Collections NieR:Automata\n可用性：未核验"
                 fixture=root/"v2.json"
                 packet=bundle_v2(items)
                 fixture.write_text(json.dumps(packet,ensure_ascii=False),encoding="utf-8")
@@ -110,6 +112,39 @@ def test():
                     page.locator('#candidateFileInput').set_input_files(fixture)
                     page.locator('#hue-dialog-confirm').click()
                     expect(page.locator('.candidate-card')).to_have_count(4)
+                    art=page.locator('[data-candidate-id="illustration"]')
+                    expect(art.locator('.candidate-orientation')).to_have_text("推荐画幅横图（16:9）")
+                    expect(art.locator('.candidate-direction')).to_have_text("原创方向 合成构图方向。")
+                    expect(art.locator('.candidate-track')).to_have_count(3)
+                    for i,title in enumerate(("Piano: A Beautiful Song","幻昼3.0 (纯音版)","City In Slow time")):
+                        button=art.locator('.candidate-track').nth(i)
+                        expect(button).to_have_text(title)
+                        button.focus()
+                        page.keyboard.press("Enter")
+                        assert page.evaluate("navigator.clipboard.readText()")==title
+                    story=page.locator('[data-candidate-id="single"]')
+                    expect(story.locator('.candidate-orientation')).to_have_count(0)
+                    expect(story.locator('.candidate-track')).to_have_count(3)
+                    story.locator('.candidate-track').first.click()
+                    assert page.evaluate("navigator.clipboard.readText()")=="Someone In The Crowd(纯音乐)"
+                    expect(page.locator('[data-candidate-id="reaction"] .candidate-bgm')).to_have_count(0)
+                    art.locator('[data-op="candidateDetail"]').click()
+                    expect(page.locator('#sheet .candidate-track')).to_have_count(3)
+                    page.locator('#sheet .candidate-track').nth(1).click()
+                    assert page.evaluate("navigator.clipboard.readText()")=="幻昼3.0 (纯音版)"
+                    page.locator('#sheet').get_by_role("button",name="复制Anima提示词").click()
+                    copied=page.evaluate("navigator.clipboard.readText()")
+                    assert "推荐画幅：横图（16:9）" in copied
+                    assert "Piano: A Beautiful Song" not in copied and "https://example.org/music" not in copied and "BGM备选" not in copied
+                    page.locator('#modal [data-op="close"]').click()
+                    art.scroll_into_view_if_needed()
+                    page.screenshot(path=str(test_root/"candidate-orientation-bgm-desktop.png"))
+                    page.set_viewport_size({"width":390,"height":844})
+                    art.scroll_into_view_if_needed()
+                    assert art.locator('.candidate-track').nth(1).bounding_box()["width"] <= 390
+                    page.screenshot(path=str(test_root/"candidate-orientation-bgm-mobile.png"))
+                    page.set_viewport_size({"width":1440,"height":950})
+
                     page.locator('[aria-controls="candidate-date-menu"]').click()
                     page.locator('#candidate-date-menu').get_by_role("option",name="全部日期",exact=True).click()
                     expect(page.locator('.candidate-card')).to_have_count(5)
