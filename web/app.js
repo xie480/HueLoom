@@ -132,7 +132,15 @@ function upgradeKreaTriggers(config, catalog) {
 }
 
 function validPositiveSlots(slots) {
-  return slots === undefined || (Array.isArray(slots) && slots.every(text => typeof text === 'string'))
+  return slots === undefined || (Array.isArray(slots) && slots.every(slot =>
+    typeof slot === 'string' || (slot && typeof slot === 'object' && !Array.isArray(slot) &&
+    typeof slot.name === 'string' && typeof slot.text === 'string' && typeof slot.enabled === 'boolean')))
+}
+function normalizePositiveSlots(slots = []) {
+  // 老草稿、完整组合和历史任务的字符串槽位默认开启，原文不变。
+  return slots.map(slot => typeof slot === 'string'
+    ? {name:'', text:slot, enabled:true}
+    : {name:slot.name, text:slot.text, enabled:slot.enabled})
 }
 
 function validDraft(draft, catalog) {
@@ -447,7 +455,7 @@ async function load(name, config = null, binding = null, restore = !config) {
   if (!validPositiveSlots(config?.positive_slots)) throw Error('正向提示词槽位格式无效')
   spec = next
   values = structuredClone(config?.values || spec.values)
-  positiveSlots = [...(config?.positive_slots || [])]
+  positiveSlots = normalizePositiveSlots(config?.positive_slots)
   if (!config) for (const key of seeds[name]) values[key] = null
   overwriteUpscale = name === "Anima" && Boolean(values["2189/switch"]) && restored && config?.overwrite_upscale === true
   fields = values[studio] ? JSON.parse(values[studio]) : []
@@ -470,7 +478,7 @@ async function load(name, config = null, binding = null, restore = !config) {
 // 生成可保存的完整配置，保留未显示字段。
 function config() {
   if (fields.length) values[studio] = JSON.stringify(fields)
-  return { name: spec.name, version: spec.version, values, positive_slots: [...positiveSlots], [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
+  return { name: spec.name, version: spec.version, values, positive_slots: positiveSlots.map(slot=>({...slot})), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -495,22 +503,29 @@ function input(key, label, large = false) {
   return `<label>${esc(label)}${large ? `<textarea class="hero" ${attr}>${esc(v)}</textarea>` : `<input ${attr} type="${num ? 'number' : 'text'}" step="any" value="${esc(v)}" placeholder="${num ? '随机' : ''}">`}</label>`
 }
 
-// 生成 Studio 原始字段，独立恢复文本和启停状态。
+// 生成 Studio 原始字段，保留文本和启停状态。
 function field(f, i) {
   return `<div><label class="switch"><span>${esc(f.label)} · ${f.pane === 'negative' ? '负向' : '正向'} ${i + 1}</span><input type="checkbox" data-enable="${i}" ${f.enabled ? 'checked' : ''}></label>
-  <textarea class="${f.pane === 'positive' ? 'hero' : ''}" aria-label="${esc(f.label)}" data-field="${i}">${esc(f.text)}</textarea>${btn('resetField', '恢复', i)}</div>`
+  <textarea class="${f.pane === 'positive' ? 'hero' : ''}" aria-label="${esc(f.label)}" data-field="${i}">${esc(f.text)}</textarea></div>`
 }
 
-// 槽位只编辑额外正向文本，不改变原生提示词字段。
+// 槽位独立命名和启停，不改变原生提示词字段。
+function positiveSlotLabel(slot, i) {
+  return slot.name.trim() || '正向槽位 '+(i+1)
+}
 function positiveSlotsMarkup() {
-  return positiveSlots.map((text,i) => `<div class="prompt-slot"><div class="prompt-slot-head"><label for="positiveSlot${i}">正向槽位 ${i+1}</label><button type="button" class="quiet" data-op="removePositiveSlot" data-key="${i}" aria-label="移除正向槽位 ${i+1}">移除</button></div><textarea id="positiveSlot${i}" data-positive-slot="${i}">${esc(text)}</textarea></div>`).join('')
+  return positiveSlots.map((slot,i) => `<div class="prompt-slot" data-enabled="${slot.enabled}">
+    <div class="prompt-slot-head"><input class="prompt-slot-name" type="text" data-positive-slot-name="${i}" aria-label="槽位 ${i+1} 名称" placeholder="正向槽位 ${i+1}" value="${esc(slot.name)}">
+      <label class="prompt-slot-toggle">启用<input type="checkbox" data-positive-slot-enabled="${i}" aria-label="启用槽位 ${i+1}" ${slot.enabled?'checked':''}></label>
+      <button type="button" class="quiet" data-op="removePositiveSlot" data-key="${i}" aria-label="移除正向槽位 ${i+1}">移除</button>
+    </div><textarea id="positiveSlot${i}" aria-label="${esc(positiveSlotLabel(slot,i))}" data-positive-slot="${i}">${esc(slot.text)}</textarea></div>`).join('')
     + btn('addPositiveSlot','＋ 新增正向槽位','','quiet')
 }
 function positiveSlotsPanel() {
   return '<div id="positiveSlots" class="positive-slots">'+positiveSlotsMarkup()+'</div>'
 }
 function changePositiveSlots(index) {
-  if (index === null) positiveSlots.push('')
+  if (index === null) positiveSlots.push({name:'',text:'',enabled:true})
   else {
     if (!Number.isInteger(index) || index < 0 || index >= positiveSlots.length) return
     positiveSlots.splice(index,1)
@@ -1860,7 +1875,6 @@ async function action(op, key) {
   if (op === 'backup') return note(await api('backup'))
   if (op === 'addPositiveSlot') return changePositiveSlots(null)
   if (op === 'removePositiveSlot') return changePositiveSlots(Number(key))
-  if (op === 'resetField') fields[key] = JSON.parse(spec.values[studio])[key]
   if (op === 'off') for (const c of spec.cards) values[keys(c)[0]] = false
   if (op === 'offGroup') {
     if (!cardGroups().includes(key)) throw Error('未知 LoRA 分组')
@@ -1872,7 +1886,7 @@ async function action(op, key) {
     return
   }
   if (op === 'detach') topic = null
-  if (['resetField','off','detach'].includes(op)) saveWorkbench()
+  if (['off','detach'].includes(op)) saveWorkbench()
   if (op === 'copyPositive') {
     const result = await api('positive-prompt', { id: key })
     await navigator.clipboard.writeText(stripAtTriggerTags(result.positive))
@@ -2240,7 +2254,16 @@ function onInput({ target: el }) {
     if ($('batchCountTotal')) $('batchCountTotal').textContent=batchCountTotal()
   }
   if (d.field !== undefined) fields[d.field].text = el.value
-  if (d.positiveSlot !== undefined) positiveSlots[Number(d.positiveSlot)] = el.value
+  if (d.positiveSlot !== undefined) positiveSlots[Number(d.positiveSlot)].text = el.value
+  if (d.positiveSlotName !== undefined) {
+    const index = Number(d.positiveSlotName)
+    positiveSlots[index].name = el.value
+    $('positiveSlot'+index).setAttribute('aria-label',positiveSlotLabel(positiveSlots[index],index))
+  }
+  if (d.positiveSlotEnabled !== undefined) {
+    positiveSlots[Number(d.positiveSlotEnabled)].enabled = el.checked
+    el.closest('.prompt-slot').dataset.enabled = String(el.checked)
+  }
   if (d.enable !== undefined) fields[d.enable].enabled = el.checked
   if (d.art) el.checked ? chosen.add(d.art) : chosen.delete(d.art)
   if (['search', 'category', 'status'].includes(el.id)) narrow()
@@ -2266,7 +2289,7 @@ function onInput({ target: el }) {
     values['2177:2180/value'] = !!preset.positive.trim()
     render()
   }
-  if (d.param || d.form || d.field !== undefined || d.positiveSlot !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
+  if (d.param || d.form || d.field !== undefined || d.positiveSlot !== undefined || d.positiveSlotName !== undefined || d.positiveSlotEnabled !== undefined || d.enable !== undefined || el.id === 'aspect') saveWorkbench()
 }
 
 // 异步处理期间锁定当前按钮，避免双击重复操作。

@@ -65,7 +65,7 @@ The initial release directly supports **Anima** and **Krea 2**, controlling exis
 
 | Capability | Details |
 | :--- | :--- |
-| Prompts | Edit positive and negative prompts and original Prompt Studio fields; supports standalone test prompts and add/remove positive prompt slots, joined in display order with empty slots skipped. Krea 2 second-stage and negative prompts remain independent. Pasting into positive prompts automatically strips @ trigger words |
+| Prompts | Edit positive and negative prompts and original Prompt Studio fields; supports standalone test prompts and add/remove, name, and independently enable positive prompt slots, joined in display order with disabled and empty slots skipped. Krea 2 second-stage and negative prompts remain independent. Pasting into positive prompts automatically strips @ trigger words |
 | Model presets | Browse original model presets and multiple reference images; load matching parameters in one click |
 | LoRA cards | Separate art-style and auxiliary-style categories; toggle independently, adjust weights, inspect triggers, and save display aliases |
 | Dynamic cards | Add, remove, or reorder Anima style / auxiliary-style and Krea2 first- and second-pass nodes by dragging or buttons; supports bulk reference upload, replacement, unlinking, and cover selection |
@@ -78,7 +78,7 @@ The first visit uses the actual workflow defaults; subsequent visits restore the
 
 Everyday generation supports free creation without linking a topic; a blank title receives a random name, the default candidate count is one, and characters and storyboard panels may be left blank.
 
-The optional positive slots are appended in display order after the main positive prompt, skipping blanks. Workbench drafts are stored per model; full combinations and batch snapshots retain the original slots. Per-line storyboard overrides replace the main positive prompt, including the extra slots.
+Optional positive slots support inline names and independent toggles. Enabled nonempty slots are appended in display order after the main positive prompt; disabled text is retained but omitted from generation. Legacy string slots default to enabled. Workbench drafts are stored per model; full combinations and batch snapshots retain the original slots. Per-line storyboard overrides replace the main positive prompt, including the extra slots.
 
 Krea2 preserves the native rgthree first- and second-pass loaders. Dynamic cards actually add or remove their LoRA inputs; empty groups pass the model and CLIP through directly, preserving sampling chains and load order. Each card has configurable trigger words, prepended automatically to the corresponding stage's independent positive prompt when enabled with nonzero effective weight; original inputs are not overwritten and negative prompts are unaffected. Older layouts remain compatible. Anima card layouts compile from the actual API graph, automatically wiring previous links, main-chain output, and trigger ports when cards are added or removed. Original ComfyUI JSON is a read-only baseline, and saved complete presets retain their layouts. Dragging or moving cards up/down changes their display position only, not LoRA load order. The picker fetches a new model list from ComfyUI or can explicitly refresh via "Refresh LoRA list" after model file copying without restarting the service.
 

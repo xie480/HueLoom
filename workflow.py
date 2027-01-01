@@ -207,11 +207,22 @@ def krea_prompt(base, members):
 
 
 def positive_slot_texts(config):
-    """校验绘序附加正向槽位；旧配置可不含此字段。"""
+    """读取旧字符串或命名槽位，仅拼接开启且非空的正文。"""
     slots = config.get("positive_slots", [])
-    if not isinstance(slots, list) or not all(isinstance(text, str) for text in slots):
-        raise ValueError("正向提示词槽位必须为文本列表")
-    return [text.strip(" ,\t\r\n") for text in slots if text.strip(" ,\t\r\n")]
+    if not isinstance(slots, list):
+        raise ValueError("正向提示词槽位必须为列表")
+    texts = []
+    for slot in slots:
+        if isinstance(slot, str):
+            text, enabled = slot, True
+        elif (isinstance(slot, dict) and isinstance(slot.get("name"), str)
+              and isinstance(slot.get("text"), str) and type(slot.get("enabled")) is bool):
+            text, enabled = slot["text"], slot["enabled"]
+        else:
+            raise ValueError("正向提示词槽位格式无效")
+        if enabled and (text := text.strip(" ,\t\r\n")):
+            texts.append(text)
+    return texts
 
 
 def append_positive_slots(base, slots):
@@ -248,7 +259,7 @@ def compile_plan(config, job):
     config = dict(config)
     slots = positive_slot_texts(config)
     if "positive_slots" in config:
-        config["positive_slots"] = list(config["positive_slots"])
+        config["positive_slots"] = deepcopy(config["positive_slots"])
     name = config["name"]
     layout = config.get("anima_layout" if name == "Anima" else "krea_layout", anima_cards.empty_layout())
     spec = catalog(name, layout)
