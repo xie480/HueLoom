@@ -1123,7 +1123,7 @@ async function pickReferenceGallery(confirmOp, confirmKey, draft=false) {
     const title=a.info?.title || plan?.title || a.id
     const url='/media/art/'+encodeURIComponent(a.id)
     const terms=[title,plan?.character,plan?.date,a.status].join(' ').toLowerCase()
-    return `<article class="ref-gallery-card" data-ref-gallery-card="${esc(terms)}">
+    return `<article class="ref-gallery-card" data-select-card data-ref-gallery-card="${esc(terms)}">
       <a href="${url}" data-image-preview aria-haspopup="dialog" title="预览原图"><img loading="lazy" src="${url}?thumb=true" alt="${esc(title)}"></a>
       <label><input type="checkbox" data-ref-gallery-id="${esc(a.id)}" ${draft && editing.previewDraft.ids.includes(a.id)?'checked':''} aria-label="${esc('选择 '+title)}"><span>${esc(title)}<small>${esc(a.status)}</small></span></label></article>`
   }).join('')
@@ -1241,7 +1241,7 @@ function cards() {
       const [on,file,w,t] = keys(c)
       const name = cardName(c)
       const text = String(values[file] || '')
-      return `<div class="card" data-group="${esc(group)}" data-card-id="${esc(c.id)}" data-text="${esc((name+' '+text).toLowerCase())}">
+      return `<div class="card" data-select-card data-group="${esc(group)}" data-card-id="${esc(c.id)}" data-text="${esc((name+' '+text).toLowerCase())}">
         <div class="card-main"><div class="card-title"><b>${esc(name)}</b>${btn('renameCard','命名',c.id,'quiet')}${`<button type="button" class="quiet lora-drag" draggable="true" data-drag-card="${esc(c.id)}" title="拖动调整卡片位置，不改变加载顺序" aria-label="拖动调整 LoRA 卡片位置">↕</button>${btn('deleteAnimaCard','移除',c.id,'quiet')}`}</div><small class="card-identifier">#${esc(c.id)} · ${esc(text.split('\\').pop())}</small>${input(on,'启用') + input(w,'权重')}</div>
         ${managedCardReferences(c)}
         ${`<div class="lora-order-controls">${btn('moveAnimaUp','↑ 上移',c.id,'quiet')}${btn('moveAnimaDown','↓ 下移',c.id,'quiet')}</div>`}
@@ -1570,7 +1570,7 @@ function gallery(items = state.art, compact = false) {
           a.info.note,
           loraSearch(loras.workflow,loras.members),
         ].join(' ')
-        return `<article class="art-card" data-text="${esc(text.toLowerCase())}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date}${upscaleLabel}${compact?'':photoPublished(id)}</small>
+        return `<article class="art-card" data-select-card data-text="${esc(text.toLowerCase())}"><div class="art-card-header"><small>${esc(p.group)} / ${p.date}${upscaleLabel}${compact?'':photoPublished(id)}</small>
     <label class="art-select" title="${compact?'保留此成果':'选择对比或批处理'}"><input type="checkbox" ${compact?'data-batch-art':'data-art'}="${esc(id)}" aria-label="${esc('选择作品：' + (a.info.title || p.title))}" ${(compact?batchChosen:chosen).has(id) ? 'checked' : ''}></label></div>
     <h3>${esc(a.info.title || p.title)}</h3>
     ${
@@ -3518,12 +3518,66 @@ function installPageJump() {
   schedule()
 }
 
+
+// Selection cards opt in; ordinary parameter controls and action-only cards do not.
+function installCardSelection() {
+  const exclusions='a,button,label,input,textarea,select,summary,img,picture,video,canvas,svg,[role="button"],[role="checkbox"],[contenteditable],[draggable="true"]'
+  const threshold=8
+  let press=null, released=null
+  function targetCard(event) {
+    const target=event.target
+    if(!(target instanceof Element))return null
+    const card=target.closest('[data-select-card]')
+    if(!card||target.closest(exclusions)||card.closest('[inert],[aria-disabled="true"]'))return null
+    const checkboxes=card.querySelectorAll('input[type="checkbox"]')
+    if(checkboxes.length!==1||checkboxes[0].matches(':disabled')||checkboxes[0].readOnly)return null
+    // A full-width title or metadata row may still have real blank space. Hit-test
+    // rendered text instead of treating its entire parent rectangle as text.
+    for(const node of target.childNodes) {
+      if(node.nodeType!==Node.TEXT_NODE||!node.textContent.trim())continue
+      const range=document.createRange()
+      range.selectNodeContents(node)
+      if([...range.getClientRects()].some(r=>event.clientX>=r.left&&event.clientX<=r.right&&event.clientY>=r.top&&event.clientY<=r.bottom))return null
+    }
+    return {card,checkbox:checkboxes[0]}
+  }
+  const moved=event=>Math.hypot(event.clientX-press.x,event.clientY-press.y)>threshold
+  document.addEventListener('pointerdown',event=>{
+    press=released=null
+    if(!event.isPrimary||event.button!==0||event.altKey||event.ctrlKey||event.metaKey||event.shiftKey)return
+    const selection=targetCard(event)
+    if(selection)press={...selection,id:event.pointerId,x:event.clientX,y:event.clientY}
+  },true)
+  document.addEventListener('pointermove',event=>{
+    if(press&&press.id===event.pointerId&&moved(event))press=null
+  },true)
+  document.addEventListener('pointerup',event=>{
+    const selection=targetCard(event)
+    released=press&&press.id===event.pointerId&&!moved(event)&&selection?.card===press.card&&selection.checkbox===press.checkbox?press:null
+    press=null
+  },true)
+  const cancel=()=>{press=released=null}
+  document.addEventListener('pointercancel',cancel,true)
+  document.addEventListener('dragstart',cancel,true)
+  document.addEventListener('click',event=>{
+    const prior=released
+    released=null
+    if(!prior||event.detail===0||event.defaultPrevented||!window.getSelection()?.isCollapsed)return
+    const selection=targetCard(event)
+    if(selection?.card!==prior.card||selection.checkbox!==prior.checkbox)return
+    event.preventDefault()
+    // Use the checkbox's native click/input/change path, not a parallel state toggle.
+    prior.checkbox.click()
+  },true)
+}
+
 async function start() {
   installPageJump()
   HueDialog.bindBackdrop($('modal'),dismissSheet)
   $('modal').addEventListener('cancel',event=>{event.preventDefault();dismissSheet()})
   initPreview()
   installAnimaDrag()
+  installCardSelection()
   document.addEventListener('input', onInput)
   document.addEventListener('paste', onPositivePaste)
   document.addEventListener('focusout', event=>{
