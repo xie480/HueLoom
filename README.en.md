@@ -143,6 +143,8 @@ See the [comic editor guide](docs/comic-editor.md).
 
 ### 06 · Publishing handoff and review
 
+The publishing page includes a local preview profile for a Douyin nickname and avatar, shown in the simulated feed and detail views. It does not change the actual account or posting draft and is not included in the exported submission package.
+
 Choose final assets, prepare the title, description, tags, asset order, target account, collection, and schedule, then enter the target platform's publishing workflow.
 
 | Platform | Publishing method |

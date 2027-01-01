@@ -23,6 +23,7 @@ from PIL import Image
 from bridge import ROOT, scan, HOME, digest, source
 from monitor import STEPS, listen
 import douyin_prep
+import douyin_profile
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import (WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch,
                     delete_combo, move_combo_category, mutate_combo_category, combo_category)
@@ -84,6 +85,10 @@ async def local(request: Request, call_next):
         length = headers.get("content-length")
         if length and (not length.isdigit() or int(length) > 56 * 1024 * 1024):
             return JSONResponse({"error": "参考图请求超过大小限制"}, status_code=413)
+    if request.url.path == "/api/douyin-profile-save":
+        length = headers.get("content-length")
+        if length and (not length.isdigit() or int(length) > 4 * 1024 * 1024 + 4096):
+            return JSONResponse({"error": "头像不能超过 3 MB"}, status_code=413)
     if browser_lifecycle.stopping:
         return JSONResponse({"error": "绘序正在安全退出，请重新启动服务"}, status_code=503)
     browser_lifecycle.http_active += 1
@@ -657,10 +662,23 @@ def edit_combo_refs(data):
         return {"id": item["id"], "rev": item["rev"], "refs": refs}
 
 
+@app.get("/douyin-preview-avatar")
+def douyin_preview_avatar():
+    try:
+        avatar = douyin_profile.avatar()
+        return Response(avatar, media_type="image/png") if avatar else Response(status_code=404)
+    except (OSError, ValueError, KeyError):
+        return Response(status_code=404)
+
+
 @app.post("/api/{op}")
 def execute(op: str, data: dict):
     """处理本机命令，长耗时 I/O 不持有写事务。"""
     try:
+        if op == "douyin-profile":
+            return douyin_profile.public()
+        if op == "douyin-profile-save":
+            return douyin_profile.save(data)
         if op == "douyin":
             return douyin_prep.run(data)
         if op == "folder":
