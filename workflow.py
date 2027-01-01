@@ -40,6 +40,7 @@ PROFILE = {
 }
 STUDIO = "1945/advanced_fields"
 SEEDS = {"Anima": ["890:1864/seed"], "Krea2": ["504/seed", "19/seed"]}
+SEED_MODES = frozenset(("random", "default", "custom"))
 SAVERS = {"Anima": ["775"], "Krea2": ["512", "515"]}
 PRE_UPSCALE_SAVER = "900105"
 LOCKED = {
@@ -254,6 +255,33 @@ def with_anima_positive_slots(fields, slots):
     return fields
 
 
+def resolve_generation_seeds(config, values, spec):
+    """Freeze selected modes and actual seeds without rewriting old snapshots."""
+    keys = SEEDS[spec["name"]]
+    modes = config.get("seed_modes")
+    resolved = config.get("seed_modes_resolved", False)
+    if type(resolved) is not bool:
+        raise ValueError("种子冻结状态无效")
+    if modes is None and "seed_modes" not in config and not resolved:
+        modes = {key: "random" if values[key] is None else "custom" for key in keys}
+    if (not isinstance(modes, dict) or set(modes) != set(keys)
+            or any(not isinstance(mode,str) or mode not in SEED_MODES for mode in modes.values())):
+        raise ValueError("种子模式无效")
+    for key, mode in modes.items():
+        if not resolved:
+            if mode == "random":
+                values[key] = randbelow(2**52)
+            elif mode == "default":
+                values[key] = spec["values"][key]
+        value = values[key]
+        if type(value) is not int or not 0 <= value < 2**53:
+            raise ValueError("种子必须为 0 至 9007199254740991 的整数")
+        if mode == "default" and value != spec["values"][key]:
+            raise ValueError("默认种子与原工作流不一致")
+    config["seed_modes"] = dict(modes)
+    config["seed_modes_resolved"] = True
+
+
 def compile_plan(config, job):
     """编译已选版本与输入；只改 API 副本，不接受客户端传入节点或连接。"""
     config = dict(config)
@@ -278,9 +306,7 @@ def compile_plan(config, job):
         graph, _ = anima_cards.effective_graph(graph, nodes, layout)
     else:
         graph = krea_cards.effective_graph(graph, layout)
-    for key in SEEDS[name]:
-        if values[key] is None:
-            values[key] = randbelow(2**52)
+    resolve_generation_seeds(config, values, spec)
     active = []
     if name == "Anima":
         preset = next((p for p in spec["presets"] if p["model"] == values[PROFILE["model"]]), None)

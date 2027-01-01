@@ -13,6 +13,8 @@ const names = {
 }
 const studio = '1945/advanced_fields'
 const seeds = { Anima: ['890:1864/seed'], Krea2: ['504/seed', '19/seed'] }
+const seedChoices = [['random','随机'],['default','默认'],['custom','自定义']]
+let seedModes = {}
 const $ = (id) => document.getElementById(id)
 let state,
   spec,
@@ -202,11 +204,41 @@ function normalizePositiveSlots(slots = []) {
     : {name:slot.name, text:slot.text, enabled:slot.enabled})
 }
 
+function validSeedModes(modes, name) {
+  return modes === undefined || (modes && typeof modes === 'object' && !Array.isArray(modes)
+    && Object.keys(modes).length === seeds[name].length
+    && seeds[name].every(key=>seedChoices.some(([mode])=>modes[key]===mode)))
+}
+
+function restoreSeedModes(config, catalog) {
+  if (!validSeedModes(config?.seed_modes,catalog.name)) throw Error('种子模式无效')
+  return Object.fromEntries(seeds[catalog.name].map(key=>[
+    key,config?.seed_modes?.[key] || (config?.values[key] == null?'random':'custom'),
+  ]))
+}
+
+function effectiveSeed(key) {
+  return seedModes[key] === 'random' ? null : seedModes[key] === 'default' ? spec.values[key] : values[key]
+}
+
+function validSeed(value) {
+  return Number.isSafeInteger(value) && value>=0
+}
+
+function assertSeedInputs() {
+  for (const [i,key] of seeds[spec.name].entries()) {
+    if (seedModes[key] === 'custom' && !validSeed(values[key])) {
+      const label=i?'二采种子':'种子'
+      throw Error(label+'请输入 0 至 '+Number.MAX_SAFE_INTEGER+' 的整数')
+    }
+  }
+}
+
 function validDraft(draft, catalog) {
   if (!draft || draft.config?.name !== catalog.name ||
       draft.config.version !== catalog.version ||
       !draft.config.values || typeof draft.config.values !== 'object' ||
-      !validPositiveSlots(draft.config.positive_slots)) return false
+      !validPositiveSlots(draft.config.positive_slots) || !validSeedModes(draft.config.seed_modes,catalog.name)) return false
   const saved = draft.config.values
   const defaults = catalog.values
   if (Object.keys(saved).length !== Object.keys(defaults).length) return false
@@ -518,7 +550,8 @@ async function load(name, config = null, binding = null, restore = !config) {
   // 折叠只属于工作台草稿，不改变组合内容或生成快照。
   const savedCollapse = restored && Array.isArray(draft.positiveSlotCollapsed) ? draft.positiveSlotCollapsed : []
   positiveSlotCollapsed = positiveSlots.map((_,i)=>savedCollapse[i] === true)
-  if (!config) for (const key of seeds[name]) values[key] = null
+  seedModes = restoreSeedModes(config,spec)
+  for (const key of seeds[name]) values[key] = effectiveSeed(key)
   overwriteUpscale = name === "Anima" && Boolean(values["2189/switch"]) && restored && config?.overwrite_upscale === true
   fields = values[studio] ? JSON.parse(values[studio]) : []
   topic = restored ? restoredTopic : binding
@@ -541,8 +574,9 @@ async function load(name, config = null, binding = null, restore = !config) {
 function config() {
   if (fields.length) values[studio] = JSON.stringify(fields)
   const snapshotValues = normalizedValues(values)
+  for (const key of seeds[spec.name]) snapshotValues[key] = effectiveSeed(key)
   if (fields.length) snapshotValues[studio] = JSON.stringify(fields.map(f=>({...f,text:withTrailingComma(f.text)})))
-  return { name: spec.name, version: spec.version, values:snapshotValues, positive_slots: positiveSlots.map(slot=>({...slot,text:withTrailingComma(slot.text)})), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
+  return { name: spec.name, version: spec.version, values:snapshotValues, seed_modes:{...seedModes}, positive_slots: positiveSlots.map(slot=>({...slot,text:withTrailingComma(slot.text)})), [layoutKey(spec.name)]:spec[layoutKey(spec.name)], overwrite_upscale: spec.name === "Anima" && Boolean(values["2189/switch"]) && overwriteUpscale }
 }
 
 // 将原节点值映射为可编辑控件。
@@ -565,6 +599,24 @@ function input(key, label, large = false) {
     return `<label class="switch">${esc(label)}<input ${attr} type="checkbox" ${v ? 'checked' : ''}></label>`
   const num = typeof v === 'number' || v === null
   return `<label>${esc(label)}${large ? `<textarea class="hero" ${attr}>${esc(v)}</textarea>` : `<input ${attr} type="${num ? 'number' : 'text'}" step="any" value="${esc(v)}" placeholder="${num ? '随机' : ''}">`}</label>`
+}
+
+function customSeedInput(key, i) {
+  if (seedModes[key]!=='custom') return ''
+  const label=i?'二采种子':'种子'
+  return `<input data-param="${esc(key)}" type="number" min="0" max="${Number.MAX_SAFE_INTEGER}" step="1" aria-label="${label}数值" value="${esc(values[key])}" placeholder="输入种子">`
+}
+function seedControl(key,i) {
+  const label=i?'二采种子':spec.name==='Krea2'?'首采种子':'种子'
+  return `<div class="seed-control"><label>${label}${select('seedMode'+i,seedChoices,seedModes[key])}</label><div id="seedValue${i}">${customSeedInput(key,i)}</div></div>`
+}
+function setSeedMode(i,mode) {
+  const key=seeds[spec.name][i]
+  if (!key || !seedChoices.some(([choice])=>choice===mode)) return
+  seedModes[key]=mode
+  values[key]=effectiveSeed(key)
+  $('seedValue'+i).innerHTML=customSeedInput(key,i)
+  saveWorkbench()
 }
 
 // 生成 Studio 原始字段，保留文本和启停状态。
@@ -1029,7 +1081,7 @@ function desk() {
   ])}</label>
   <div class="dimension-heading"><small>分辨率</small>${btn('swapDimensions','⇄ 横竖互换','','quiet')}</div>
   <div class="pair">${input(dims[0], '宽度')}${input(dims[1], '高度')}</div>
-  ${seeds[spec.name].map((k, i) => input(k, i ? '二采种子' : '种子 · 留空随机')).join('')}
+  ${seeds[spec.name].map(seedControl).join('')}
   ${Object.entries(switches)
     .map(([k, v]) => input(k, v))
     .join('')}
@@ -1335,6 +1387,7 @@ function refreshSnapshotQueue() {
   if(generate) generate.textContent=generationButtonLabel()
 }
 function currentGenerationPayload() {
+  assertSeedInputs()
   const scenes=normalizeScenes(form.scenes).split('\n').filter(line=>line.trim())
   const count=Number(form.count || 1)
   if(!Number.isInteger(count)||count<1||count*Math.max(1,scenes.length)>100)
@@ -1701,7 +1754,7 @@ function editor(kind, existing = null, copy = false) {
   const data = structuredClone(existing?.data || { name: '' })
   const labels = { name: '名称 / 标题' }
   if (copy) data.name += ' · 副本'
-  if (kind === 'full' && !existing) data.config = config()
+  if (kind === 'full' && !existing) {assertSeedInputs();data.config = config()}
   if (kind === 'lora' && !existing) {
     data.cards = members()
     data.workflow = spec.name
@@ -1802,7 +1855,7 @@ async function persist() {
     data.binding = [id, Number(rev)]
   }
   if ($('overwrite')?.checked) {
-    if (kind === 'full') data.config = config()
+    if (kind === 'full') {assertSeedInputs();data.config = config()}
     else
       Object.assign(data, { cards: members(), workflow: spec.name, refs: [], ...layoutSnapshot() })
   }
@@ -2225,8 +2278,18 @@ async function action(op, key) {
         plan.title,
         `<pre>${esc(JSON.stringify(plan, null, 2))}</pre>`,
       )
-    if (op === 'reuse')
-      for (const k of seeds[plan.config.name]) plan.config.values[k] = null
+    // Historical jobs keep concrete seeds. Continue creation resets both stages
+    // to random; fixed-seed replay exposes the original number as custom when
+    // its recorded mode was random. A source-default seed remains default.
+    const historyModes=plan.config.seed_modes || {}
+    plan.config.seed_modes={}
+    for (const k of seeds[plan.config.name]) {
+      if (op==='reuse') {
+        plan.config.values[k]=null
+        plan.config.seed_modes[k]='random'
+      } else plan.config.seed_modes[k]=historyModes[k]==='default'?'default':'custom'
+    }
+    delete plan.config.seed_modes_resolved
     Object.assign(form, {
       title: plan.title,
       character: plan.character,
@@ -2274,6 +2337,8 @@ async function action(op, key) {
 function onInput({ target: el, inputType, isComposing }) {
   if (inputType === 'insertFromPaste' && !isComposing) finishPromptInput(el,true)
   const d = el.dataset
+  const seedModeMatch = /^seedMode(\d+)$/.exec(el.id)
+  if (seedModeMatch) return setSeedMode(Number(seedModeMatch[1]),el.value)
   if (el.id==='candidateFileInput') {
     const file=el.files?.[0]
     el.value=''
