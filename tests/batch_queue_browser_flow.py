@@ -57,6 +57,38 @@ def test():
                     expect(page.locator('[data-workflow="Anima"]')).to_be_visible()
                     expect(page.locator('#snapshotQueueContent')).to_contain_text("还没有")
                     expect(page.locator('[data-op=resetField]')).to_have_count(0)
+                    # Unit-level coverage of the exact sanitizer used by the page.
+                    cases=[
+                        ("1girl, <lora:renh-000030:1.0>, portrait", "1girl, portrait"),
+                        ("<LORA : name (v2), detail : -0.75>, @artist, (red, blue:1.1)\n<lora:other:+.5>, text@example.com", "(red, blue:1.1), text@example.com"),
+                        ("<lora:first:1><LoRA:second:0.>, <lora:third:1e-2>", ""),
+                        ("1girl <lora:inline:1>, (eyes:1.25), <other:name:1>", "1girl, (eyes:1.25), <other:name:1>"),
+                        ("  (red, blue:1.1), text@example.com, <lora:missing>\n", "  (red, blue:1.1), text@example.com, <lora:missing>\n"),
+                        ("<lora:incomplete:1.0, <lora:bad:unknown>", "<lora:incomplete:1.0, <lora:bad:unknown>"),
+                    ]
+                    for source, expected in cases:
+                        assert page.evaluate("(text) => stripAtTriggerTags(text, true)",source)==expected
+                    assert page.evaluate("(text) => stripAtTriggerTags(text)", "@old, <lora:original:1>, portrait")=="<lora:original:1>, portrait"
+
+                    def paste_text(locator, text):
+                        return locator.evaluate("""(el, text) => {
+                            el.select()
+                            const clipboardData = new DataTransfer()
+                            clipboardData.setData('text/plain', text)
+                            const event = new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true})
+                            el.dispatchEvent(event)
+                            return event.defaultPrevented
+                        }""",text)
+
+                    # Anima normal Studio fields use the same filter; names / negative remain untouched.
+                    original_studio=page.locator('textarea[data-field]').first
+                    original_text=original_studio.input_value()
+                    assert paste_text(original_studio,"<lora:renh-000030:1.0>, (eyes:1.25), @style, portrait")
+                    expect(original_studio).to_have_value("(eyes:1.25), portrait")
+                    assert paste_text(original_studio,"<LoRA : untouched : -.5>, @only")
+                    expect(original_studio).to_have_value("(eyes:1.25), portrait")
+                    assert not paste_text(original_studio,"ordinary, (tag:1.2)")
+                    original_studio.fill(original_text)
                     # 旧版本草稿的字符串槽位在首次加载后转换为默认开启对象。
                     page.evaluate("""() => {
                         const key='hueloom-workbench-drafts-v1'
@@ -108,7 +140,10 @@ def test():
                     expect(first).not_to_be_checked()
                     expect(second).to_be_checked()
                     page.locator('[data-param="2151:1/value"]').set_checked(True)
-                    page.locator('[data-param="2151:2/value"]').fill("first snapshot positive")
+                    test_positive=page.locator('[data-param="2151:2/value"]')
+                    assert paste_text(test_positive,"<lora:renh-000030:1.0>, first snapshot positive, @artist")
+                    expect(test_positive).to_have_value("first snapshot positive")
+                    assert not paste_text(page.locator('[data-param="2151:3/value"]'),"<lora:negative:1>, @negative")
                     # 添加、删中间槽、空槽、粘贴过滤和即刻刷新持久化。
                     for _ in range(5):
                         page.locator('[data-op=addPositiveSlot]').click()
@@ -118,11 +153,7 @@ def test():
                     slot_names.nth(0).fill("alpha title <custom>")
                     slots.nth(1).fill("remove me")
                     slots.nth(2).fill(" ")
-                    slots.nth(3).evaluate("""el => {
-                        const clipboardData = new DataTransfer()
-                        clipboardData.setData('text/plain', '@slot_trigger, ordered omega')
-                        el.dispatchEvent(new ClipboardEvent('paste',{clipboardData,bubbles:true,cancelable:true}))
-                    }""")
+                    assert paste_text(slots.nth(3),"<lora:slot:1>, @slot_trigger, ordered omega, <LORA : slot2 : -.5>")
                     expect(slots.nth(3)).to_have_value("ordered omega")
                     slots.nth(4).fill("inactive content")
                     slot_names.nth(4).fill("disabled title")
@@ -207,9 +238,18 @@ def test():
                     page.locator('#workflow-menu [role=option]').nth(1).click()
                     expect(page.locator('[data-workflow="Krea2"]')).to_be_visible()
                     expect(slots).to_have_count(0)
-                    page.locator('[data-param="537/value"]').fill("second snapshot positive")
+                    krea_positive=page.locator('[data-param="537/value"]')
+                    assert paste_text(krea_positive,"second snapshot positive, <lora:krea-primary:1>")
+                    expect(krea_positive).to_have_value("second snapshot positive")
+                    krea_second=page.locator('[data-param="18/text"]')
+                    second_original=krea_second.input_value()
+                    assert paste_text(krea_second,"<lora:second:0.3>, independent second")
+                    expect(krea_second).to_have_value("independent second")
+                    krea_second.evaluate("(el,value) => {el.value=value;el.dispatchEvent(new Event('input',{bubbles:true}))}",second_original)
+                    assert not paste_text(page.locator('[data-param="539/value"]'),"<lora:negative:1>, @negative")
                     page.locator('[data-op=addPositiveSlot]').click()
-                    slots.nth(0).fill("krea slot")
+                    assert paste_text(slots.nth(0),"<LoRA:krea-slot:+0.5>, krea slot")
+                    expect(slots.nth(0)).to_have_value("krea slot")
                     slot_names.nth(0).fill("krea title")
                     page.locator('[data-op=addPositiveSlot]').click()
                     slots.nth(1).fill("krea disabled content")

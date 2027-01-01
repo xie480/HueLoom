@@ -65,7 +65,7 @@ The initial release directly supports **Anima** and **Krea 2**, controlling exis
 
 | Capability | Details |
 | :--- | :--- |
-| Prompts | Edit positive and negative prompts and original Prompt Studio fields; supports standalone test prompts and add/remove, name, and independently enable positive prompt slots, joined in display order with disabled and empty slots skipped. Krea 2 second-stage and negative prompts remain independent. Pasting into positive prompts automatically strips @ trigger words |
+| Prompts | Edit positive and negative prompts and original Prompt Studio fields; supports standalone test prompts and add/remove, name, and independently enable positive prompt slots, joined in display order with disabled and empty slots skipped. Krea 2 second-stage and negative prompts remain independent. Pasting into positive prompts automatically strips @ trigger words and `<lora:name:weight>` tags |
 | Model presets | Browse original model presets and multiple reference images; load matching parameters in one click |
 | LoRA cards | Separate art-style and auxiliary-style categories; toggle independently, adjust weights, inspect triggers, and save display aliases |
 | Dynamic cards | Add, remove, or reorder Anima style / auxiliary-style and Krea2 first- and second-pass nodes by dragging or buttons; supports bulk reference upload, replacement, unlinking, and cover selection |

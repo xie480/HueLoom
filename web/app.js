@@ -54,8 +54,14 @@ const form = {...defaultForm}
 const draftKey = 'hueloom-workbench-drafts-v1'
 let draftStorageWarning = false
 
-function stripAtTriggerTags(prompt) {
-  // Only discard @-prefixed tags (including weighted variants).
+function stripAtTriggerTags(prompt, removeLoraTags = false) {
+  // Pasting also discards complete inline LoRA references; copying history
+  // keeps its existing @-only behavior. Remove them before splitting so
+  // parentheses or commas inside the LoRA name do not affect parsing.
+  const original = prompt
+  if (removeLoraTags) {
+    prompt = prompt.replace(/<\s*lora\s*:\s*[^<>:\r\n]+?\s*:\s*[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?\s*>/gi, '')
+  }
   // Split at top-level delimiters so commas inside weighted tags stay intact.
   const parts = []
   let start = 0, depth = 0, escaped = false
@@ -72,7 +78,7 @@ function stripAtTriggerTags(prompt) {
   }
   parts.push(prompt.slice(start))
   const isTrigger = (tag) => /^\s*(?:\(\s*)*@/.test(tag)
-  if (!parts.some(isTrigger)) return prompt
+  if (prompt === original && !parts.some(isTrigger)) return prompt
   return parts.filter(tag => !isTrigger(tag)).map(tag => tag.trim()).filter(Boolean).join(', ')
 }
 
@@ -84,7 +90,7 @@ function onPositivePaste(event) {
     || (field !== undefined && fields?.[field]?.pane === 'positive') || positiveSlot !== undefined
   if (!isPositive || !event.clipboardData || el.readOnly || el.disabled) return
   const text = event.clipboardData.getData('text/plain')
-  const cleaned = stripAtTriggerTags(text)
+  const cleaned = stripAtTriggerTags(text, true)
   if (cleaned === text) return // Keep the browser's normal paste behavior.
   event.preventDefault()
   if (!cleaned) return // Pasting only triggers must not erase existing text.
