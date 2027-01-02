@@ -58,7 +58,14 @@ def test():
                     expect(cards.first).to_contain_text("外部导入 · 无生成参数")
                     expect(cards.locator('[data-op="retry"],[data-op="copyPositive"],[data-op="reuse"],[data-op="upscale"]')).to_have_count(0)
                     assert not any(p.exists() for p in files)
-                    page.wait_for_function("Array.from(document.querySelectorAll('#artGrid img')).every(i=>i.complete&&i.naturalWidth>0)")
+                    # Poll directly through Playwright instead of page.wait_for_function,
+                    # whose internal eval may be denied by the application's strict CSP.
+                    for _ in range(50):
+                        if cards.locator("img").evaluate_all("imgs=>imgs.length===2&&imgs.every(i=>i.complete&&i.naturalWidth>0)"):
+                            break
+                        page.wait_for_timeout(100)
+                    else:
+                        raise AssertionError("Both gallery thumbnails must load")
                     page.locator("#search").fill("banana")
                     expect(cards.locator("visible=true")).to_have_count(1)
                     page.locator("#search").fill("")

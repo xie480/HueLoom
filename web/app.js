@@ -333,6 +333,14 @@ function btn(op, label, key = '', cls = '') {
   return `<button class="${cls}" data-op="${op}" data-key="${esc(key)}">${esc(label)}</button>`
 }
 
+// Page headers share one hierarchy; action groups wrap intact where space permits.
+function toolbarGroup(label, content) {
+  return `<div class="toolbar-group" role="group" aria-label="${esc(label)}">${content}</div>`
+}
+function pageToolbar(title, filters, actions, context = '', extraClass = '') {
+  return `<div class="bar page-toolbar ${extraClass}"><div class="toolbar-title"><h1>${esc(title)}</h1>${context}</div>${filters?'<div class="toolbar-filters">'+filters+'</div>':''}<div class="toolbar-actions">${actions}</div></div>`
+}
+
 // 打开原生对话框并把焦点移入。
 let sheetRevision=0, sheetBaseline=null, dismissingSheet=false, comboGalleryReturn=null
 function sheetFields() {
@@ -1333,14 +1341,14 @@ function desk() {
   const active = spec.presets.find(p => p.model === values[spec.profile.model])
   const presetGallery = anima ? references(active?.refs, 'anima_checkpoint_examples', '模型参考图') : '<small class="empty-ref">当前 Krea 2 工作流没有模型预设参考图</small>'
   const loaded = loadedCombo ? `<div class="loaded-combo"><span>已载入 <b>${esc(loadedCombo.data.name)}</b> · v${loadedCombo.rev}</span>${btn('edit','重命名已载入组合',ref(loadedCombo),'quiet')}</div>` : ''
-  return `<div class="bar"><h1>生图工作台</h1>${btn('params', '生成参数', '', 'jump')}${select(
+  return `${pageToolbar('生图工作台',select(
     'workflow',
     [
       ['Anima', 'Anima · V2'],
       ['Krea2', 'Krea 2 · FP8'],
     ],
     spec.name,
-  )}${btn('pickCombo','载入组合')}${btn('new','保存完整组合','full')}</div>${loaded}
+  ),toolbarGroup('生成设置',btn('params','生成参数','','jump')+btn('pickCombo','载入组合')+btn('new','保存完整组合','full')))}${loaded}
   ${topic ? `<article><b>${esc(topic.data.name)} · v${topic.rev}</b><p>${esc(topic.data.rules)} ${esc(topic.data.standard)}</p>${btn('detach', '解除本次关联')}</article>` : ''}
   <div class="split"><section><div class="bar"><h2>提示词</h2><small>本机工作流 · ${spec.version.slice(0, 10)}</small></div>${prompts}
   ${workbenchResults()}
@@ -1804,7 +1812,7 @@ function presetPreview(item) {
 function renderBatchPreset() {
   const d=presetEditing,cat=presetCatalog()
   if(!d){
-    return '<div class="bar"><h1>预定队列</h1><small>'+esc(spec.name)+'</small>'+btn('page','返回工作台','0')+btn('presetNew','新增预定队列','','primary')+'</div>'+
+    return pageToolbar('预定队列','',toolbarGroup('队列操作',btn('page','返回工作台','0')+btn('presetNew','新增预定队列','','primary')),'<small>'+esc(spec.name)+'</small>')+
       '<div class="preset-list">'+(cat.items.map(x=>'<article class="preset-list-card"><div class="preset-list-summary"><h2>'+esc(x.name)+'</h2><small>'+x.refs.length+' 项'+(x.id===cat.active?' · 当前启用':'')+'</small></div>'+
         '<div class="preset-list-preview">'+x.refs.slice(0,4).map((r,i)=>'<div class="preset-list-member">'+presetPreview(r)+'<small>'+String(i+1)+'. '+esc(presetName(r))+'</small></div>').join('')+'</div>'+
         '<div class="bar">'+btn('presetEdit','查看 / 编辑',x.id)+
@@ -1818,8 +1826,8 @@ function renderBatchPreset() {
       (r.kind==='lora'?'<small class="preset-file">'+esc(r.file)+'</small><div class="preset-lora-fields"><label>权重<input type="number" step="0.05" data-preset-strength="'+i+'" value="'+esc(r.strength)+'"></label><label>触发词<input data-preset-trigger="'+i+'" value="'+esc(r.trigger)+'"></label></div>':'')+
       (r.kind==='checkpoint'?'<small>不加载 LoRA</small>':'')+'</article>'
   }).join('')
-  return '<div class="bar"><h1>预定队列</h1>'+btn('presetList','返回列表')+btn('presetSave','保存队列','','primary')+'</div><section class="preset-editor">'+
-    '<div class="bar"><label class="preset-name">队列名称<input id="presetName" maxlength="80" value="'+esc(d.name)+'" placeholder="输入队列名称"></label>'+btn('presetPick','＋ 添加条目','','primary')+'</div>'+
+  return pageToolbar('预定队列','',toolbarGroup('队列操作',btn('presetList','返回列表')+btn('presetSave','保存队列','','primary')))+'<section class="preset-editor">'+
+    '<div class="bar"><label class="preset-name"><span>队列名称</span><input id="presetName" maxlength="80" value="'+esc(d.name)+'" placeholder="输入队列名称"></label>'+btn('presetPick','＋ 添加条目')+'</div>'+
     '<h2>队列 · '+d.refs.length+' 项</h2><div id="presetRows">'+(rows||'<p class="sub">尚未添加条目</p>')+'</div></section>'
 }
 let presetPicker=null
@@ -2259,7 +2267,7 @@ function candidateWorkspace() {
   candidateControlsKey = ''; candidateViewKey = ''
   return '<section id="candidateInbox" class="candidate-inbox" aria-label="每日探索候选">'+
     '<div class="bar candidate-inbox-title"><div><h2>每日探索候选</h2><p class="sub">12 个题材群 · 每群目标 3 项 · 只收集可靠来源，按实际数量交付</p></div>'+
-    btn('candidateRefresh','刷新收件箱')+btn('candidateFile','导入 JSON')+
+    toolbarGroup('收件箱操作',btn('candidateRefresh','刷新收件箱')+btn('candidateFile','导入 JSON'))+
     '<input type="file" id="candidateFileInput" accept=".json,application/json" hidden></div>'+
     '<div id="candidateControls" class="candidate-filters">'+candidateFilterControls(candidateData)+'</div>'+
     '<div id="candidateSummary" class="candidate-summary-line" aria-live="polite">'+candidateSummary(candidateData)+'</div>'+
@@ -2601,30 +2609,23 @@ function render() {
     const active = index === selected
     return `<button data-op="${comic ? 'comic' : 'page'}" data-key="${comic ? '' : index}" class="${active ? 'active' : ''}" ${active ? 'aria-current="page"' : ''}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="${navigationPaths[index]}"/></svg>${comic ? '漫画编辑' : pages[index]}</button>`
   }).join('')
-  const search = '<input id="search" placeholder="搜索名称、日期、角色或状态">'
-  const head = `<div class="bar"><h1>${pages[selected]}</h1>${search}`
-  if (selected === 0) $('main').innerHTML = spec ? desk() : '<div class="bar"><h1>生图工作台</h1>'+btn('scan','扫描兼容工作流','', 'primary')+'</div><p class="sub">尚未加载兼容工作流。可以先使用探索与任务和漫画编辑，不会自动启动或生成图片。</p>'
+  const search = '<input id="search" aria-label="搜索" placeholder="搜索名称、日期、角色或状态">'
+  if (selected === 0) $('main').innerHTML = spec ? desk() : pageToolbar('生图工作台','',toolbarGroup('工作流',btn('scan','扫描兼容工作流','', 'primary')))+'<p class="sub">尚未加载兼容工作流。可以先使用探索与任务和漫画编辑，不会自动启动或生成图片。</p>'
   if (selected === 2)
     $('main').innerHTML =
-      head +
-      btn('importGallery', '导入作品', '', 'primary') +
-      btn('compare', '对比') +
-      btn('删除', '删除所选') +
-      btn('photo', '抖音图文', '', 'primary') +
-      btn('new', '发布草稿', 'release') +
-      '</div>'+(galleryTopicHistory?'<div class="bar topic-history-filter"><strong>'+esc(galleryTopicHistory.data.name)+' · v'+galleryTopicHistory.rev+'</strong>'+btn('clearTopicHistory','全部作品')+'</div>':'')+'<div class="grid" id="artGrid">' +
+      pageToolbar(pages[selected],search,
+        toolbarGroup('作品操作',btn('importGallery','导入作品','','primary')+btn('compare','对比')+btn('删除','删除所选','','toolbar-danger'))+
+        toolbarGroup('发布操作',btn('photo','抖音图文')+btn('new','发布草稿','release')))+(galleryTopicHistory?'<div class="bar topic-history-filter"><strong>'+esc(galleryTopicHistory.data.name)+' · v'+galleryTopicHistory.rev+'</strong>'+btn('clearTopicHistory','全部作品')+'</div>':'')+'<div class="grid" id="artGrid">' +
       gallery(galleryHistoryItems()) +
       '</div><h2>发布与复盘</h2>' +
       library(['release', 'feedback'])
   if (selected === 3 && !comboCategoryOptions(true).some(x=>x[0]===comboCategoryFilter)) comboCategoryFilter = 'all'
   if (selected === 3)
     $('main').innerHTML =
-      head +
-      btn('new', '保存当前完整组合', 'full', 'primary') +
-      btn('new', '保存当前 LoRA', 'lora') +
-      select('comboCategoryFilter',comboCategoryOptions(true),comboCategoryFilter) +
-      btn('manageComboCategories','管理分类') +
-      '</div><div class="grid">' +
+      pageToolbar(pages[selected],search+select('comboCategoryFilter',comboCategoryOptions(true),comboCategoryFilter),
+        toolbarGroup('分类操作',btn('manageComboCategories','管理分类'))+
+        toolbarGroup('保存组合',btn('new','保存当前 LoRA','lora')+btn('new','保存当前完整组合','full','primary')))+
+      '<div class="grid">' +
       library(['full', 'lora']) +
       '</div>'
   if (selected === 5) photoPage()
@@ -2632,11 +2633,9 @@ function render() {
   if (selected === 4) previousJobs = jobs()
   if (selected === 4)
     $('main').innerHTML =
-      head +
-      btn('new', '新增提案', 'proposal', 'primary') +
-      btn('cloud', '云端探索') +
-      btn('explore', '手动探索指令') +
-      '</div>' + candidateWorkspace() +
+      pageToolbar(pages[selected],search,
+        toolbarGroup('探索操作',btn('cloud','云端探索')+btn('explore','手动探索指令'))+
+        toolbarGroup('提案操作',btn('new','新增提案','proposal','primary')))+candidateWorkspace() +
       '<div class="split"><section><h2>执行队列与历史</h2><div id="jobs">' +
       previousJobs +
       '</div></section><section><h2>手动探索提案</h2>' +

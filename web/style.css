@@ -1250,7 +1250,7 @@ article[data-state="失败"] .job-state, #toast[data-failed="true"] { color: #a3
 #toast[data-failed="true"] { background: #fff0ed; border: 1px solid currentColor; }
 #toast { pointer-events: none; max-width: 90vw; }
 .art-card small.used-loras { padding: 0; border: 0; margin-top: 6px; }
-article .bar [data-op="apply"], article .bar [data-op="enter"] { color: var(--accent); font-weight: 600; }
+article .bar [data-op="apply"]:not(.primary), article .bar [data-op="enter"]:not(.primary) { color: var(--accent); font-weight: 600; }
 button[aria-busy="true"] { cursor: progress; position: relative; }
 button[aria-busy="true"]::after {
   content: "";
@@ -1383,3 +1383,126 @@ button[aria-busy="true"]::after {
 }
 
 .legacy-topic-archive {margin-top:20px}.legacy-topic-archive>summary {cursor:pointer;color:var(--muted)}.legacy-topic-archive>.grid {margin-top:12px}.topic-history-filter {margin-bottom:12px}
+
+/* Page controls have one common rhythm and explicit task groups, rather than
+   letting generic .bar flex and button variants set unrelated baselines. */
+#main > .page-toolbar {
+  gap: 12px 18px;
+  margin-bottom: 18px;
+  align-items: center;
+}
+.page-toolbar .toolbar-title {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  flex: 0 0 auto;
+}
+#main > .page-toolbar:first-child h1 { margin: 0; width: auto; flex: 0 1 auto; }
+.toolbar-title small { color: var(--muted); }
+.toolbar-filters, .toolbar-actions, .toolbar-group {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+.toolbar-filters {
+  flex: 1 1 230px;
+  max-width: 550px;
+}
+.toolbar-filters > input:not([type="checkbox"]) {
+  flex: 1 1 230px;
+  max-width: 340px;
+  min-width: min(100%, 180px);
+  margin: 0;
+}
+.toolbar-filters > .selectbox {
+  flex: 0 1 164px;
+  min-width: min(100%, 140px);
+  margin: 0;
+}
+.toolbar-actions {
+  margin-left: auto;
+  gap: 8px 12px;
+  flex: 0 1 auto;
+}
+.toolbar-actions > .toolbar-group + .toolbar-group {
+  border-left: 1px solid var(--line);
+  padding-left: 12px;
+}
+.toolbar-actions .toolbar-group button,
+.toolbar-filters > input:not([type="checkbox"]),
+.toolbar-filters .select-trigger,
+.candidate-inbox-title .toolbar-group button {
+  min-height: 38px;
+  line-height: 1.4;
+  border-radius: 7px;
+}
+.toolbar-actions .toolbar-group button, .candidate-inbox-title .toolbar-group button {
+  padding: 8px 12px;
+  font-size: 13px;
+  white-space: normal;
+}
+.toolbar-actions .toolbar-group button.primary { padding-inline: 15px; }
+.toolbar-group button.toolbar-danger {
+  color: #a32e37;
+  border-color: #dfbfc0;
+  background: var(--surface);
+}
+#main > .page-toolbar .toolbar-group button.toolbar-danger:hover {
+  background: #f9e7e5;
+  border-color: #a32e37;
+}
+.preset-editor > .bar { align-items: flex-end; }
+.preset-editor > .bar .preset-name {
+  display: flex;
+  align-items: center;
+  flex: 0 1 420px;
+  gap: 8px;
+  margin: 0;
+  min-width: 0;
+}
+.preset-editor > .bar .preset-name span { white-space: nowrap; }
+.preset-editor > .bar .preset-name input { flex: 1; width: 100%; min-width: 0; margin: 0; }
+.preset-editor > .bar .preset-name input,
+.preset-editor > .bar [data-op="presetPick"] { min-height: 38px; line-height: 1.4; }
+.candidate-inbox-title {
+  align-items: center;
+}
+.candidate-inbox-title > .toolbar-group {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: 100%;
+  justify-content: flex-end;
+}
+@media (max-width: 820px) {
+  #main > .page-toolbar {
+    align-items: stretch;
+    gap: 10px;
+  }
+  #main > .page-toolbar .toolbar-title { flex: 0 0 100%; }
+  .toolbar-filters {
+    flex: 1 1 100%;
+    max-width: none;
+  }
+  .toolbar-filters > input:not([type="checkbox"]) { max-width: none; }
+  .toolbar-filters > .selectbox { flex: 1 1 140px; }
+  .toolbar-actions {
+    flex: 1 1 100%;
+    margin-left: 0;
+    gap: 8px 14px;
+  }
+  .toolbar-actions > .toolbar-group + .toolbar-group {
+    border-left: 0;
+    padding-left: 0;
+  }
+}
+@media (max-width: 500px) {
+  #main > .page-toolbar { gap: 9px; }
+  .toolbar-filters > input:not([type="checkbox"]) { flex: 1 1 100%; }
+  .preset-editor > .bar .preset-name { display: grid; flex: 1 1 100%; gap: 4px; }
+  .toolbar-actions > .toolbar-group { max-width: 100%; }
+  .candidate-inbox-title > div:not(.toolbar-group) { flex: 1 1 100%; }
+  .candidate-inbox-title > .toolbar-group { justify-content: flex-start; }
+}

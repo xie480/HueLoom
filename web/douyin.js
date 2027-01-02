@@ -214,9 +214,9 @@ function photoPage() {
     <img loading="lazy" alt="" src="/media/art/${encodeURIComponent(r.data.cover)}?thumb=true">
     <strong>${esc(r.data.name)}</strong><small>${r.data.account?esc(r.data.account)+' · ':''}${photoFrames(r.data).images.length} 张</small>
     <span>${esc(r.data.state)}</span><small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
-  $('main').innerHTML = `<div class="bar dy-head"><h1>发布管理</h1>${btn('page','去图库选图','2','quiet')}
-    <button data-dy="profile">预览账号</button>
-    ${photoDraft?'<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>':''}</div>
+  $('main').innerHTML = `${pageToolbar('发布管理','',
+    toolbarGroup('发布配置',btn('page','去图库选图','2')+'<button data-dy="profile">预览账号</button>')+
+    (photoDraft?toolbarGroup('稿件操作','<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>'):''),'','dy-head')}
     <div id="dy" class="dy-layout"><div class="dy-list">${items}</div>
     ${photoDraft ? photoEditor() : '<p>在作品图库勾选图片，再点「抖音图文」。</p>'}</div>`
   $('dy').onclick = photoClick
