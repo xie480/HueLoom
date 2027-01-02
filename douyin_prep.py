@@ -196,6 +196,28 @@ def local_time(value):
         raise ValueError("请填写完整的本地日期与时间") from exc
 
 
+def validated_draft(fields, old):
+    """Validate a draft snapshot without saving or preparing a submission."""
+    try:
+        draft = Draft.model_validate(fields)
+        data = draft.model_dump(exclude_none=True)
+    except ValidationError as exc:
+        raise ValueError("请检查投稿字段、裁切选项和图片数量（1–35 张）") from exc
+    check_title(data["title"], old.get("title", ""))
+    if draft.cuts:
+        draft.cuts.checked()
+        if len(data["images"]) != 1 or data["ratio"] != "原图":
+            raise ValueError("分切模式仅支持单张原图，不叠加居中裁切")
+    if data["ratio"] not in RATIOS:
+        raise ValueError("不支持该裁切比例")
+    # Hidden legacy metadata remains historical; local packaging does not
+    # interpret it as rights / disclosure / platform approval.
+    for key in ("account", "plan", "declaration", "visibility", "rights"):
+        if key not in fields and key in old:
+            data[key] = old[key]
+    return data
+
+
 def run(request):
     """执行一次人工操作，返回新版本和交接反馈，耗时编码不占写锁。"""
     action = request["action"]
@@ -238,23 +260,7 @@ def run(request):
             return studio.save(c, POST, dict(old, state=status, actual=actual, link=link), *request["version"])
         if action not in ("save", "prepare"):
             raise ValueError("未知投稿操作")
-        try:
-            draft = Draft.model_validate(request["fields"])
-            data = draft.model_dump(exclude_none=True)
-        except ValidationError as exc:
-            raise ValueError("请检查投稿字段、裁切选项和图片数量（1–35 张）") from exc
-        check_title(data["title"], old.get("title", ""))
-        if draft.cuts:
-            draft.cuts.checked()
-            if len(data["images"]) != 1 or data["ratio"] != "原图":
-                raise ValueError("分切模式仅支持单张原图，不叠加居中裁切")
-        if data["ratio"] not in RATIOS:
-            raise ValueError("不支持该裁切比例")
-        # Hidden legacy metadata remains historical; local packaging does not
-        # interpret it as rights / disclosure / platform approval.
-        for key in ("account", "plan", "declaration", "visibility", "rights"):
-            if key not in request["fields"] and key in old:
-                data[key] = old[key]
+        data = validated_draft(request["fields"], old)
         paths = sources(c, data)
         data.update(name=data["title"].strip() or "未命名图文", state="待准备" if data["plan"] else "草稿")
         if action == "save":

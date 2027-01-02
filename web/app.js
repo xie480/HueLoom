@@ -1636,6 +1636,7 @@ function gallery(items = state.art, compact = false) {
         const loras = artworkLoras(j)
         const id = a.id
         const imported = p.external_import === true
+        const publicationUpscale = !!p.publication_upscale
         const upscaleLabel = p.upscale ? ' · 放大后' : p.summary?.final_upscale ? (id.includes('-900105-') ? ' · 放大前' : ' · 放大后') : ''
         const text = [
           p.group,
@@ -1654,10 +1655,10 @@ function gallery(items = state.art, compact = false) {
         ? '已清理'
         : `<a href="/media/art/${id}" data-image-preview aria-haspopup="dialog"><img class="pic" loading="lazy" alt="本机预览" src="/media/art/${id}?thumb=true&v=${esc(a.hash)}"></a>
     <div class="bar">${btn('删除', '删除', id)}${btn('folder', '目录', id)}
-    ${btn('comic', '漫画编辑', id)}${(j.workflow||p.config?.name)==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
+    ${btn('comic', '漫画编辑', id)}${!publicationUpscale&&(j.workflow||p.config?.name)==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
-    ${imported?'<small class="used-loras">外部导入 · 无生成参数</small>':usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
-    <p>${esc(a.info.note)}</p><div class="bar">${imported?'':btn('trace', '参数', j.id)+btn('copyPositive', '复制正向提示词', id)+btn('reuse', '继续创作', j.id)+btn('retry', '固定种子', j.id)}</div></article>`
+    ${imported?'<small class="used-loras">外部导入 · 无生成参数</small>':publicationUpscale?'<small class="used-loras">投稿原图 · 2× 放大</small>':usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
+    <p>${esc(a.info.note)}</p><div class="bar">${imported?'':publicationUpscale?btn('trace','参数',j.id):btn('trace', '参数', j.id)+btn('copyPositive', '复制正向提示词', id)+btn('reuse', '继续创作', j.id)+btn('retry', '固定种子', j.id)}</div></article>`
       })
       .join('') || '还没有作品'
   )
@@ -1695,7 +1696,7 @@ function jobs(entries = state.jobs) {
     <p>${esc(j.plan.summary.model)} ${esc(j.progress?.stage)} ${j.progress?.max ? esc(j.progress.value) + '/' + esc(j.progress.max) : ''} ${esc(j.detail)}</p>${jobProgress(j)}<div class="bar">${btn('trace', '详情', j.id)}
     ${j.state === '排队' ? btn('暂停', '暂停', j.id) : ''}${j.state === '暂停' ? btn('恢复', '恢复', j.id) : ''}
     ${['暂停', '排队', '待确认', '运行', '提交中'].includes(j.state) ? btn('取消', '取消', j.id) : ''}
-    ${j.state === '待确认' ? btn('review', '核对', j.id) : ''}${j.state === '失败' ? btn('retry', '核对后重试', j.id) : ''}</div></article>`,
+    ${j.state === '待确认' ? btn('review', '核对', j.id) : ''}${j.state === '失败' && !j.plan.publication_upscale ? btn('retry', '核对后重试', j.id) : ''}</div></article>`,
       )
       .join('') || '<p>队列为空</p>'
   )
@@ -1716,7 +1717,7 @@ function jobProgress(j) {
 const batchTerminal = ['完成','失败','取消']
 function batchKey(job) { return job?.plan.batch || job?.id || '' }
 function currentBatchJobs() {
-  const latest = watchedJobs.length ? state.jobs.find(j=>watchedJobs.includes(j.id)) : state.jobs.find(j=>j.confirmed)
+  const latest = watchedJobs.length ? state.jobs.find(j=>watchedJobs.includes(j.id)&&!j.plan.publication_upscale) : state.jobs.find(j=>j.confirmed&&!j.plan.publication_upscale)
   if (!latest || (state.hidden_batches || []).includes(batchKey(latest))) return []
   return state.jobs.filter(j=>batchKey(j)===batchKey(latest)).reverse()
 }
@@ -3456,6 +3457,7 @@ async function action(op, key, button) {
   if (['trace', 'retry', 'reuse', 'review'].includes(op)) {
     const plan = await api('job', { id: key })
     if(plan.external_import) return note('外部导入作品没有生成参数')
+    if(plan.publication_upscale && op!=='trace')return note('请在发布管理中再次放大')
     if (op === 'review') return review([{ id: key, summary: plan.summary }])
     if (op === 'trace')
       return sheet(

@@ -590,6 +590,10 @@ def tick():
             if response.json()["cancelled"] is True:
                 with db() as c:
                     c.execute("update jobs set state='取消',detail='' where id=? and state='取消中'", (key,))
+                if plan.get("publication_upscale"):
+                    import douyin_upscale
+                    douyin_upscale.cleanup_input(output,key)
+                    douyin_upscale.on_terminal(plan)
                 return True
             # If completion won the race, keep its output rather than discarding it.
             result = get("/history/" + row["remote"]).get(row["remote"])
@@ -599,10 +603,17 @@ def tick():
                 if any(event == "execution_interrupted" for event, _ in result["status"]["messages"]):
                     with db() as c:
                         c.execute("update jobs set state='取消',detail='' where id=?", (key,))
+                    if plan.get("publication_upscale"):
+                        import douyin_upscale
+                        douyin_upscale.cleanup_input(output,key)
+                        douyin_upscale.on_terminal(plan)
                     return True
                 raise ValueError(diagnosis(result["status"]))
             with db() as c:
                 archive(c,key,plan,result,output)
+            if plan.get("publication_upscale"):
+                import douyin_upscale
+                douyin_upscale.cleanup_input(output,key)
         elif row["state"] == "运行":
             result = get("/history/" + row["remote"]).get(row["remote"])
             if result is None:
@@ -618,7 +629,10 @@ def tick():
                 cancelled = c.execute("select state from jobs where id=?", (key,)).fetchone()[0] == "取消中"
                 archive(c, key, plan, result, output)
             try:
-                if plan.get("upscale"):
+                if plan.get("publication_upscale"):
+                    import douyin_upscale
+                    douyin_upscale.cleanup_input(output,key)
+                elif plan.get("upscale"):
                     src = Path(plan["summary"]["source"])
                     link = output / "HueLoom" / key / ("input" + src.suffix)
                     if link.exists() and link.samefile(src):
@@ -651,12 +665,18 @@ def tick():
                 row_art = None
                 with db() as c:
                     row_art = c.execute("select * from art where id=?", (plan["origin"],)).fetchone()
-                src = Path(row_art["path"])
-                if row_art["status"] == "已删除" or digest(src) != row_art["hash"]:
-                    raise ValueError("放大源图已变更")
                 folder = output / "HueLoom" / key
                 folder.mkdir(parents=True, exist_ok=True)
-                (folder / ("input" + src.suffix)).hardlink_to(src)
+                if plan.get("publication_upscale"):
+                    import douyin_upscale
+                    douyin_upscale.stage_input(plan,row_art,folder)
+                else:
+                    if row_art is None:
+                        raise ValueError("放大源图不存在")
+                    src = Path(row_art["path"])
+                    if row_art["status"] == "已删除" or digest(src) != row_art["hash"]:
+                        raise ValueError("放大源图已变更")
+                    (folder / ("input" + src.suffix)).hardlink_to(src)
             else:
                 check_assets(plan)
             with db() as c:
@@ -682,8 +702,13 @@ def tick():
             # A stale worker snapshot must never pause unrelated queues after
             # the user successfully cancelled a not-yet-submitted job.
             failed = c.execute("update jobs set state='失败',detail=? where id=? and state!='取消'", (str(exc), key)).rowcount
-            if failed:
+            if failed and not plan.get("publication_upscale"):
                 c.execute("update jobs set state='暂停' where state='排队'")
+    if plan.get("publication_upscale"):
+        # Finalize the durable operation after archive commit, independently of
+        # browser presence; an operation error must not mark other jobs failed.
+        import douyin_upscale
+        douyin_upscale.on_terminal(plan)
     return True
 
 

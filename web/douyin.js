@@ -6,6 +6,15 @@ const PHOTO_TITLE_LIMIT = 20
 let photoDraft
 let photoFocus
 let photoBusy = false
+let photoUpscaleId = null
+const PHOTO_UPSCALE_STORAGE = 'hueloom-photo-upscale'
+function pendingPhotoUpscale() {
+  try { return localStorage.getItem(PHOTO_UPSCALE_STORAGE) } catch { return null }
+}
+function storePhotoUpscale(id) {
+  try { if(id)localStorage.setItem(PHOTO_UPSCALE_STORAGE,id);else localStorage.removeItem(PHOTO_UPSCALE_STORAGE) } catch {}
+}
+
 let photoDirty = false
 
 let photoProfile = {nickname:'',avatar:''}
@@ -216,11 +225,16 @@ function photoPage() {
     <span>${esc(r.data.state)}</span><small>${esc(r.data.plan?.replace('T',' ')||r.stamp.slice(0,16).replace('T',' '))}</small></button>`).join('')
   $('main').innerHTML = `${pageToolbar('发布管理','',
     toolbarGroup('发布配置',btn('page','去图库选图','2')+'<button data-dy="profile">预览账号</button>')+
-    (photoDraft?toolbarGroup('稿件操作','<button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>'):''),'','dy-head')}
+    (photoDraft?toolbarGroup('稿件操作','<button data-dy="upscale" title="投稿原图 2× 放大；保留原图与切分规则，已嵌入文字可能因模型产生变化">一键放大</button><button data-dy="save">保存草稿</button><button class="primary" data-dy="prepare">一键准备投稿</button>'):''),'','dy-head')}
+    <div id="dy-upscale-progress" class="dy-upscale-progress" hidden>
+      <progress max="1" value="0" aria-label="投稿原图放大进度"></progress><span role="status"></span>
+      <button data-dy="upscale-cancel">取消放大</button>
+    </div>
     <div id="dy" class="dy-layout"><div class="dy-list">${items}</div>
     ${photoDraft ? photoEditor() : '<p>在作品图库勾选图片，再点「抖音图文」。</p>'}</div>`
   $('dy').onclick = photoClick
   document.querySelector('.dy-head').onclick=photoClick
+  $('dy-upscale-progress').onclick=photoClick
   labelPhotoMenus()
   loadPhotoProfile()
   if (photoDraft) {
@@ -229,6 +243,8 @@ function photoPage() {
     phoneBind()
     photoPreview()
   }
+  const pending=pendingPhotoUpscale()
+  if(pending&&!photoBusy&&!photoUpscaleId)void resumePhotoUpscale(pending)
 }
 
 // 草稿保留原始作品关系，预览及排序只处理最终投稿帧。
@@ -641,10 +657,108 @@ function photoPreview(event) {
 }
 
 // 处理排序、复制和版本写入，阻止连点重复交接。
+function paintPhotoUpscale(result) {
+  const box=$('dy-upscale-progress')
+  if(!box)return
+  box.hidden=false
+  const progress=box.querySelector('progress')
+  progress.max=result.total||1
+  progress.value=result.done||0
+  const detail=result.jobs?.find(j=>['运行','提交中','暂停'].includes(j.state)||j.detail)||result.jobs?.find(j=>j.state==='排队')
+  box.querySelector('[role="status"]').textContent='原图 2× 放大 '+(result.done||0)+' / '+(result.total||1)+
+    (detail?' · '+detail.state+(detail.detail?' · '+detail.detail:''):'')
+}
+function lockPhotoUpscale(active) {
+  const body=$('dy')
+  if(body)body.inert=active
+  for(const button of document.querySelectorAll('.dy-head button'))button.disabled=active
+  const box=$('dy-upscale-progress')
+  if(box)box.hidden=!active
+}
+async function followPhotoUpscale(id, result, recover=false) {
+  photoUpscaleId=id
+  lockPhotoUpscale(true)
+  try {
+    for(;;) {
+      paintPhotoUpscale(result)
+      if(result.state==='完成'){
+        const oldFocus=photoFocus
+        const sourceIndex=result.fields.images.indexOf(oldFocus)
+        await sync()
+        photoDraft=structuredClone(state.records.find(r=>r.id===result.version[0]&&r.rev===result.version[1]))
+        if(!photoDraft)throw Error('放大结果已保存，请刷新稿件')
+        photoFocus=photoDraft.data.cuts?oldFocus:photoDraft.data.images[Math.max(0,sourceIndex)]
+        photoDirty=false
+        storePhotoUpscale(null)
+        photoPage()
+        return note('放大完成 · 切分已使用放大原图')
+      }
+      if(['失败','取消'].includes(result.state)){
+        storePhotoUpscale(null)
+        if(recover){
+          const [key,rev]=result.source_version
+          const old=state.records.find(r=>r.id===key&&r.rev===rev)
+          photoDraft={id:key,rev,data:{...old?.data,...result.fields}}
+          photoDirty=true
+          photoFocus=photoFrames().cover
+          photoPage()
+        }
+        return note(result.error||'放大未完成，原稿保留',true)
+      }
+      await new Promise(resolve=>setTimeout(resolve,1500))
+      result=await api('douyin',{action:'upscale-status',request_id:id})
+    }
+  } finally {
+    photoUpscaleId=null
+    lockPhotoUpscale(false)
+  }
+}
+async function resumePhotoUpscale(id) {
+  photoBusy=true
+  try {
+    const result=await api('douyin',{action:'upscale-status',request_id:id})
+    await followPhotoUpscale(id,result,true)
+  }catch(error){
+    if(error.message.includes('未找到放大操作'))storePhotoUpscale(null)
+    note(error.message,true)
+  }finally{photoBusy=false;lockPhotoUpscale(false)}
+}
+async function startPhotoUpscale(request) {
+  const pending=pendingPhotoUpscale()
+  if(pending){
+    try {
+      const status=await api('douyin',{action:'upscale-status',request_id:pending})
+      return followPhotoUpscale(pending,status,true)
+    } catch(error) {
+      if(!error.message.includes('未找到放大操作'))throw error
+      storePhotoUpscale(null)
+    }
+  }
+  const id=crypto.randomUUID().replaceAll('-','')
+  storePhotoUpscale(id)
+  lockPhotoUpscale(true)
+  try {
+    const result=await api('douyin',{...request,action:'upscale-start',request_id:id})
+    return await followPhotoUpscale(id,result)
+  }catch(error){
+    try { await api('douyin',{action:'upscale-status',request_id:id}) }
+    catch(check) { if(check.message.includes('未找到放大操作'))storePhotoUpscale(null) }
+    throw error
+  }finally{lockPhotoUpscale(false)}
+}
+
 async function photoClick(event) {
   const button=event.target.closest('[data-dy]')
-  if (!button || photoBusy || button.getAttribute('aria-disabled')==='true') return
+  if (!button || button.getAttribute('aria-disabled')==='true') return
   const {dy:action,id}=button.dataset
+  if(action==='upscale-cancel'&&photoUpscaleId){
+    button.disabled=true
+    try{await api('douyin',{action:'upscale-cancel',request_id:photoUpscaleId})}
+    catch(error){note(error.message,true)}
+    finally{button.disabled=false}
+    return
+  }
+  if(photoBusy)return
   if(action==='profile'){
     button.disabled=true
     try{await editPhotoProfile()}catch(error){note(error.message,true)}
@@ -708,6 +822,7 @@ async function photoClick(event) {
     }
     const fields={...prefs,images:d.images,hashes:d.hashes,cover:d.cover,cuts:d.cuts,ratio:d.cuts?'原图':$('dy-ratio').value}
     const request={action,version,fields}
+    if(action==='upscale')return await startPhotoUpscale(request)
     if (action==='prepare' && d.cuts && !$('dy-cut-error').hidden) throw Error($('dy-cut-error').textContent)
     if (action==='report') {
       Object.assign(request,{state:$('dy-state').value,actual:$('dy-actual').value,link:$('dy-link').value.trim()})

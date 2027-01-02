@@ -141,6 +141,8 @@ See the [comic editor guide](docs/comic-editor.md).
 
 ### 06 · Publishing handoff and review
 
+- Publishing Management offers one-click 2× AnimeSharp upscaling of each original in the current draft, with serial isolated requests. Originals, prior draft revisions and prior packages remain intact; only after every output is verified does the new draft revision reference the enlarged originals. Split position, frame order, cover, crop ratio and captions are preserved. Progress can resume after reload; cancellation does not submit anything. The 40-million-pixel and export limits still apply; model inference may slightly alter baked-in text.
+
 The publishing page includes a local preview profile for a Douyin nickname and avatar, shown in the simulated feed and detail views. It does not change the actual account or posting draft and is not included in the exported submission package.
 
 Choose final assets and optionally edit the title (up to 20 Unicode characters), description, tags, and asset order. Douyin image sets can be prepared locally even with an empty caption; account, schedule, AI disclosure, visibility, and rights acknowledgement are not required for local packaging. The user completes the actual submission on the platform.

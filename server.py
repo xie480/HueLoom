@@ -23,6 +23,7 @@ from PIL import Image
 from bridge import ROOT, scan, HOME, digest, source
 from monitor import STEPS, listen
 import douyin_prep
+import douyin_upscale
 import douyin_profile
 from delivery import account_args, asset, backup, edited, handoff, sau
 from studio import (WORKS, db, decide, encode, get, init, prepare, record, save, transition, worker, cancel_batch,
@@ -346,8 +347,8 @@ def upscale(c, ident, overwrite=False):
         raise ValueError("覆盖原图必须为布尔值")
     row, path = asset(c, ident)
     original = json.loads(c.execute("select plan from jobs where id=?", (row["job"],)).fetchone()[0])
-    if original.get("external_import"):
-        raise ValueError("外部导入作品没有生成配置")
+    if original.get("external_import") or original.get("publication_upscale"):
+        raise ValueError("该作品没有可复用的生图配置，请从发布管理放大")
     config = original["config"]
     if config["name"] != "Anima":
         raise ValueError("当前工作流未提供独立放大")
@@ -683,6 +684,11 @@ def execute(op: str, data: dict):
         if op == "douyin-profile-save":
             return douyin_profile.save(data)
         if op == "douyin":
+            if data.get("action") in ("upscale-start", "upscale-status", "upscale-cancel"):
+                with db() as c:
+                    if data["action"] == "upscale-start":
+                        return douyin_upscale.start(c,data,get)
+                    return douyin_upscale.status(c,data,cancel=data["action"]=="upscale-cancel")
             return douyin_prep.run(data)
         if op == "folder":
             with db() as c:
