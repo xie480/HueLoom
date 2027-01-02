@@ -236,7 +236,7 @@ def test():
                             page.screenshot(path=str(test_root/f"discovery-v2-{key}.png"),animations="disabled")
                         page.locator('#modal [data-op="close"]').click()
                     expect(page.locator('nav [data-key="1"]')).to_have_count(0)
-                    # Direct adoption takes only title and character; cancel first.
+                    # Explicit adoption is independent; bringing an adopted candidate into the workbench only changes title and character.
                     page.locator('nav [data-key="0"]').click()
                     page.locator('[data-form="title"]').fill("original title")
                     page.locator('[data-form="character"]').fill("original role")
@@ -245,6 +245,12 @@ def test():
                     page.locator('[data-param="2151:2/value"]').fill("synthetic test")
                     before=page.evaluate("JSON.parse(localStorage.getItem('hueloom-workbench-drafts-v1')).Anima")
                     page.locator('nav [data-key="4"]').click()
+                    page.locator('[data-candidate-id="reaction"] [data-op="candidateAdopt"]').click()
+                    expect(page.locator('#main h1')).to_have_text("探索与任务")
+                    expect(page.locator('[data-candidate-id="reaction"]')).to_have_count(0)
+                    assert page.evaluate("JSON.parse(localStorage.getItem('hueloom-workbench-drafts-v1')).Anima")==before
+                    page.locator('[aria-controls="candidate-status-menu"]').click()
+                    page.locator('#candidate-status-menu').get_by_role("option",name="已采用",exact=True).click()
                     action=page.locator('[data-candidate-id="reaction"] [data-op="candidateCreate"]')
                     action.click()
                     expect(page.locator('#hue-dialog')).to_be_visible()

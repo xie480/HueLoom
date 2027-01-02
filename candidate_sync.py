@@ -15,10 +15,10 @@ BUSINESS_TABLES = {
     "jobs": {"id", "state", "plan", "confirmed", "remote", "detail", "stamp"},
     "art": {"id", "job", "path", "status", "size", "info", "hash", "stamp"},
 }
-DISCOVERY_TABLES = {"discovery_runs", "discovery_candidates"}
+DISCOVERY_TABLES = {"discovery_runs", "discovery_candidates", "discovery_feedback"}
 DISCOVERY_INDEXES = {"discovery_by_day", "discovery_runs_by_day",
                      "sqlite_autoindex_discovery_runs_1", "sqlite_autoindex_discovery_candidates_1",
-                     "sqlite_autoindex_discovery_candidates_2"}
+                     "sqlite_autoindex_discovery_candidates_2", "sqlite_autoindex_discovery_feedback_1"}
 
 
 def authorize(operation, name, detail, database, source):
@@ -26,7 +26,7 @@ def authorize(operation, name, detail, database, source):
     if source is not None:
         return sqlite3.SQLITE_DENY
     if operation in (sqlite3.SQLITE_INSERT, sqlite3.SQLITE_UPDATE, sqlite3.SQLITE_DELETE):
-        return sqlite3.SQLITE_OK if name in DISCOVERY_TABLES | {"sqlite_master"} else sqlite3.SQLITE_DENY
+        return sqlite3.SQLITE_OK if name in (DISCOVERY_TABLES - {"discovery_feedback"}) | {"sqlite_master"} else sqlite3.SQLITE_DENY
     if operation == sqlite3.SQLITE_CREATE_TABLE:
         return sqlite3.SQLITE_OK if name in DISCOVERY_TABLES else sqlite3.SQLITE_DENY
     if operation == sqlite3.SQLITE_CREATE_INDEX:
@@ -43,12 +43,14 @@ def run(db_path, operation, payload):
     path = Path(db_path).resolve(strict=True)
     if not path.is_file():
         raise ValueError("Database must be an existing HueLoom SQLite file.")
+    # Profile uses an actual read-only connection, never initializes a table or takes a write lock.
+    profile = operation is discovery.read_feedback
     # mode=rw refuses a missing file even if it disappeared after the existence check.
-    db = sqlite3.connect(path.as_uri() + "?mode=rw", uri=True, timeout=15)
+    db = sqlite3.connect(path.as_uri() + ("?mode=ro" if profile else "?mode=rw"), uri=True, timeout=15)
     db.row_factory = sqlite3.Row
     try:
         with db:
-            db.execute("begin immediate")
+            db.execute("begin" if profile else "begin immediate")
             for table, required in BUSINESS_TABLES.items():
                 kind = db.execute("select type from sqlite_master where name=?", (table,)).fetchone()
                 actual = {row["name"] for row in db.execute(f"pragma table_info({table})")}
@@ -79,11 +81,16 @@ def main(argv=None):
     listing.add_argument("--group", choices=discovery.GROUPS)
     listing.add_argument("--category", choices=discovery.CATEGORIES)
     listing.add_argument("--status", choices=(*discovery.STATES, "all"), default="pending")
+    profile = sub.add_parser("profile", help="Read explicit adoption/ignore feedback only (read-only)")
+    profile.add_argument("--limit", type=int, default=200, help="Latest unique feedback items (1–1000)")
     args = parser.parse_args(argv)
     try:
         if args.command == "import":
             payload = read_payload(args.file)
             operation = discovery.import_candidates
+        elif args.command == "profile":
+            payload = {"limit": args.limit}
+            operation = discovery.read_feedback
         else:
             payload = {key: getattr(args, key) for key in ("date", "group", "category", "status")
                        if getattr(args, key) is not None}

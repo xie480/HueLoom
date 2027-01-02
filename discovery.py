@@ -46,6 +46,13 @@ def setup(c):
     """)
     c.execute("create index if not exists discovery_by_day on discovery_candidates(day, status, topic_group, category)")
     c.execute("create index if not exists discovery_runs_by_day on discovery_runs(day, imported_at)")
+    c.execute("""
+        create table if not exists discovery_feedback(
+            candidate_id text not null, revision integer not null,
+            decision text not null check(decision in ('adopted','ignored')),
+            feedback_at text not null, snapshot text not null,
+            primary key(candidate_id, revision))
+    """)
 
 
 def canonical(obj):
@@ -316,15 +323,21 @@ def list_candidates(c, data):
     counts = dict.fromkeys(STATES, 0)
     for row in c.execute(f"select status,count(*) from discovery_candidates where {where} group by status", args):
         counts[row[0]] = row[1]
-    if status != "all":
+    if status == "ignored":
+        # 历史删除墓碑与忽略同一筛选语义；保留实际存储状态及既有回执。
+        where += " and status in ('ignored','deleted')"
+    elif status != "all":
         where += " and status=?"
         args.append(status)
     rows = []
-    for row in c.execute(f"select * from discovery_candidates where {where} order by day desc, stamp desc, rowid asc", args):
+    for row in c.execute(f"""select discovery_candidates.*,
+        (select max(revision) from discovery_feedback f where f.candidate_id=discovery_candidates.id) feedback_revision
+        from discovery_candidates where {where} order by day desc, stamp desc, discovery_candidates.rowid asc""", args):
         payload = json.loads(row["payload"])
         rows.append(dict(id=row["id"], date=row["day"], group=row["topic_group"], category=row["category"],
                          data=payload, status=row["status"], run_id=row["run_id"], stamp=row["stamp"],
-                         topic=[row["topic_id"], row["topic_rev"]] if row["topic_id"] else None))
+                         topic=[row["topic_id"], row["topic_rev"]] if row["topic_id"] else None,
+                         feedback_revision=row["feedback_revision"]))
     run_filter = "" if all_dates else " where day=?"
     run_args = () if all_dates else (selected_day,)
     runs = [json.loads(row["receipt"]) for row in c.execute(
@@ -333,8 +346,47 @@ def list_candidates(c, data):
                 candidates=rows, runs=runs, target=MAX_CANDIDATES)
 
 
+def feedback_snapshot(row):
+    """用于探索画像的最小原始事实，不带来源正文、BGM、个人账号或生图提示词。"""
+    item = json.loads(row["payload"])
+    direction = re.split(r"【\s*BGM[^】]*】|(?:^|\n)\s*(?:BGM\s*(?:备选|推荐|候选)|推荐\s*BGM)\s*[:：]",
+                         item.get("direction", ""), maxsplit=1, flags=re.I)[0]
+    series = re.search(r"【系列归属[^】]*】\s*([^；;\n。]+)", direction)
+    return dict(id=row["id"], date=row["day"], group=row["topic_group"], category=row["category"],
+                ip=item.get("ip", row["topic_group"]), title=item.get("title", ""),
+                characters=item.get("characters", []), format=item.get("format"),
+                intent_key=item.get("intent_key"), series=series.group(1).strip()[:160] if series else None,
+                summary=item.get("summary", "")[:300], conflict=item.get("conflict", "")[:300])
+
+
+def read_feedback(c, data):
+    """只读最新显式决定；旧状态、清空、导入和重复点击均不制造偏好。"""
+    fields(data, (), ("limit",))
+    limit = data.get("limit", 200)
+    if type(limit) is not int or not 1 <= limit <= 1000:
+        raise ValueError("画像 limit 须在 1–1000 内")
+    if not c.execute("select 1 from sqlite_master where type='table' and name='discovery_feedback'").fetchone():
+        return dict(schema_version=1, total=0, counts={"adopted": 0, "ignored": 0},
+                    latest_feedback_at=None, items=[], truncated=False)
+    # 每个候选仅计最近一次经用户确认的决定；保留修订以便追溯。
+    latest = """from discovery_feedback f
+        join (select candidate_id,max(revision) revision from discovery_feedback group by candidate_id) last
+          on last.candidate_id=f.candidate_id and last.revision=f.revision"""
+    counts = {"adopted": 0, "ignored": 0}
+    for row in c.execute("select f.decision,count(*) " + latest + " group by f.decision"):
+        counts[row[0]] = row[1]
+    items = []
+    for row in c.execute("select f.* " + latest +
+                         " order by feedback_at desc, candidate_id asc limit ?", (limit,)):
+        items.append(dict(json.loads(row["snapshot"]), decision=row["decision"],
+                          feedback_at=row["feedback_at"], revision=row["revision"]))
+    total = sum(counts.values())
+    return dict(schema_version=1, total=total, counts=counts, latest_feedback_at=items[0]["feedback_at"] if items else None,
+                items=items, truncated=total > len(items))
+
+
 def act(c, data):
-    """显式用户操作；确认题材沿用已有完整组合校验，且与候选状态原子提交。"""
+    """显式采用/忽略与画像反馈原子提交；旧正式题材绑定接口继续兼容。"""
     fields(data, ("id", "action", "confirmed"), ("topic",))
     if data["confirmed"] is not True:
         raise ValueError("请明确确认候选操作")
@@ -342,18 +394,25 @@ def act(c, data):
     action = data["action"]
     if action not in ("ignore", "delete", "confirm", "adopt"):
         raise ValueError("不支持的候选操作")
-    if action == "adopt" and "topic" in data:
-        raise ValueError("直接采用不需要题材配置")
+    if action != "confirm" and "topic" in data:
+        raise ValueError("采用或忽略不需要题材配置")
+    # 兼容旧客户端的删除操作名称，但不再擦除候选正文。
+    if action == "delete":
+        action = "ignore"
     setup(c)
     row = c.execute("select * from discovery_candidates where id=?", (ident_value,)).fetchone()
     if not row:
         raise ValueError("候选不存在")
-    target = {"ignore": "ignored", "delete": "deleted", "confirm": "confirmed", "adopt": "confirmed"}[action]
-    if row["status"] == target:
-        return dict(id=ident_value, status=target,
+    target = {"ignore": "ignored", "confirm": "confirmed", "adopt": "confirmed"}[action]
+    if row["status"] == target or (row["status"] == "deleted" and action == "ignore"):
+        return dict(id=ident_value, status=row["status"],
                     topic=[row["topic_id"], row["topic_rev"]] if row["topic_id"] else None)
-    if row["status"] != "pending":
-        raise ValueError("候选已处理，不能重复确认或修改")
+    previous = c.execute("select max(revision) from discovery_feedback where candidate_id=?", (ident_value,)).fetchone()[0]
+    # 新的显式反馈可纠正；旧删除墓碑、未记录反馈的历史状态和正式题材关联不得改写。
+    if row["status"] != "pending" and not (
+            action in ("adopt", "ignore") and previous and row["status"] in ("confirmed", "ignored")
+            and not row["topic_id"]):
+        raise ValueError("历史候选不可修改")
     topic = None
     if action == "confirm":
         raw = fields(data.get("topic"), ("name", "binding"),
@@ -368,8 +427,11 @@ def act(c, data):
         topic_data.update(name=safe_name(text(raw["name"], "题材名称", 160)), binding=binding,
                           source=item["source"]["url"], discovery_candidate_id=ident_value)
         topic = save(c, "topic", topic_data)
-    # 删除仅移除候选内容，保存永久去重指纹、时间、分类及编号；不会删除作品文件。
-    c.execute("update discovery_candidates set status=?,payload=?,topic_id=?,topic_rev=? where id=?",
-              (target, "{}" if action == "delete" else row["payload"],
-               topic[0] if topic else None, topic[1] if topic else None, ident_value))
+    # 保留候选正文及去重身份，绝不创建生图/发布任务或删除作品。
+    c.execute("update discovery_candidates set status=?,topic_id=?,topic_rev=? where id=?",
+              (target, topic[0] if topic else None, topic[1] if topic else None, ident_value))
+    if action in ("adopt", "ignore"):
+        c.execute("insert into discovery_feedback values(?,?,?,?,?)",
+                  (ident_value, (previous or 0) + 1, "adopted" if action == "adopt" else "ignored",
+                   now(), encode(feedback_snapshot(row))))
     return dict(id=ident_value, status=target, topic=topic)

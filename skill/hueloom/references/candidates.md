@@ -132,9 +132,23 @@ python -B skill/hueloom/scripts/loom.py candidate-list '{"date":"2026-12-27","st
 
 `candidate-list` 查询可传 date（省略为最新探索日，传入 all 为全部日期）、group、category、status（pending 默认，confirmed/ignored/deleted/all 可选）。返回可选日期、枚举、当前筛选状态计数、候选详情及所选日期范围的各运行回执；零候选导入日期也可查询。验收可用该查询核实 added_ids 或 duplicate_items 对应状态，不只看 HTTP 成功。
 
-`candidate-action` 是本机用户操作，不属于自动同步。接收 id、action（ignore/delete/confirm/adopt）和 confirmed:true；confirm 还须 topic 对象（name、binding:[已保存完整组合ID,版本]；可编辑 summary/rules/standard/series/history/preference/source）。确认沿用本机正式题材保存校验；题材和候选状态原子提交并保存来源关联，重复确认返回已有题材版本，不产生第二个题材。不创建任何生图或发布任务。删除仅移除收件箱正文，保留稳定编号、去重指纹、状态和分类时间（不是安全擦除旧 SQLite 页或备份）；不删除用户作品文件。默认待筛选列表不再显示已删除、已忽略或已确认项，需主动筛选状态才查看历史。
+候选 GUI 只显示待筛选、已采用、已忽略和全部状态。底层兼容原 confirmed/ignored/deleted 状态：ignored 筛选还包含历史 deleted 墓碑；counts 中仍分别返回 ignored 和 deleted 原始计数供旧客户端审计，GUI 两者相加。历史删除只剩去重记录，不恢复正文，不计入画像。
 
-当前 GUI 使用「采用并创作」：调用 `candidate-action` 的 `adopt` 操作（id、confirmed:true，不传 topic），复用已采用状态，不创建题材或生成任务。旧 `confirm` 接口和原题材绑定仍保留兼容；历史记录在探索页折叠入口中只读查看。
+「已采用」只记录明确采用，不要求加载 ComfyUI，不带入工作台，不创建题材、生成或发布任务；已采用项另有「带入工作台」。忽略同原删除语义：从待筛选列表移除并保持跨日去重，但保留候选正文和作品。旧 API 的 delete 动作作为 ignore 的兼容别名，不再擦除候选正文；已有 deleted 墓碑保持不可复活。旧 confirm 接口和原正式题材绑定继续兼容，不自动创建题材。
+
+`candidate-action` 是本机用户操作，不属于自动同步。接收 id、action（adopt/ignore；delete 为 ignore 的旧兼容别名）和 confirmed:true，状态与显式反馈在同一事务写入。新明确反馈可按方式纠正，重复相同选择不增事件；旧历史状态、已删除墓碑、历史正式题材关联不允许修改。confirm 兼容入口仍须 topic 对象（name、binding:[已保存完整组合ID,版本]；可编辑 summary/rules/standard/series/history/preference/source），沿用正式题材保存校验，不纳入新画像。旧记录的动作日期不可核实，不用导入时刻伪造。
+
+## 显式候选反馈与个性化探索
+
+本机仅记录用户明确采用/忽略行为，保存实际反馈时间、候选 ID、新修订号及最小候选事实（作品/IP、分类、角色、原创标题、创作形式、已有稳定意图、可解析系列归属、限长原创简述与核心冲突）。没有的字段返回 null/空值，不推断用户身份、敏感属性、具体原因或永久喜恶。原候选内容、去重和历史回执不变；导入、重试、浏览、复制提示词、旧历史和批量清理不构成反馈，不产生画像事件。
+
+获用户授权后 Dots 可使用 Windows 的只读 CLI 导出最小反馈，而非读取原始数据库/作品，不因本机反馈同步而运行 Windows 浏览器或检索：
+
+```powershell
+& "D:\AIStudio\HueLoom\runtime\Scripts\python.exe" -B candidate_sync.py --db "D:\AIStudio\HueLoom\studio.sqlite" profile --limit 200
+```
+
+输出 JSON：schema_version=1、total（不重复的候选数）、counts（adopted/ignored，最新决定计数）、latest_feedback_at（实际最近操作时间，空时 null）、items（每个候选最近一次决定，按反馈时间降序；含 id/date/group/category/ip/title/characters/format/intent_key/series/summary/conflict/decision/feedback_at/revision）、truncated（超出 limit 时为 true）。limit 1–1000，默认 200。summary 与 conflict 各最多 300 字；无源作品正文、证据、账号、提示词或 BGM 段。历史状态没有显式反馈事件，不补造。新库/旧库未有反馈表时返回空画像；profile 对 SQLite 使用真正只读连接，不创建表或运行服务。导入/list 不产生反馈事件。已采用/已忽略是**针对该候选**的事实，不表示喜欢/厌恶整部作品、全部角色或类型；按多个不同候选的重复信号、较新纠正反馈形成轻量排序偏好，同时保留 12 群探索的多样性和具体用户请求优先，不用未经证实的统计或猜测替代来源核验。画像只放用户授权私有运行环境，不公开、不得附带原始库；无法读取时使用已授权且标明时间的最近快照或按无新反馈处理，不假装本机同步成功。
 
 ## Anima / Krea2 双模型 AI 指令
 
@@ -144,7 +158,7 @@ V2 插图详情展示作品、角色、情境、原作依据、人气及构图�
 
 ## 页面验收
 
-「探索与任务」含独立收件箱、日期/IP 群/创作类别/状态筛选、覆盖明细、来源作者类型与原作链接、第一人称代入、V2 创作框架或 V1 原创分镜详情，以及明确忽略/删除/绑定组合转正式题材流程。保持原有主题和导航，ComfyUI 未配置也可读取候选；已确认题材的实际生图仍须进入工作台并明确确认生成。
+「探索与任务」含独立收件箱、日期/IP 群/创作类别/状态筛选、覆盖明细、来源作者类型与原作链接、第一人称代入、V2 创作框架或 V1 原创分镜详情，以及明确采用、忽略及已采用项带入工作台流程。保持原有主题和导航，ComfyUI 未配置也可读取候选；已确认题材的实际生图仍须进入工作台并明确确认生成。
 
 ## 无需启动服务的本地交接
 
@@ -155,4 +169,4 @@ V2 插图详情展示作品、角色、情境、原作依据、人气及构图�
 & "D:\AIStudio\HueLoom\runtime\Scripts\python.exe" -B candidate_sync.py --db "D:\AIStudio\HueLoom\studio.sqlite" list --date 2026-12-27 --status all
 ```
 
-按实际部署替换路径。必须明确指定用户授权且已初始化的绘序 SQLite 数据库；文件缺失或不是绘序数据库时直接失败，不创建替代数据库。不启动 server、worker 或 ComfyUI，不调用原有初始化，不修改其它业务表；事务和校验均复用候选收件箱。输出 JSON 结构与在线入口相同，退出码 0 表示成功，非 0 表示失败（保留原始运行包以重试）。list 可选 --group、--category、--date、--status。仅支持 import、list，不支持自动确认、删除或忽略；这些操作仍由用户通过原界面执行。首次 import/list 可以创建仅属于候选收件箱的表及索引。备份报告本身仍不是业务导入。
+按实际部署替换路径。必须明确指定用户授权且已初始化的绘序 SQLite 数据库；文件缺失或不是绘序数据库时直接失败，不创建替代数据库。不启动 server、worker 或 ComfyUI，不调用原有初始化，不修改其它业务表；事务和校验均复用候选收件箱。输出 JSON 结构与在线入口相同，退出码 0 表示成功，非 0 表示失败（保留原始运行包以重试）。list 可选 --group、--category、--date、--status。仅支持 import、list、只读 profile，不支持自动采用、删除或忽略；这些操作仍由用户通过原界面执行。首次 import/list 可以创建仅属于候选收件箱的表及索引，不能写入反馈事件。备份报告本身仍不是业务导入。

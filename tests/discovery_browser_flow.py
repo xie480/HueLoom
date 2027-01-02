@@ -160,23 +160,25 @@ def test():
                         assert "非自然语言叙述" not in copied["Krea2"] and copied["Anima"]!=copied["Krea2"]
                     expect(page.locator('#sheet img')).to_have_count(0)
                     page.screenshot(path=str(test_root/"candidate-inbox-detail.png"),animations="disabled")
-                    page.locator('#sheet [data-op="candidateDelete"]').click()
-                    expect(page.locator("#hue-dialog")).to_contain_text("只移除候选正文")
+                    expect(page.locator('#sheet [data-op="candidateDelete"]')).to_have_count(0)
+                    expect(page.locator('#sheet [data-op="candidateAdopt"]')).to_have_text("已采用")
+                    page.locator('#sheet [data-op="candidateIgnore"]').click()
+                    expect(page.locator("#hue-dialog")).to_contain_text("保留候选记录与作品")
                     page.screenshot(path=str(test_root/"candidate-confirm-dialog.png"),animations="disabled")
                     page.keyboard.press("Escape")
                     expect(page.locator("#modal")).to_be_visible()
                     expect(page.locator('[data-candidate-id="test-a"]')).to_be_visible()
-                    page.locator('#sheet [data-op="candidateDelete"]').click()
+                    page.locator('#sheet [data-op="candidateIgnore"]').click()
                     page.locator("#hue-dialog-confirm").click()
                     expect(page.locator('[data-candidate-id="test-a"]')).to_have_count(0)
-                    page.locator('[data-candidate-id="test-b"] [data-op="candidateCreate"]').click()
-                    expect(page.locator("#toast")).to_contain_text("加载工作流")
-                    assert loom.call("candidate-list",{"date":"all","status":"pending"})["counts"]["pending"]>=1
-                    # The no-workflow UI never changes candidate state. The direct API can
-                    # be used by an explicitly authorized client without creating a topic.
-                    adopted=loom.call("candidate-action",{"id":"test-b","action":"adopt","confirmed":True})
-                    assert adopted["topic"] is None
-                    page.locator('[data-op="candidateRefresh"]').click()
+                    expect(page.locator('[data-candidate-id="test-b"] [data-op="candidateAdopt"]')).to_have_text("已采用")
+                    page.locator('[data-candidate-id="test-b"] [data-op="candidateAdopt"]').click()
+                    expect(page.locator("#main h1")).to_have_text("探索与任务")
+                    expect(page.locator("#toast")).to_contain_text("已采用候选")
+                    # Adoption does not need a compatible workflow and does not open the workbench.
+                    adopted=loom.call("candidate-list",{"date":"all","status":"confirmed"})["candidates"][0]
+                    assert adopted["topic"] is None and adopted["id"]=="test-b"
+                    assert adopted["feedback_revision"]==1
                     expect(page.locator('[data-candidate-id="test-b"]')).to_have_count(0)
                     saved=loom.call("state",{})
                     assert not [r for r in saved["records"] if r["kind"]=="topic"]
@@ -200,7 +202,7 @@ def test():
                     assert cli_file(path)["replay"] is True
                     duplicate=candidate("new-id",title=a["title"],url="https://example.org/works/01/#tracking")
                     report=loom.call("candidate-import",bundle([duplicate],"next-day","2026-12-28"))
-                    assert report["duplicates"]==1 and report["duplicate_items"][0]["status"]=="deleted"
+                    assert report["duplicates"]==1 and report["duplicate_items"][0]["status"]=="ignored"
                     # Explicit manual upload accepts a genuine JSON envelope, not a Page document.
                     zero=bundle([], "zero-run", "2026-12-29")
                     path2=root/"zero.json"
@@ -213,9 +215,28 @@ def test():
                     choose(page,"category","小剧场 / 精美插画")
                     choose(page,"status","全部状态")
                     expect(page.locator('.candidate-card')).to_have_count(3)
-                    expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("已删除候选")
+                    expect(page.locator('[data-candidate-id="test-a"]')).to_contain_text("已忽略")
                     expect(page.locator('[data-candidate-id="test-b"]')).to_contain_text("已采用")
                     expect(page.locator('[data-candidate-id="test-c"]')).to_contain_text("已忽略")
+                    expect(page.locator("#candidateSummary")).to_contain_text("2 已忽略")
+                    expect(page.locator("#candidateSummary")).not_to_contain_text("已删除")
+                    choose(page,"status","已采用")
+                    expect(page.locator(".candidate-card")).to_have_count(1)
+                    choose(page,"status","已忽略")
+                    expect(page.locator(".candidate-card")).to_have_count(2)
+                    page.locator('[data-candidate-id="test-a"] [data-op="candidateAdopt"]').click()
+                    expect(page.locator(".candidate-card")).to_have_count(1)
+                    choose(page,"status","已采用")
+                    expect(page.locator(".candidate-card")).to_have_count(2)
+                    page.locator('[data-candidate-id="test-a"] [data-op="candidateIgnore"]').click()
+                    page.locator("#hue-dialog-confirm").click()
+                    expect(page.locator(".candidate-card")).to_have_count(1)
+                    with studio.db() as conn:
+                        from discovery import read_feedback
+                        feedback = read_feedback(conn,{})
+                        assert feedback["counts"]=={"adopted":1,"ignored":2}
+                        assert {i["id"]:i["revision"] for i in feedback["items"]}=={"test-a":3,"test-b":1,"test-c":1}
+                    choose(page,"status","全部状态")
                     fresh = candidate("test-d", group="Nikke", category="精美插画", title="跨日新候选", url="https://example.org/illustrations/04")
                     assert loom.call("candidate-import", bundle([fresh], "fresh-run", "2026-12-28"))["imported"] == 1
                     choose(page,"date","全部日期")

@@ -2127,7 +2127,8 @@ function refreshWorkbenchResults() {
 }
 
 
-const candidateLabels = { pending: '待筛选', confirmed: '已采用', ignored: '已忽略', deleted: '已删除', all: '全部状态' }
+const candidateLabels = { pending: '待筛选', confirmed: '已采用', ignored: '已忽略', all: '全部状态' }
+const candidateDisplayStatus = row => row.status === 'deleted' ? 'ignored' : row.status
 const candidateFilters = { date: '', group: '', category: '', status: 'pending' }
 let candidateData = null, candidateSequence = 0, candidateControlsKey = '', candidateViewKey = ''
 let candidateFlight = false
@@ -2187,20 +2188,24 @@ function candidateMetadataMarkup(row,info=candidateDirection(row)){
       (track.meta?'<small>'+esc(track.meta)+'</small>':'')+'</li>').join('')+'</ul>'+
       (info.bgmStatus?'<small class="candidate-bgm-status">投稿可用性：'+esc(info.bgmStatus)+'</small>':'')+'<small role="status" class="candidate-bgm-copy-status"></small></div>':'')
 }
+function candidateDecisionButtons(row) {
+  if(row.status==='pending') return btn('candidateAdopt','已采用',row.id,'primary')+btn('candidateIgnore','忽略',row.id,'quiet')
+  if(row.status==='confirmed') return btn('candidateCreate','带入工作台',row.id)+
+    (row.feedback_revision?btn('candidateIgnore','改为忽略',row.id,'quiet'):'')
+  if(row.status==='ignored'&&row.feedback_revision) return btn('candidateAdopt','改为已采用',row.id,'quiet')
+  return ''
+}
 function candidateCard(row) {
   const c = row.data, info=candidateDirection(row)
-  const title = c.title || '已删除候选'
+  const title = c.title || '历史忽略记录'
   const metadata = [row.group,c.ip,row.category,row.date,c.title,c.summary,c.direction,c.persona,c.format,c.relationships,c.conflict,c.popularity,...(c.characters||[]),c.source?.author].join(' ').toLowerCase()
-  const controls = row.status === 'pending'
-    ? btn('candidateDetail','详情',row.id) + btn('candidateCreate','采用并创作',row.id,'primary') +
-      btn('candidateIgnore','忽略',row.id,'quiet')+btn('candidateDelete','删除',row.id,'quiet')
-    : row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)+(row.status==='confirmed'?btn('candidateCreate','带入工作台',row.id):'')
+  const controls = row.status === 'deleted' ? '' : btn('candidateDetail','详情',row.id)+candidateDecisionButtons(row)
   const copy = row.status!=='deleted' && (c.schema_version===2 || c.panels?.length)
     ? btn('candidateQuickCopy','复制提示词',row.id).replace('<button ','<button aria-expanded="false" aria-haspopup="dialog" ') : ''
   return '<article class="candidate-card" data-candidate-id="'+esc(row.id)+'" data-text="'+esc(metadata)+'">'+
-    '<div class="candidate-card-meta"><small>'+esc(row.date)+' · '+esc(row.group)+'</small><span class="candidate-state" data-candidate-status="'+esc(row.status)+'">'+esc(candidateLabels[row.status])+'</span></div>'+
+    '<div class="candidate-card-meta"><small>'+esc(row.date)+' · '+esc(row.group)+'</small><span class="candidate-state" data-candidate-status="'+esc(candidateDisplayStatus(row))+'">'+esc(candidateLabels[candidateDisplayStatus(row)])+'</span></div>'+
     '<h3>'+esc(title)+'</h3>'+
-    (c.summary ? '<p class="candidate-summary">'+esc(c.summary)+'</p>' : '<p class="sub">已移除候选正文，保留去重记录。</p>')+
+    (c.summary ? '<p class="candidate-summary">'+esc(c.summary)+'</p>' : '<p class="sub">历史正文已移除，仅保留去重记录。</p>')+
     (c.ip||c.persona||c.characters?.length ? '<p class="candidate-characters"><small>'+esc([c.ip!==row.group?c.ip:'',c.persona?'代入 '+c.persona:'', ...(c.characters||[])].filter(Boolean).join(' · '))+'</small></p>':'')+
     (info.direction ? '<p class="candidate-direction"><span>原创方向</span> '+esc(info.direction)+'</p>':'')+
     candidateMetadataMarkup(row,info)+
@@ -2229,7 +2234,7 @@ function candidateResults(data) {
 function candidateSummary(data){
   if(!data) return '<span class="sub">读取中</span>'
   const c=data.counts
-  return '<strong>'+c.pending+'<small> 待筛选</small></strong><span>'+c.confirmed+' 已采用</span><span>'+c.ignored+' 已忽略</span><span>'+c.deleted+' 已删除</span>'+
+  return '<strong>'+c.pending+'<small> 待筛选</small></strong><span>'+c.confirmed+' 已采用</span><span>'+(c.ignored+c.deleted)+' 已忽略</span>'+
     '<span class="candidate-date-label">'+esc(data.date==='all'?'全部日期':data.date || '尚无探索日')+'</span>'
 }
 function candidateWorkspace() {
@@ -2484,7 +2489,7 @@ function candidateQuickCopy(id, anchor) {
 function showCandidate(id) {
   const row=candidateRow(id), c=row.data
   sheet(c.title,
-    '<p class="sub">'+esc(row.date)+' · '+esc(row.group)+' / '+esc(row.category)+' · '+esc(candidateLabels[row.status])+'</p>'+
+    '<p class="sub">'+esc(row.date)+' · '+esc(row.group)+' / '+esc(row.category)+' · '+esc(candidateLabels[candidateDisplayStatus(row)])+'</p>'+
     '<div class="candidate-detail"><section><h3>来源与实际证据</h3><p>'+esc(c.source.title||'未填写原作标题')+' · '+esc(c.source.author)+' · '+esc(c.source.type)+' · '+esc(c.source.published_at||'发布时间未核实')+'</p>'+
     candidateLink(c.source.url)+'<p class="candidate-body">'+esc(c.source.evidence)+'</p></section>'+
     (c.schema_version===2?candidateBriefDetail(row):
@@ -2494,9 +2499,9 @@ function showCandidate(id) {
     '<section><h3>分镜 / 画面建议与原创文案</h3><p class="sub">每张画面提供 Anima（英文标签）与 Krea2（英文自然语言）两份独立指令。复制后粘贴给任意 AI 获取对应正负向提示词，不会自动调用 AI 或生成图片。</p><ol class="candidate-panels">'+
     c.panels.map((p,i)=>candidatePromptMarkup(row,p,i)).join('')+'</ol></section>')+'</div>'+
     (row.topic?'<p class="sub">历史题材 · v'+row.topic[1]+' · '+esc(row.topic[0])+'</p>'+btn('history','历史作品',row.topic.join('@')):'')+
-    (row.status==='pending'?'<div class="bar">'+btn('candidateCreate','采用并创作',id,'primary')+btn('candidateIgnore','忽略',id,'quiet')+btn('candidateDelete','删除',id,'quiet')+'</div>':row.status==='confirmed'?'<div class="bar">'+btn('candidateCreate','带入工作台',id,'primary')+'</div>':''),true)
+    '<div class="bar">'+candidateDecisionButtons(row)+'</div>',true)
 }
-async function openIndependentCreation(title, character, adoption=null) {
+async function openIndependentCreation(title, character) {
   if(!spec||!values||!fields)throw Error('请先在生图工作台加载工作流')
   const replaces=Boolean((form.title.trim()&&form.title!==title)||(character!==undefined&&form.character.trim()&&form.character!==character))
   if((replaces||topic)&&!await HueDialog.confirm(
@@ -2504,7 +2509,6 @@ async function openIndependentCreation(title, character, adoption=null) {
     (topic?'将取消当前题材关联。':'')+
     '保留提示词、LoRA、分镜和其他参数。',
     {title:'带入工作台',confirmLabel:'确认带入'}))return
-  if(adoption)await api('candidate-action',{id:adoption,action:'adopt',confirmed:true})
   form.title=title
   if(character!==undefined)form.character=character
   topic=null
@@ -2512,23 +2516,24 @@ async function openIndependentCreation(title, character, adoption=null) {
   selected=0
   render()
   window.scrollTo(0,0)
-  note(adoption?'已采用并带入工作台':'已带入工作台')
+  note('已带入工作台')
 }
 async function createFromCandidate(id) {
   const row=candidateRow(id)
-  if(!['pending','confirmed'].includes(row.status))throw Error('该候选已处理')
+  if(row.status!=='confirmed')throw Error('请先采用该候选')
   const c=row.data
-  return openIndependentCreation(c.title,c.characters.length?c.characters.join('、'):undefined,row.status==='pending'?id:null)
+  return openIndependentCreation(c.title,c.characters.length?c.characters.join('、'):undefined)
 }
 async function decideCandidate(id, action){
   const row=candidateRow(id)
-  if(row.status!=='pending') throw Error('候选已经处理')
-  const label=action==='ignore'?'忽略':'删除'
-  if(!await HueDialog.confirm(label+'「'+row.data.title+'」？此候选不会在以后同步时重新出现。'+(action==='delete'?'只移除候选正文，不删除作品文件。':''), {title:label+'候选', confirmLabel:label, danger:action==='delete'})) return
+  if(row.status!=='pending'&&!row.feedback_revision) throw Error('历史候选不可修改')
+  const adopted=action==='adopt'
+  // 采用本身是可纠正的明确选择，不依赖工作流，也不带入或生成。
+  if(!adopted&&!await HueDialog.confirm('忽略「'+row.data.title+'」？此候选不会在待筛选列表或后续同步中重新出现；保留候选记录与作品，不删除文件。此选择用于后续题材推荐。', {title:'忽略候选', confirmLabel:'忽略'})) return
   await api('candidate-action',{id,action,confirmed:true})
   if($('modal').open) $('modal').close()
   await refreshCandidates(true)
-  note('已'+label+'候选')
+  note(adopted?'已采用候选':'已忽略候选')
 }
 async function importCandidateFile(file){
   if(!file) return
@@ -2828,7 +2833,7 @@ async function action(op, key, button) {
   }
   if (op === 'candidateCreate') return createFromCandidate(key)
   if (op === 'proposalCreate') {const r=await read(key);return openIndependentCreation(r.data.name,undefined)}
-  if (op === 'candidateIgnore' || op === 'candidateDelete') return decideCandidate(key,op==='candidateIgnore'?'ignore':'delete')
+  if (op === 'candidateAdopt' || op === 'candidateIgnore') return decideCandidate(key,op==='candidateAdopt'?'adopt':'ignore')
   // 单独打开编辑器，保留工作台未提交的参数和当前批次。
   if (op === 'comic') {
     const art = state.art.find((item) => item.id === key)
@@ -3463,7 +3468,7 @@ async function action(op, key, button) {
   }
   if (op === 'explore') {
     await navigator.clipboard.writeText(
-      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，按已配置题材群逐群检索，每群目标 3 项（证据不足按实际数量），按当前 V2 契约输出可验证的结构化候选 JSON 和覆盖回执（插图核实人气与原作设定，小剧场只提供第一人称创作框架，不写角色台词、走向、分镜或最终生图提示词），在 Page 追加并核验运行报告（即使 0 候选或阻塞）。不调用 Codex、Windows 或本机浏览器；本机同步由独立授权流程完成。不得生成或发布。',
+      '请 Dots 自身立即按 HueLoom 的 references/discovery-task.md 完整执行题材探索：使用 Dots 自有云端浏览器实际检索、打开原作品并截图核验剧情和文案，按已配置题材群逐群检索，每群目标 3 项（证据不足按实际数量），按当前 V2 契约输出可验证的结构化候选 JSON 和覆盖回执（插图核实人气与原作设定，小剧场只提供第一人称创作框架，不写角色台词、走向、分镜或最终生图提示词），在 Page 追加并核验运行报告（即使 0 候选或阻塞）。在明确授权且可读时，依据当前用户候选反馈只读画像优先排序，单次选择不推断永久喜恶，不把历史删除或清空视为反馈；不改变当前要求与证据门槛。不调用 Codex、Windows 或本机浏览器执行检索；仅授权只读反馈与本机同步由独立流程完成。不得生成或发布。',
     )
     return note('已复制探索请求，粘贴到 Dots 对话执行')
   }

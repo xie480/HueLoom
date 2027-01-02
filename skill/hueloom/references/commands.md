@@ -9,7 +9,7 @@
 |record|id 与 rev 精确定位。full 包含 config，lora 包含 cards，topic 的 binding 为完整组合 [id,rev]|
 |candidate-import|见 [候选 JSON 契约](candidates.md)，单包导入、跨日去重，只创建待筛选候选|
 |candidate-list|date、group、category、status 可选，返回候选和覆盖回执|
-|candidate-action|id、action、confirmed:true；confirm 需 topic 及已选完整组合，禁止自动确认|
+|candidate-action|id、action、confirmed:true；显式 adopt/ignore（delete 兼容为 ignore），仅用户操作；旧 confirm 还需 topic 及已选完整组合，禁止自动确认|
 |save|kind 与 data，更新再传 key 和 rev。data.name 必填。topic 需 binding。新建 full 需 config。禁止写入凭据|
 |plan|config 必填。title 留空随机生成批次标题，count 留空默认 1，scenes 可省略以使用当前正向，topic=[id,rev] 和 character 均可选。无题材为自由创作；返回待确认编号、标题和摘要|
 |job|id，读取冻结的实际提交图与参数|

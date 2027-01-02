@@ -165,20 +165,72 @@ class DiscoveryTests(unittest.TestCase):
 
     def test_delete_ignore_no_reappearance(self):
         self.imp(bundle([candidate(), candidate("candidate-02", title="第二个方向")]))
-        for ident, action, status in [("candidate-01", "delete", "deleted"), ("candidate-02", "ignore", "ignored")]:
+        for ident, action in [("candidate-01", "delete"), ("candidate-02", "ignore")]:
             result = self.action(id=ident, action=action, confirmed=True)
-            self.assertEqual(result["status"], status)
+            self.assertEqual(result["status"], "ignored")
             self.assertEqual(self.action(id=ident, action=action, confirmed=True), result)
         self.assertEqual(self.listing()["candidates"], [])
-        hidden = self.listing(status="all")["candidates"]
-        self.assertEqual([r["status"] for r in hidden], ["deleted", "ignored"])
-        self.assertEqual(hidden[0]["data"], {})
+        hidden = self.listing(status="ignored")["candidates"]
+        self.assertEqual([r["status"] for r in hidden], ["ignored", "ignored"])
+        self.assertEqual(hidden[0]["data"]["title"], candidate()["title"])
         again = self.imp(bundle([candidate("new-id"), candidate("new-id-2", title="第二个方向")], "new-day", "2026-12-28"))
         self.assertEqual((again["imported"], again["duplicates"]), (0, 2))
-        self.assertEqual({x["status"] for x in again["duplicate_items"]}, {"deleted", "ignored"})
+        self.assertEqual({x["status"] for x in again["duplicate_items"]}, {"ignored"})
         self.assertEqual(self.listing()["candidates"], [])
         with self.assertRaises(ValueError):
             self.action(id="candidate-01", action="confirm", confirmed=True, topic=dict(name="不复活", binding=["combo", 1]))
+        profile=discovery.read_feedback(self.db,{})
+        self.assertEqual(profile["counts"], {"adopted":0,"ignored":2})
+        self.assertEqual(self.db.execute("select count(*) from discovery_feedback").fetchone()[0],2)
+
+    def test_explicit_profile_revisions_and_legacy_tombstones(self):
+        new = brief("current",title="今夜的合成情境")
+        new["direction"] = "框架；【系列归属·仅创作本项】合成系列；共同母题；本项角度【BGM备选】\n1. 合成曲目"
+        new["intent_key"] = "synthetic-unique"
+        self.imp(bundle_v2([new, brief("legacy-deleted",title="历史删除"), brief("legacy-ignored",title="历史忽略")]))
+        with self.db:
+            self.db.execute("update discovery_candidates set status='deleted',payload='{}' where id='legacy-deleted'")
+            self.db.execute("update discovery_candidates set status='ignored' where id='legacy-ignored'")
+        empty = discovery.read_feedback(self.db,{})
+        self.assertEqual(empty["total"],0)
+        ignored = self.listing(status="ignored")["candidates"]
+        self.assertEqual({r["status"] for r in ignored},{"deleted","ignored"})
+        for old in ("legacy-deleted","legacy-ignored"):
+            with self.assertRaises(ValueError):
+                self.action(id=old,action="adopt",confirmed=True)
+        self.action(id="legacy-deleted",action="ignore",confirmed=True)
+        self.assertEqual(discovery.read_feedback(self.db,{})["total"],0)
+
+        self.action(id="current",action="adopt",confirmed=True)
+        self.action(id="current",action="adopt",confirmed=True)
+        p = discovery.read_feedback(self.db,{})
+        self.assertEqual(p["counts"],{"adopted":1,"ignored":0})
+        self.assertEqual(p["items"][0]["revision"],1)
+        self.assertEqual(p["items"][0]["series"],"合成系列")
+        self.assertEqual(p["items"][0]["intent_key"],"synthetic-unique")
+        self.assertTrue(p["latest_feedback_at"])
+        self.assertNotIn("source",p["items"][0])
+        self.assertNotIn("direction",p["items"][0])
+        self.assertNotIn("合成曲目",str(p))
+        self.action(id="current",action="delete",confirmed=True)
+        self.action(id="current",action="ignore",confirmed=True)
+        p = discovery.read_feedback(self.db,{})
+        self.assertEqual(p["counts"],{"adopted":0,"ignored":1})
+        self.assertEqual(p["items"][0]["revision"],2)
+        self.assertEqual(self.db.execute("select count(*) from discovery_feedback").fetchone()[0],2)
+        self.action(id="current",action="adopt",confirmed=True)
+        self.assertEqual(discovery.read_feedback(self.db,{})["items"][0]["revision"],3)
+        with self.db:
+            # Administrative clear is not a user preference and cannot create a feedback event.
+            self.db.execute("update discovery_candidates set status='deleted',payload='{}' where id='current'")
+        self.assertEqual(discovery.read_feedback(self.db,{})["counts"],{"adopted":1,"ignored":0})
+        self.assertEqual(self.db.execute("select count(*) from discovery_feedback").fetchone()[0],3)
+        with self.assertRaises(ValueError):
+            self.action(id="current",action="adopt",confirmed=True)
+        self.assertTrue(self.imp(bundle_v2([new, brief("legacy-deleted",title="历史删除"), brief("legacy-ignored",title="历史忽略")]))["replay"])
+        self.assertEqual(discovery.read_feedback(self.db,{})["total"],1)
+        self.assertEqual(self.db.execute("select count(*) from jobs").fetchone()[0],0)
+        self.assertEqual(self.db.execute("select count(*) from art").fetchone()[0],0)
 
     def test_coverage_and_zero_candidates(self):
         complete = [dict(group=g, attempted=True, status="completed", note="合成覆盖，无候选") for g in discovery.GROUPS]

@@ -100,6 +100,25 @@ class CandidateSyncTests(unittest.TestCase):
         self.call("action","--id","synth",success=False)
         self.assertEqual(self.db.read_bytes(),initial)
 
+    def test_profile_is_read_only_before_and_after_feedback(self):
+        initial=self.db.read_bytes()
+        self.assertEqual(self.call("profile")["total"],0)
+        self.assertEqual(self.db.read_bytes(),initial)
+        self.call("profile","--limit","0",success=False)
+        self.assertEqual(self.db.read_bytes(),initial)
+        self.call("import","--file",str(self.package))
+        self.assertEqual(self.call("profile")["total"],0)
+        from discovery import act
+        with closing(sqlite3.connect(self.db)) as c, c:
+            c.row_factory=sqlite3.Row
+            act(c,{"id":"synth","action":"adopt","confirmed":True})
+        initial=self.db.read_bytes()
+        p=self.call("profile")
+        self.assertEqual(p["counts"],{"adopted":1,"ignored":0})
+        self.assertEqual(p["items"][0]["id"],"synth")
+        self.assertEqual(p["items"][0]["revision"],1)
+        self.assertEqual(self.db.read_bytes(),initial)
+
     def test_trigger_cannot_write_other_tables(self):
         self.call("list")
         with closing(sqlite3.connect(self.db)) as c, c:
