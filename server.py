@@ -32,6 +32,7 @@ import workflow
 import anima_cards
 import krea_cards
 import lora_import
+import gallery_import
 import folder_focus
 import discovery
 import generation_queue
@@ -185,7 +186,7 @@ def state(c, light=False):
     for row in c.execute("select * from jobs order by rowid desc"):
         plan = json.loads(row["plan"])
         step = STEPS.get(row["remote"], {})
-        stage = plan["graph"].get(str(step.get("node")), {}).get("class_type", "")
+        stage = plan.get("graph", {}).get(str(step.get("node")), {}).get("class_type", "")
         jobs.append(
             {
                 **dict(row),
@@ -345,6 +346,8 @@ def upscale(c, ident, overwrite=False):
         raise ValueError("覆盖原图必须为布尔值")
     row, path = asset(c, ident)
     original = json.loads(c.execute("select plan from jobs where id=?", (row["job"],)).fetchone()[0])
+    if original.get("external_import"):
+        raise ValueError("外部导入作品没有生成配置")
     config = original["config"]
     if config["name"] != "Anima":
         raise ValueError("当前工作流未提供独立放大")
@@ -716,6 +719,10 @@ def execute(op: str, data: dict):
             return catalog(data["name"], data.get("anima_layout" if data["name"] == "Anima" else "krea_layout"))
         if op == "anima-card-edit":
             return edit_anima_card(data)
+        if op == "gallery-import-select":
+            return gallery_import.prepare()
+        if op == "gallery-import-confirm":
+            return gallery_import.confirm(data.get("token"), data.get("confirmed"))
         if op == "lora-import-select":
             return lora_import.prepare(ROOT)
         if op == "lora-import-confirm":
@@ -741,7 +748,7 @@ def execute(op: str, data: dict):
             return {"exit": sau(args + ["check", "--account", data["account"]])}
         with db() as c:
             return command(c, op, data)
-    except (ValueError, KeyError, TypeError, OSError, StopIteration, requests.RequestException, subprocess.SubprocessError) as exc:
+    except (ValueError, KeyError, TypeError, OSError, StopIteration, requests.RequestException, subprocess.SubprocessError, Image.DecompressionBombError) as exc:
         return JSONResponse({"error": str(exc) or "缺少必要字段"}, status_code=400)
 
 

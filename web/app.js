@@ -1603,6 +1603,22 @@ function galleryHistoryItems() {
   const ids=new Set(state.jobs.filter(job=>Array.isArray(job.plan.topic)&&job.plan.topic.join('@')===refKey).map(job=>job.id))
   return state.art.filter(art=>ids.has(art.job))
 }
+async function importGallery(button) {
+  button.disabled=true
+  try {
+    const plan=await api('gallery-import-select')
+    if(plan.cancelled)return
+    const accepted=await HueDialog.confirm('将 '+plan.files.length+' 张图片移动至：\n'+plan.target+'\n\n'+plan.files.map(item=>item.source).join('\n')+'\n\n导入成功后移除原路径文件，不覆盖已有作品。',{title:'确认移动作品',confirmLabel:'确认移动',danger:true})
+    const result=await api('gallery-import-confirm',{token:plan.token,confirmed:!!accepted})
+    if(result.cancelled)return
+    galleryTopicHistory=null
+    await sync()
+    render()
+    note('已移动 '+result.moved.length+' 张作品')
+    if(result.retained.length||result.failed.length)
+      await HueDialog.alert([...result.retained.map(x=>x.name+'：已归档，但原文件保留。'+x.warning),...result.failed.map(x=>x.name+'：'+x.error)].join('\n'),{title:'部分作品未完成移动'})
+  }finally{if(button.isConnected)button.disabled=false}
+}
 function gallery(items = state.art, compact = false) {
   return (
     items.filter(a=>a.status!=='已删除')
@@ -1611,6 +1627,7 @@ function gallery(items = state.art, compact = false) {
         const p = j.plan
         const loras = artworkLoras(j)
         const id = a.id
+        const imported = p.external_import === true
         const upscaleLabel = p.upscale ? ' · 放大后' : p.summary?.final_upscale ? (id.includes('-900105-') ? ' · 放大前' : ' · 放大后') : ''
         const text = [
           p.group,
@@ -1631,8 +1648,8 @@ function gallery(items = state.art, compact = false) {
     <div class="bar">${btn('删除', '删除', id)}${btn('folder', '目录', id)}
     ${btn('comic', '漫画编辑', id)}${(j.workflow||p.config?.name)==='Anima'?btn('upscale', '独立放大', id):''}${btn('feedback', '评分与备注', id)}${btn('image2', 'Image2 编辑', id)}</div>`
     }
-    ${usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
-    <p>${esc(a.info.note)}</p><div class="bar">${btn('trace', '参数', j.id)}${btn('copyPositive', '复制正向提示词', id)}${btn('reuse', '继续创作', j.id)}${btn('retry', '固定种子', j.id)}</div></article>`
+    ${imported?'<small class="used-loras">外部导入 · 无生成参数</small>':usedLoras(loras.workflow,loras.members,loras.inherited?'原图使用的 LoRA':'生成时使用的 LoRA')}
+    <p>${esc(a.info.note)}</p><div class="bar">${imported?'':btn('trace', '参数', j.id)+btn('copyPositive', '复制正向提示词', id)+btn('reuse', '继续创作', j.id)+btn('retry', '固定种子', j.id)}</div></article>`
       })
       .join('') || '还没有作品'
   )
@@ -1661,7 +1678,7 @@ function jobStateLabel(state) {
 // 只展示当前状态允许的操作。
 function jobs(entries = state.jobs) {
   return (
-    entries
+    entries.filter(j=>!j.plan.external_import)
       .map(
         (
           j,
@@ -2590,6 +2607,7 @@ function render() {
   if (selected === 2)
     $('main').innerHTML =
       head +
+      btn('importGallery', '导入作品', '', 'primary') +
       btn('compare', '对比') +
       btn('删除', '删除所选') +
       btn('photo', '抖音图文', '', 'primary') +
@@ -2797,6 +2815,7 @@ function narrow() {
 
 // 统一处理导航和显式确认，破坏性操作逐次列出对象。
 async function action(op, key, button) {
+  if(op==='importGallery')return importGallery(button)
   if (selected === 5 && op === 'page' && !await leavePhoto()) return
   if (selected===6&&(op==='page'&&key!=='6'||op==='comic')) {
     if(!await leavePresetPage())return
@@ -3437,6 +3456,7 @@ async function action(op, key, button) {
   }
   if (['trace', 'retry', 'reuse', 'review'].includes(op)) {
     const plan = await api('job', { id: key })
+    if(plan.external_import) return note('外部导入作品没有生成参数')
     if (op === 'review') return review([{ id: key, summary: plan.summary }])
     if (op === 'trace')
       return sheet(

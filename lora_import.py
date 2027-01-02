@@ -124,12 +124,13 @@ try {
 '''
 
 
-def native_pick():
+def native_pick(*, images=False):
     if os.name != "nt":
         raise ValueError("仅 Windows 本机支持原生文件选择器")
     # Explicit system PowerShell, not a program from the current directory/PATH.
     shell = Path(os.environ.get("SystemRoot", r"C:\Windows")) / "System32/WindowsPowerShell/v1.0/powershell.exe"
-    encoded = base64.b64encode(_PICKER.encode("utf-16-le")).decode("ascii")
+    script = _PICKER if not images else _PICKER.replace("HueLoom - Select LoRA files", "HueLoom - Select artwork images").replace("LoRA (safetensors)|*.safetensors;*.sft", "Images (PNG, JPG, WebP)|*.png;*.jpg;*.jpeg;*.webp")
+    encoded = base64.b64encode(script.encode("utf-16-le")).decode("ascii")
     result = subprocess.run(
         [str(shell), "-NoProfile", "-STA", "-NonInteractive", "-EncodedCommand", encoded],
         capture_output=True, timeout=600, creationflags=subprocess.CREATE_NO_WINDOW,

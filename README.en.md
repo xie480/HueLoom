@@ -93,6 +93,8 @@ Krea 2 retains independent second-pass and negative prompts; per-line storyboard
 
 **Artwork gallery and review**
 
+- Import artwork through the native foreground Windows file picker. Select PNG/JPG/JPEG/WebP files, confirm their move to `外部导入/YYYY-MM-DD-外部导入/images/` under the artwork root, with no overwrites. Originals are removed only after verified copies and committed archive records. Externally edited artwork has no fabricated generation settings and supports previews, comic editing, selection and publishing preparation.
+
 ![Artwork gallery and review](docs/screenshots/05-gallery.png)
 
 Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`, with images under `images/` and JSON task manifests under `metadata/`. Legacy flat directories stay compatible; [art_layout_migrate.py](art_layout_migrate.py) supports preview and safe migration. Artwork is not automatically uploaded to chat.
