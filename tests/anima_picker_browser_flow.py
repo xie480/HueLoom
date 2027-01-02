@@ -207,6 +207,12 @@ def test():
                     expect(library).to_have_value("")
                     page.locator('[data-op=pickCombo]').click()
                     page.locator('[data-combo-search*="fixed library synthetic combo"] [data-op=pickApply]').click()
+                    expect(page.locator("#modal")).not_to_be_visible()
+                    expect(library).to_have_value("")
+                    # Restore the fixture by explicit input for the later native-picker/queue test.
+                    library.fill(saved)
+                    library.press("Tab")
+                    page.locator('[data-library-enabled]').check()
                     expect(library).to_have_value(saved)
                     with patch.object(anima_picker,"ROOT",root/"missing-plugin"):
                         page.locator('[data-op="animaPicker"]').click()

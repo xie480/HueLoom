@@ -1371,8 +1371,8 @@ function desk() {
   <div class="sticky generation-dock" role="region" aria-label="生成与批次操作">${batchDockControls()}<label><span id="batchCountLabel">${batchCountLabel()}</span><input data-form="count" value="${esc(form.count)}" type="number" min="1" max="100" step="1" placeholder="1"></label><small id="batchCountTotal">${batchCountTotal()}</small><div class="bar">${btn('queueStage', '加入批次', '', 'quiet')}${btn('generate', generationButtonLabel(), '', 'primary')}<span id="stickyCancel">${batchCancelButton()}</span></div></div></aside></div>`
 }
 
-// 组合切换先清空上批开关，匹配失败不修改编辑区。
-async function apply(key, binding = null, onlyLora = false) {
+// 手动载入组合仅替换 LoRA；历史题材及启动默认完整配置必须显式走完整恢复。
+async function apply(key, binding = null, onlyLora = true) {
   const original = await read(key)
   let r=original
   if (r.kind === 'full' && !onlyLora) {
@@ -1381,6 +1381,7 @@ async function apply(key, binding = null, onlyLora = false) {
     render()
     return
   }
+  if(!spec||!values)throw Error('请先在生图工作台加载兼容工作流')
   if(r.kind==='full'){
     const saved=r.data.config
     if(saved.name!==spec.name)throw Error('组合与工作流不一致')
@@ -1535,9 +1536,9 @@ function filterComboPicker() {
 }
 function pickCombo() {
   const data = oldestCombos(['full','lora'].flatMap(kind=>latest(kind)))
-  sheet('选择组合',`<p class="sub">从已保存的完整组合或 LoRA 子组合载入。应用前可查看所有本机参考图。</p><div class="bar"><input id="combo-search" placeholder="搜索组合名称、模型或成员">${select('comboPickCategory',comboCategoryOptions(true),'all')}</div><div class="combo-picker grid">${data.map(r => {
+  sheet('选择组合',`<p class="sub">载入已保存组合的 LoRA 搭配，保留当前提示词、模型及其他生成参数。载入前可查看所有本机参考图。</p><div class="bar"><input id="combo-search" placeholder="搜索组合名称、模型或成员">${select('comboPickCategory',comboCategoryOptions(true),'all')}</div><div class="combo-picker grid">${data.map(r => {
     const members = loraMembers(r)
-    return `<article data-combo-category="${esc(r.category_id || '')}" data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · ${esc(comboCategoryLabel(r.category_id))} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${(r.kind==='full'?btn('pickApplyLora','仅载入 LoRA',ref(r))+btn('pickApply','载入完整配置',ref(r),'primary'):btn('pickApply','仅载入 LoRA',ref(r),'primary'))}</article>`
+    return `<article data-combo-category="${esc(r.category_id || '')}" data-combo-search="${esc((r.data.name+' '+loraSearch(r.data.workflow||'Anima',members)).toLowerCase())}"><small>${esc(names[r.kind])} · ${esc(comboCategoryLabel(r.category_id))} · v${r.rev} · ${members.length} 张卡</small><h3>${esc(r.data.name)}</h3>${comboReferences(r)}${comboLoras(r)}${btn('pickApply','载入',ref(r),'primary')}</article>`
   }).join('') || '<p>尚未保存组合。</p>'}</div>`,true)
 }
 function renameCard(key) {
@@ -1575,7 +1576,7 @@ function library(kinds) {
     <h3>${esc(r.data.name)}</h3><p>${esc(r.data.summary || r.data.rules || r.data.state || '')}</p>
     ${combo ? (current ? managedComboReferences(r) : comboReferences(r)) + comboLoras(r) : ''}
     <div class="bar">${btn('detail', '详情', key)}
-    ${combo ? btn('apply', '应用', key) + btn('copy', '复制', key) : ''}
+    ${combo ? btn('apply', '载入', key, 'primary') + btn('copy', '复制', key) : ''}
     ${current ? btn('edit', '编辑', key) + btn('archive', '归档', key) : ''}
     ${deletable ? btn('moveComboCategory','修改分类',key) + btn(r.kind==='lora'?'deleteLoraCombo':'deleteFullCombo', '删除组合', key) : ''}
     ${deletable && defaultCombo ? btn('clearComboDefault','取消默认',key) : current && r.kind === 'full' ? btn('default', '设为默认', key) : ''}
@@ -2905,7 +2906,7 @@ async function action(op, key, button) {
     return
   }
   if (op === 'pickCombo') return pickCombo()
-  if (op === 'pickApply' || op==='pickApplyLora') { await apply(key,null,op==='pickApplyLora'); $('modal').close(); return }
+  if (op === 'pickApply') { await apply(key); $('modal').close(); return }
 
   if (op==='chooseAnimaModel') {
     const select=$('animaModel')
@@ -3045,7 +3046,7 @@ async function action(op, key, button) {
   if (op === 'apply') return apply(key)
   if (op === 'enter') {
     const r = await read(key)
-    return apply(r.data.binding.join('@'), r)
+    return apply(r.data.binding.join('@'), r, false)
   }
   if (op === 'history') {
     galleryTopicHistory=await read(key)
@@ -3968,7 +3969,7 @@ async function start() {
   const drafts = readDrafts()
   try {
     if (Object.hasOwn(seeds,drafts.active) && drafts[drafts.active]) await load(drafts.active)
-    else if (preset) await apply(preset.data.binding.join('@'))
+    else if (preset) await apply(preset.data.binding.join('@'), null, false)
     else await load('Anima')
   } catch(error) {
     // 无兼容 ComfyUI 时仍可筛选研究候选，工作台保持无生成状态。

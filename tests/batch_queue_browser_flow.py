@@ -262,7 +262,7 @@ def test():
                     expect(slots.nth(3)).to_have_value("inactive content,")
                     expect(slot_names.nth(3)).to_have_value("disabled title")
                     expect(slot_enabled.nth(3)).not_to_be_checked()
-                    # 真实界面完整组合保存、回读，恢复关闭槽原始文字。
+                    # 真实界面完整组合保存、回读；手动载入只替换 LoRA。
                     page.locator('[data-op=new][data-key=full]').click()
                     page.locator('#modal [data-keyfield=name]').fill("named and toggled test")
                     page.locator('#modal [data-op=save]').click()
@@ -280,15 +280,21 @@ def test():
                     slot_enabled.nth(3).set_checked(True)
                     page.locator('[data-op=pickCombo]').click()
                     page.locator('[data-combo-search*="named and toggled test"] [data-op=pickApply]').click()
-                    expect(slots.nth(3)).to_have_value("inactive content,")
-                    expect(slot_enabled.nth(3)).not_to_be_checked()
+                    expect(slots.nth(3)).to_have_value("temporary edit,")
+                    expect(slot_enabled.nth(3)).to_be_checked()
                     expect(slot_names.nth(0)).to_have_value("alpha title <custom>")
                     expect(page.locator('#seedMode0')).to_have_value("default")
                     expect(anima_input).to_have_count(0)
-                    # 载入另一完整组合默认展开，不继承上一个布局的槽位索引。
-                    for i in range(4):
+                    # 工作台本身的折叠状态不可被组合覆盖。
+                    for i in (0,2):
+                        expect(slots.nth(i)).to_be_hidden()
+                    for i in (1,3):
                         expect(slots.nth(i)).to_be_visible()
+                    # 为后续独立队列回归主动恢复测试文本，而不是借助组合载入。
+                    slots.nth(3).fill("inactive content")
+                    slot_enabled.nth(3).set_checked(False)
                     before_fold=draft_config("Anima")
+                    folds.nth(0).click()
                     folds.nth(0).click()
                     folds.nth(3).click()
                     expect(slots.nth(0)).to_be_hidden()

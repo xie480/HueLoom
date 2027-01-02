@@ -99,7 +99,7 @@ Artwork defaults to `D:\AIStudio\Works\题材\YYYY-MM-DD-标题`, with images un
 
 ### 03 · Preset management
 
-- Manage LoRA sub-presets and complete generation presets separately. Complete presets include models, LoRAs, prompts, and generation settings; save and load explicit versions, display enabled node aliases and filenames, and search either name.
+- Manage LoRA sub-presets and complete generation presets separately. Complete presets persist models, LoRAs, prompts, and generation settings; both preset cards now offer one Load action that imports only the LoRA combination, preserving current prompts, collapsed fields, model, seed and other settings. Display enabled node aliases and filenames, and search either name. Historical topic and startup default restoration retain explicit full-config behavior; preset queues still use their saved snapshots.
 - Preset previews support bulk upload, gallery import, cover selection, replacement, and removal. These edits affect display metadata only, not preset versions or topic bindings.
 - Historical topics, revisions, and their exact preset references remain available in the collapsed history archive on the exploration page. New work is created independently in the workbench.
 - Reuse parameters, compare presets, and suggest the next improvements from past artwork, failures, and ratings without automatically changing active series settings.

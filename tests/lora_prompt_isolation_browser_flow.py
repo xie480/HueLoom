@@ -67,27 +67,82 @@ def test():
                             page.locator('[data-composition-prompt="negative"]').fill("negative boost")
                             page.locator('[data-composition-enabled]').check()
                             page.locator('[data-op="toggleCompositionBoost"]').click()
+                        # Set real non-default inputs before loading from either combo type.
+                        if page.locator("#preset option").count()>1:
+                            initial=page.locator("#preset").input_value()
+                            other=next((o.get_attribute("value") for o in page.locator("#preset option").all()
+                                        if o.get_attribute("value")!=initial and o.is_enabled()),None)
+                            if other is not None:
+                                page.locator("#preset + .select-trigger").click()
+                                page.locator("#preset-menu [role=option]").nth(
+                                    next(i for i,o in enumerate(page.locator("#preset option").all()) if o.get_attribute("value")==other)).click()
+                        widths=page.evaluate("dimensionKeys()")
+                        page.locator(f'[data-param="{widths[0]}"]').fill("832")
+                        page.locator(f'[data-param="{widths[1]}"]').fill("1152")
+                        page.locator("#seedMode0 + .select-trigger").click()
+                        page.locator("#seedMode0-menu [role=option]").last.click()
+                        seed=page.evaluate("seeds[spec.name][0]")
+                        page.locator(f'[data-param="{seed}"]').fill("123456")
+                        if model=="Anima":
+                            page.locator('[data-param="2140/value"]').set_checked(True)
+                            page.locator('[data-param="2141/value"]').set_checked(True)
+                            page.locator('[data-param="2189/switch"]').set_checked(True)
+                            page.locator('[data-overwrite-upscale]').check()
+                        page.locator('[data-form="title"]').fill("current work")
+                        page.locator('[data-form="scenes"]').fill("current storyboard")
+                        page.locator('[data-form="count"]').fill("2")
+                        page.locator('[data-form="count"]').press("Tab")
                         def snapshot():
-                            return page.evaluate("""()=>{const c=config(),lo=new Set(spec.cards.flatMap(keys));return {values:Object.fromEntries(Object.entries(c.values).filter(([k])=>!lo.has(k))),seed_modes:c.seed_modes,slots:c.positive_slots,boost:c.composition_boost,fold:positiveSlotCollapsed,libraryFold:animaLibraryCollapsed,boostFold:compositionBoostCollapsed,form:{...form}}}""")
+                            return page.evaluate("""()=>{const c=config(),lo=new Set(spec.cards.flatMap(keys));return {workflow:spec.name,values:Object.fromEntries(Object.entries(c.values).filter(([k])=>!lo.has(k))),seed_modes:c.seed_modes,slots:c.positive_slots,boost:c.composition_boost,overwrite:c.overwrite_upscale,fold:positiveSlotCollapsed,libraryFold:animaLibraryCollapsed,boostFold:compositionBoostCollapsed,form:{...form}}}""")
                         before=snapshot()
+                        for name in (model+" old child", model+" full"):
+                            page.locator('[data-op="off"]').click()
+                            page.locator('[data-op="pickCombo"]').click()
+                            card=page.locator('[data-combo-search]').filter(has_text=name)
+                            expect(card.locator('[data-op="pickApply"]')).to_have_count(1)
+                            expect(card.locator('[data-op="pickApply"]')).to_have_text("载入")
+                            expect(card.locator('[data-op="pickApplyLora"]')).to_have_count(0)
+                            expect(card.get_by_role("button",name="载入完整配置",exact=True)).to_have_count(0)
+                            card.locator('[data-op="pickApply"]').click()
+                            expect(page.locator("#modal")).not_to_be_visible()
+                            assert snapshot()==before,(model,name,"altered non-LoRA")
+                            assert page.evaluate("()=>members().length")==1,page.evaluate("()=>members()")
+                            assert page.evaluate("()=>members()[0].trigger")=="member0,"
+                        # The management-library equivalent action has the same invariant.
+                        page.locator('[data-op="off"]').click()
+                        page.locator('nav [data-key="3"]').click()
+                        card=page.locator("#main article").filter(has=page.get_by_role("heading",name=model+" full",exact=True))
+                        expect(card.locator('[data-op="apply"]')).to_have_text("载入")
+                        card.locator('[data-op="apply"]').click()
+                        expect(page.locator('[data-workflow="'+model+'"]')).to_be_visible()
+                        assert snapshot()==before,(model,"management card altered non-LoRA")
+                        assert page.evaluate("()=>members().length")==1
+                        page.reload()
+                        expect(page.locator('[data-workflow="'+model+'"]')).to_be_visible()
+                        assert snapshot()==before,(model,"reload altered non-LoRA configuration")
+                        assert page.evaluate("()=>members().length")==1
+                        # Selecting another workflow's combination must fail without a model switch.
+                        other_model="Krea2" if model=="Anima" else "Anima"
                         page.locator('[data-op="pickCombo"]').click()
-                        page.locator('[data-combo-search]').filter(has_text=model+" old child").locator('[data-op="pickApply"]').click()
-                        expect(page.locator("#modal")).not_to_be_visible()
-                        assert snapshot()==before,(model,"child altered non-LoRA")
-                        assert page.evaluate("()=>members().length")==1,page.evaluate("()=>members()")
-                        assert page.evaluate("()=>members()[0].trigger")=="member0,"
-                        page.locator('[data-op="pickCombo"]').click()
-                        page.locator('[data-combo-search]').filter(has_text=model+" full").locator('[data-op="pickApplyLora"]').click()
-                        expect(page.locator("#modal")).not_to_be_visible()
-                        assert snapshot()==before,(model,"full-only altered non-LoRA")
-                        assert page.evaluate("()=>members().length")==1,page.evaluate("()=>members()")
-                        page.locator('[data-op="pickCombo"]').click()
-                        page.locator('[data-combo-search]').filter(has_text=model+" full").locator('[data-op="pickApply"]').click()
-                        expect(page.locator("#modal")).not_to_be_visible()
-                        assert "old creative prompt" in page.evaluate("k=>config().values[k]",pk)
+                        page.locator('[data-combo-search]').filter(has_text=other_model+" full").locator('[data-op="pickApply"]').click()
+                        expect(page.get_by_role("alertdialog")).to_contain_text("组合与工作流不一致")
+                        page.get_by_role("button",name="知道了",exact=True).click()
+                        assert snapshot()==before
+                        page.locator('#modal [data-op="close"]').click()
+                    # Explicit startup default is not the manual card Load action.
+                    with studio.db() as c:
+                        row=c.execute("select id,rev from records where kind='full' and json_extract(data,'$.name')='Anima full'").fetchone()
+                        studio.save(c,"setting",{"name":"默认组合","binding":[row["id"],row["rev"]]})
+                    fresh=browser.new_page()
+                    fresh.route("**/*",lambda r:r.continue_() if r.request.url.startswith(addr+"/") else r.abort())
+                    fresh.goto(addr)
+                    expect(fresh.locator('[data-workflow="Anima"]')).to_be_visible()
+                    expect(fresh.locator('.loaded-combo')).to_contain_text("Anima full")
+                    assert fresh.evaluate("()=>config().values['2151:2/value']")=="old creative prompt,"
+                    fresh.close()
                     assert not errors,errors
                     browser.close()
-                print("PASS: Anima/Krea2 legacy LoRA, full-only and explicit complete load, exact non-LoRA configuration retained")
+                print("PASS: Anima/Krea2 single Load in picker/management, actual configuration and reload preserve non-LoRA values")
             finally:
                 service.should_exit=True;thread.join(10)
 
