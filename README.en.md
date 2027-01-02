@@ -123,7 +123,7 @@ Dot's independently scheduled cloud browser can discover topics while the PC is 
 
 ### 05 · Comic editing and post-production
 
-Open an artwork copy from results or the gallery. Alternatively, import multiple gallery images in click order or local files in the standalone editor. It includes **127 editable assets** (22 speech bubbles, 17 text effects, 28 sound effects, 30 emotion symbols, 18 scene effects, and 12 narration decorations), plus custom transparent PNGs, safe SVGs, Chinese/Japanese/English lettering, and horizontal or vertical text.
+Open an artwork copy from results or the gallery. Alternatively, import multiple gallery images in click order or local files in the standalone editor. It includes **127 editable assets** (22 speech bubbles, 17 text effects, 28 sound effects, 30 emotion symbols, 18 scene effects, and 12 narration decorations), plus custom transparent PNGs, safe SVGs, Chinese/Japanese/English lettering, and horizontal or vertical text with right-to-left or left-to-right column order.
 
 - Search, drag, and favorite assets; preview fonts, weight, and effects with the current dialogue. Adjust bubble tails, size, and rotation; use layers, multiselect, and undo/redo.
 - The Script tool assigns lines to panels or targets explicit panels, for example `1 | 云朵 | 下雨啦！`. Assignment appends layers.

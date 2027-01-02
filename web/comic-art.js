@@ -41,6 +41,7 @@ export function preset(group, name, options = {}) {
     font: fonts[0],
     align: 'center',
     vertical: false,
+    verticalOrder: 'rtl',
     effect: '漫画粗体',
     ...options,
   }
@@ -444,9 +445,11 @@ function scene(c, l) {
     c.restore()
   }
 }
-// 按字符实测宽度分行，横排从上向下，竖排从右向左。
+// 按字符实测宽度分行，竖排支持两种列顺序，每列仍从上向下。
 function lettering(c, l) {
   const { effect: e, vertical: v, size: s } = l
+  // 旧工程没有列顺序字段时，保留从右往左的排版。
+  const columnSign = l.verticalOrder === 'ltr' ? 1 : -1
   const boxed = l.group === '气泡' || l.group === '旁白'
   const pad = l.name === '菱形' ? 0.46 : boxed ? 0.69 : 0.92
   const width = (v ? l.h : l.w) * pad,
@@ -511,7 +514,7 @@ function lettering(c, l) {
     for (const [i, { ch, step }] of row.letters.entries()) {
       c.save()
       const center = offset + step / 2
-      c.translate(v ? -cross : center, v ? center : cross)
+      c.translate(v ? columnSign * cross : center, v ? center : cross)
       // Canvas 不提供竖排替换字形，长音符和括号需沿行进方向旋转。
       if (v && 'ー—…（）「」『』【】'.includes(ch)) c.rotate(Math.PI / 2)
       offset += step

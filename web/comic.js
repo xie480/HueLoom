@@ -678,6 +678,21 @@ function inspect() {
           l.align === key,
         )
       parent.append(row)
+      if (l.vertical) {
+        const order = document.createElement('div')
+        order.className = 'wide choices'
+        order.setAttribute('role', 'group')
+        order.setAttribute('aria-label', '竖排阅读顺序')
+        const current = l.verticalOrder === 'ltr' ? 'ltr' : 'rtl'
+        for (const [value, name] of [['rtl', '从右往左'], ['ltr', '从左往右']]) {
+          const active = current === value
+          const control = button(order, name, () => {
+            if (!active) change(() => { l.verticalOrder = value })
+          }, active)
+          control.setAttribute('aria-pressed', String(active))
+        }
+        parent.append(order)
+      }
       field(l, 'size', '字号', 'number', 1, 2048)
       options(l, 'font', '字体', fonts)
       options(l, 'weight', '字重', [300, 400, 500, 700, 900])
